@@ -20,3 +20,10 @@ runtime/
 build/portable/
 build/qa-vitrine/
 
+
+# контекст проекта и чата: только на ПК, в GitHub не выкладывать
+PROJECT_CONTEXT.md
+КОНТЕКСТ.md
+ПРОГРЕСС.md
+_незакончено/
+claude-context/
