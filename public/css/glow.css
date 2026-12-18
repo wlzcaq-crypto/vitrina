@@ -1,0 +1,173 @@
+/* Витрина: мягкий белый свет поверх графита.
+   Свет падает сверху: светлые верхние кромки, лёгкое сияние у активного и под курсором.
+   Цвет света один — белый; янтарь остаётся только акцентом. Подключается последним. */
+:root{
+  --glow-1: rgba(255,255,255,.06);
+  --glow-2: rgba(255,255,255,.12);
+  --glow-3: rgba(255,255,255,.22);
+  --edge: linear-gradient(90deg, rgba(255,255,255,0) 4%, rgba(255,255,255,.38) 50%, rgba(255,255,255,0) 96%);
+  --sheen: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,0) 120px);
+  --halo: 0 0 0 1px rgba(255,255,255,.08), 0 0 36px -4px rgba(255,255,255,.2), 0 18px 50px -14px rgba(255,255,255,.22);
+}
+
+/* ── фон: верхний свет над рабочей областью и панелью ── */
+.main{position:relative;isolation:isolate}
+.main::before{
+  content:"";position:absolute;inset:0 0 auto 0;height:520px;z-index:-1;pointer-events:none;
+  background:
+    radial-gradient(70% 100% at 45% -35%, rgba(255,255,255,.14), transparent 70%),
+    radial-gradient(30% 60% at 90% -10%, rgba(255,255,255,.07), transparent 70%);
+}
+.side{
+  background:
+    radial-gradient(130% 45% at 0% 0%, rgba(255,255,255,.085), transparent 70%),
+    var(--side);
+  position:relative;
+}
+.side::after{ /* светящаяся кромка справа от панели */
+  content:"";position:absolute;top:0;right:-1px;bottom:0;width:1px;pointer-events:none;
+  background:linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.04) 40%, rgba(255,255,255,0));
+}
+.head{position:relative;border-bottom-color:transparent}
+.head::after{
+  content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;pointer-events:none;
+  background:linear-gradient(90deg, rgba(255,255,255,.04), rgba(255,255,255,.16) 30%, rgba(255,255,255,.06) 80%, rgba(255,255,255,0));
+}
+.head h1{text-shadow:0 0 28px rgba(255,255,255,.28)}
+
+/* ── логотип ── */
+.brand svg{box-shadow:0 0 0 1px rgba(255,255,255,.1), 0 0 18px rgba(255,255,255,.14)}
+.brand{text-shadow:0 0 20px rgba(255,255,255,.25)}
+
+/* ── меню ── */
+.nav-i,.fun{position:relative}
+.nav-i:hover{background:rgba(255,255,255,.045)}
+.nav-i.on{
+  background:linear-gradient(90deg, rgba(255,255,255,.1), rgba(255,255,255,.035) 70%, rgba(255,255,255,.02));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.12), inset 0 0 0 1px rgba(255,255,255,.06), 0 8px 24px -12px rgba(255,255,255,.22);
+  text-shadow:0 0 16px rgba(255,255,255,.35);
+}
+.nav-i.on::before{ /* световая планка слева */
+  content:"";position:absolute;left:-12px;top:8px;bottom:8px;width:2px;border-radius:0 2px 2px 0;
+  background:#fff;box-shadow:0 0 8px rgba(255,255,255,.9), 0 0 20px rgba(255,255,255,.45);
+}
+.nav-i.on .ic{filter:drop-shadow(0 0 6px rgba(232,163,61,.55))}
+.fun.on{background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+
+/* ── кнопки ── */
+.btn{box-shadow:inset 0 1px 0 rgba(255,255,255,.06);transition:background-color .15s var(--ease),border-color .15s var(--ease),box-shadow .25s var(--ease),transform .15s var(--ease)}
+.btn:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.1), 0 0 0 1px rgba(255,255,255,.04), 0 6px 20px -8px rgba(255,255,255,.22)}
+.btn.ghost,.btn.ghost:hover{box-shadow:none}
+.btn.pri{
+  position:relative;overflow:hidden;
+  background:linear-gradient(180deg,#fff,#e4e4e6);
+  box-shadow:inset 0 1px 0 #fff, 0 0 0 1px rgba(255,255,255,.35), 0 0 18px rgba(255,255,255,.22), 0 6px 24px -6px rgba(255,255,255,.3);
+}
+.btn.pri:hover{
+  background:#fff;
+  box-shadow:inset 0 1px 0 #fff, 0 0 0 1px rgba(255,255,255,.6), 0 0 28px rgba(255,255,255,.38), 0 10px 36px -6px rgba(255,255,255,.4);
+}
+.btn.pri::after{ /* блик, пробегающий по кнопке при наведении */
+  content:"";position:absolute;top:0;bottom:0;left:-60%;width:50%;pointer-events:none;
+  background:linear-gradient(100deg, transparent, rgba(255,255,255,.9), transparent);
+  transform:skewX(-20deg);opacity:0;
+}
+.btn.pri:hover::after{animation:sheen .8s var(--ease)}
+@keyframes sheen{0%{left:-60%;opacity:0}20%{opacity:.7}100%{left:130%;opacity:0}}
+.btn.acc{box-shadow:inset 0 1px 0 rgba(255,255,255,.35), 0 0 20px rgba(232,163,61,.25)}
+.btn.acc:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.4), 0 0 28px rgba(232,163,61,.38)}
+
+/* переключатели вида и сегменты */
+.seg{box-shadow:inset 0 1px 2px rgba(0,0,0,.35)}
+.seg button.on{
+  background:linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.06));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18), 0 0 14px rgba(255,255,255,.12);
+  text-shadow:0 0 12px rgba(255,255,255,.4);
+}
+.seg button.on .ic{filter:drop-shadow(0 0 5px rgba(255,255,255,.6))}
+
+/* фильтры-чипы */
+.chip:hover{border-color:rgba(255,255,255,.18);box-shadow:0 0 14px -4px rgba(255,255,255,.2)}
+.chip.on{box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 0 16px -2px rgba(232,163,61,.3)}
+.chip.cur{box-shadow:inset 0 1px 0 rgba(255,255,255,.1), 0 0 14px -4px rgba(255,255,255,.25)}
+
+/* поля ввода */
+.inp,.sel,.txt{box-shadow:inset 0 1px 2px rgba(0,0,0,.3);transition:border-color .15s var(--ease),box-shadow .2s var(--ease)}
+.inp:focus,.sel:focus,.txt:focus{
+  border-color:rgba(255,255,255,.35);
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.3), 0 0 0 3px rgba(255,255,255,.06), 0 0 24px -4px rgba(255,255,255,.22);
+}
+:focus-visible{outline-color:rgba(255,255,255,.7);box-shadow:0 0 16px rgba(255,255,255,.3)}
+
+/* ── поверхности: светлая верхняя кромка и мягкий отлив ── */
+.lead,.mini,.box,.stat,.radio,.col,.st-tile,.st-card,.steps3 li,.deal-sum,.docs,.tc,.bl-list{
+  background-image:var(--edge),var(--sheen);
+  background-size:100% 1px,100% 100%;
+  background-repeat:no-repeat;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05), 0 1px 2px rgba(0,0,0,.4);
+}
+.col{background-image:var(--edge),linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0) 160px)}
+
+/* наведение: карточка подсвечивается белым ореолом */
+.lead,.mini,.stat,.radio,.st-tile{transition:border-color .2s var(--ease),background-color .2s var(--ease),box-shadow .3s var(--ease),transform .25s var(--ease)}
+.lead:hover,.mini:hover,.stat:hover,.st-tile:hover,.steps3 li:hover{
+  border-color:rgba(255,255,255,.3);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16), var(--halo);
+}
+.radio:hover{border-color:rgba(255,255,255,.2);box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 0 24px -8px rgba(255,255,255,.2)}
+.radio.on{box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 0 24px -6px rgba(232,163,61,.3)}
+/* пятно света под курсором ярче */
+.lead::before,.mini::before,.radio::before,.stat::before,.steps3 li::before{
+  background:radial-gradient(320px circle at var(--mx,50%) var(--my,0%), rgba(255,255,255,.12), transparent 62%);
+}
+.box::before{background:radial-gradient(420px circle at var(--mx,50%) var(--my,0%), rgba(255,255,255,.05), transparent 62%)}
+
+/* выбранная карточка */
+.lead.picked{border-color:rgba(232,163,61,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.1), 0 0 0 1px rgba(232,163,61,.12), 0 0 32px -8px rgba(232,163,61,.35)}
+
+/* потенциал: горящие деления */
+.meter.hi .ticks i.f{box-shadow:0 0 6px rgba(232,163,61,.55)}
+.meter.hi b{text-shadow:0 0 14px rgba(232,163,61,.55)}
+.ticks i.f{box-shadow:0 0 4px rgba(255,255,255,.15)}
+
+/* крупные цифры */
+.stat b,.st-tile b,.deal-sum b{text-shadow:0 0 22px rgba(255,255,255,.28)}
+
+/* ── доска ── */
+.col.over{border-color:rgba(255,255,255,.3);box-shadow:0 0 0 1px rgba(255,255,255,.06), 0 0 40px -10px rgba(255,255,255,.25)}
+
+/* ── шторка, окна, сообщения ── */
+.drawer{
+  background:
+    radial-gradient(80% 280px at 50% -60px, rgba(255,255,255,.07), transparent 70%),
+    var(--bg);
+  border-left-color:rgba(255,255,255,.16);
+  box-shadow:-1px 0 0 rgba(255,255,255,.04), -24px 0 80px -20px rgba(255,255,255,.1), -40px 0 80px rgba(0,0,0,.5);
+}
+.modal{
+  background:radial-gradient(90% 200px at 50% -40px, rgba(255,255,255,.08), transparent 70%), var(--bg);
+  border-color:rgba(255,255,255,.18);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.1), 0 0 0 1px rgba(255,255,255,.04), 0 0 80px -10px rgba(255,255,255,.16), 0 30px 80px rgba(0,0,0,.6);
+}
+.modal-w{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.toast{box-shadow:0 0 0 1px rgba(255,255,255,.4), 0 0 30px rgba(255,255,255,.25), 0 8px 24px rgba(0,0,0,.4)}
+.selbar{
+  background:linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,0)), var(--side);
+  border-top-color:transparent;position:relative;
+}
+.selbar::before{content:"";position:absolute;left:0;right:0;top:-1px;height:1px;background:var(--edge)}
+.dr-tabs button.on{text-shadow:0 0 14px rgba(255,255,255,.35)}
+.dr-tabs button::after{box-shadow:0 0 10px rgba(232,163,61,.7)}
+
+/* подсказка города, выпадающие списки */
+.ac{box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 1px rgba(255,255,255,.04), 0 16px 48px -12px rgba(255,255,255,.14), 0 16px 40px rgba(0,0,0,.5)}
+
+/* статистика: светящиеся полосы */
+.fnl-b i,.st-bar i{box-shadow:0 0 10px rgba(255,255,255,.12)}
+.fnl-b i.acc,.st-bar i.acc{box-shadow:0 0 14px rgba(232,163,61,.45)}
+
+/* точка «живого» статуса */
+.dot.ok{box-shadow:0 0 8px rgba(76,195,138,.7)}
+.dot.warn{box-shadow:0 0 8px rgba(232,163,61,.7)}
+
+@media (prefers-reduced-motion: reduce){ .btn.pri:hover::after{animation:none} }

@@ -1,0 +1,1460 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { exec } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import * as store from './lib/store.js';
+import { decorate, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts } from './lib/analyze.js';
+import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, detectKind, groupOfKind } from './lib/taxonomy.js';
+import { writeMessage, writeSiteContent, pingDeepseek, templateMessage } from './lib/ai.js';
+import { publishToVercel, unpublishFromVercel, pingVercel, slugify } from './lib/publish.js';
+import { buildConfig } from './lib/sitegen/content.js';
+import { renderSite } from './lib/sitegen/render.js';
+import { templateFor } from './lib/sitegen/themes.js';
+import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
+import { followupMessage, followupDue } from './lib/followup.js';
+import { normVariant } from './public/js/pitch.js';
+import { auditHtml, invoiceHtml, contractHtml, phoneCardHtml } from './lib/docs.js';
+import { buildXlsx } from './lib/xlsx.js';
+import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop } from './lib/hub.js';
+import { withBeacon } from './lib/hubsrc.js';
+import { weakPoints } from './lib/weak.js';
+import { record as marketRecord, competitors } from './lib/market.js';
+import { createExtApi } from './lib/extapi.js';
+
+// Корень исходников (при запуске из exe интерфейс и lib/sitegen отдаются из встроенных файлов)
+const ROOT = APP_DIR;
+const PUBLIC = path.join(ROOT, 'public');
+const PORT = Number(process.env.PORT) || 4173;
+// В сборке (Vitrina.exe) все модули уже внутри одного файла: esbuild подставляет true
+const BUNDLED = typeof __VITRINA_BUNDLED__ !== 'undefined' && !!__VITRINA_BUNDLED__;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.mp4': 'video/mp4',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.gif': 'image/gif',
+  '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon',
+};
+
+const json = (res, code, body) => {
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+};
+const readBody = (req, max = 8e6) =>
+  new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > max) reject(new Error('Слишком большой запрос'));
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+      } catch {
+        reject(new Error('Некорректный JSON'));
+      }
+    });
+  });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg || 'Превышено время ожидания')), ms))]);
+
+function publicSettings() {
+  const s = store.settings();
+  const mask = (v) => (v ? '•••• ' + v.slice(-4) : '');
+  return {
+    ...s,
+    dgisKey: '',
+    deepseekKey: '',
+    vercelToken: '',
+    tgToken: '',
+    hubSecret: '',
+    has: { dgisKey: !!s.dgisKey, deepseekKey: !!s.deepseekKey, vercelToken: !!s.vercelToken, tgToken: !!s.tgToken, hub: !!(s.hubUrl && s.hubSecret) },
+    masked: { dgisKey: mask(s.dgisKey), deepseekKey: mask(s.deepseekKey), vercelToken: mask(s.vercelToken), tgToken: mask(s.tgToken) },
+  };
+}
+
+let videoBusy = false;
+// Для текста сообщения: конкуренты рядом с сайтом (из того, что поиск видел на картах)
+const msgInfo = (lead) => {
+  const d = withDemoInfo(lead);
+  try { d.rivals = competitors(lead, { extra: store.allLeads() }); } catch { d.rivals = []; }
+  return d;
+};
+const withDemoInfo = (lead) => ({ ...decorate(lead), followupAt: followupDue(lead, store.settings()) });
+
+// ───────── модули других частей программы (грузим осторожно: сервер работает и без них) ─────────
+
+const modCache = new Map();
+const modFailed = new Set();
+// Для сборки в exe: те же модули, но через статические import(), которые esbuild кладёт в бандл
+const BUNDLED_MODULES = {
+  'lib/providers/yandex.js': () => import('./lib/providers/yandex.js'),
+  'lib/providers/dgisweb.js': () => import('./lib/providers/dgisweb.js'),
+  'lib/providers/dgis.js': () => import('./lib/providers/dgis.js'),
+  'lib/providers/demo.js': () => import('./lib/providers/demo.js'),
+  'lib/enrich.js': () => import('./lib/enrich.js'),
+  'lib/browser/cdp.js': () => import('./lib/browser/cdp.js'),
+  'lib/printer.js': () => import('./lib/printer.js'),
+  'lib/sitecheck.js': () => import('./lib/sitecheck.js'),
+};
+async function loadModule(rel) {
+  if (modCache.has(rel)) return { mod: modCache.get(rel) };
+  if (BUNDLED) {
+    if (!BUNDLED_MODULES[rel]) return { error: 'модуль не входит в сборку', missing: true };
+    try {
+      const mod = await BUNDLED_MODULES[rel]();
+      modCache.set(rel, mod);
+      return { mod };
+    } catch (e) {
+      console.error(`Не загрузился ${rel}:`, e.message);
+      return { error: e.message };
+    }
+  }
+  const file = path.join(ROOT, rel);
+  if (!fs.existsSync(file)) return { error: 'модуль ещё не установлен', missing: true };
+  try {
+    // первая попытка без параметров, чтобы модуль был общим с другими импортами (один браузер на всех);
+    // после ошибки пробуем свежую версию файла
+    const url = pathToFileURL(file).href + (modFailed.has(rel) ? `?v=${fs.statSync(file).mtimeMs}` : '');
+    const mod = await import(url);
+    modCache.set(rel, mod);
+    modFailed.delete(rel);
+    return { mod };
+  } catch (e) {
+    modFailed.add(rel);
+    console.error(`Не загрузился ${rel}:`, e.message);
+    return { error: e.message };
+  }
+}
+const PROVIDER_IDS = PROVIDERS.map((p) => p.id);
+const providerFile = (id) => `lib/providers/${PROVIDERS.find((p) => p.id === id)?.file}`;
+const providerName = (id) => PROVIDERS.find((p) => p.id === id)?.name || id;
+const loadProvider = (id) => loadModule(providerFile(id));
+const loadEnrich = () => loadModule('lib/enrich.js');
+const loadBrowser = () => loadModule('lib/browser/cdp.js');
+async function printer() {
+  const { mod, error } = await loadModule('lib/printer.js');
+  if (!mod) throw new Error(`Снимки и PDF недоступны: ${error}`);
+  return mod;
+}
+// адрес этого сервера для браузера, который делает снимки и PDF
+const selfUrl = (rel) => `http://127.0.0.1:${PORT}${rel}`;
+const DOCS_DIR = () => {
+  const d = path.join(store.SITES_DIR, '_docs');
+  fs.mkdirSync(d, { recursive: true });
+  return d;
+};
+// ───────── проверка сайтов на телефоне (lib/sitecheck.js) ─────────
+const CHECKS_DIR = (id) => path.join(store.SITES_DIR, '_checks', String(id).replace(/[^\w-]/g, ''));
+// одна проверка за раз: вручную из карточки или очередью «проверить все»
+const sc = { running: false, stop: false, queue: [], total: 0, done: 0, current: null, step: '', errors: [], finished: [], startedAt: 0, endedAt: 0 };
+let scChain = Promise.resolve();
+async function runMobileCheck(id, onStep = () => {}) {
+  const run = scChain.then(async () => {
+    const lead = store.getLead(id);
+    if (!lead) throw new Error('Лид не найден');
+    const website = sanitizeContacts(lead.contacts).website;
+    if (!website) throw new Error('У заведения нет сайта');
+    const { mod, error } = await loadModule('lib/sitecheck.js');
+    if (!mod) throw new Error(`Проверка на телефоне недоступна: ${error}`);
+    onStep('Проверяю адрес сайта');
+    let site = lead.site;
+    if (!site || Date.now() - (site.checkedAt || 0) > 864e5) site = await checkSite(website).catch(() => lead.site);
+    const mobile = await mod.mobileCheck(website, { shotsDir: CHECKS_DIR(id), shotsUrl: `/demo/_checks/${CHECKS_DIR(id).split(path.sep).pop()}`, onStep });
+    const fresh = store.getLead(id);
+    if (!fresh) throw new Error('Лид удалён во время проверки');
+    // пока проверяли, сайт в карточке поменяли: результат не про него
+    if ((sanitizeContacts(fresh.contacts).website || '') !== website) throw new Error('Сайт в карточке поменялся во время проверки');
+    return store.patchLead(id, { mobile, site: mergeMobile(site, mobile) });
+  });
+  scChain = run.catch(() => {});
+  return run;
+}
+async function scLoop() {
+  if (sc.running) return;
+  Object.assign(sc, { running: true, stop: false, startedAt: Date.now(), endedAt: 0 });
+  try {
+    while (sc.queue.length && !sc.stop) {
+      const id = sc.queue.shift();
+      const l = store.getLead(id);
+      sc.current = l ? { id, name: l.name } : null;
+      sc.step = '';
+      if (!l) { sc.done++; continue; }
+      try {
+        await runMobileCheck(id, (t) => (sc.step = t));
+      } catch (e) {
+        sc.errors.push({ id, name: l.name, error: e.message });
+      }
+      sc.done++;
+      sc.finished.push({ id, at: Date.now() });
+      if (sc.finished.length > 500) sc.finished.splice(0, 100);
+    }
+  } finally {
+    Object.assign(sc, { running: false, current: null, step: '', endedAt: Date.now(), queue: sc.stop ? [] : sc.queue });
+  }
+}
+const scStatus = (since = 0) => ({
+  running: sc.running, total: sc.total, done: sc.done, left: sc.queue.length, current: sc.current, step: sc.step,
+  errors: sc.errors.slice(-20), startedAt: sc.startedAt, endedAt: sc.endedAt, now: Date.now(),
+  leads: [...new Set(sc.finished.filter((f) => f.at > since).map((f) => f.id))].map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo),
+});
+
+const CONTACTED = new Set(['sent', 'replied', 'deal', 'rejected']);
+const PROVIDER_BY_SOURCE = { yandex: 'yandex', '2gis-web': '2gis-web', '2gis': '2gis', demo: 'demo' };
+
+// Выбор браузера из настроек передаём модулю браузера через VITRINA_BROWSER (путь к exe).
+// Модуль читает переменную при первой загрузке, поэтому смена браузера применяется после перезапуска.
+const BROWSER_PATHS = {
+  edge: ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'],
+  chrome: [
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe'),
+  ].filter(Boolean),
+};
+const ENV_BROWSER = process.env.VITRINA_BROWSER || '';
+function applyBrowserPref() {
+  const want = store.settings().browser;
+  const exe = (BROWSER_PATHS[want] || []).find((p) => fs.existsSync(p));
+  if (exe) process.env.VITRINA_BROWSER = exe;
+  else if (ENV_BROWSER) process.env.VITRINA_BROWSER = ENV_BROWSER;
+  else delete process.env.VITRINA_BROWSER;
+}
+applyBrowserPref();
+
+function providersInfo() {
+  return PROVIDERS.map((p) => ({ id: p.id, name: p.name, hint: p.hint, available: BUNDLED ? !!BUNDLED_MODULES[providerFile(p.id)] : fs.existsSync(path.join(ROOT, providerFile(p.id))) }));
+}
+
+// Ограничитель параллельных задач
+function limiter(n) {
+  let active = 0;
+  const q = [];
+  const all = [];
+  const next = () => {
+    while (active < n && q.length) {
+      const [fn, done] = q.shift();
+      active++;
+      Promise.resolve()
+        .then(fn)
+        .catch(() => {})
+        .finally(() => {
+          active--;
+          done();
+          next();
+        });
+    }
+  };
+  return {
+    add(fn) {
+      const p = new Promise((done) => q.push([fn, done]));
+      all.push(p);
+      next();
+      return p;
+    },
+    get pending() {
+      return active + q.length;
+    },
+    wait: (ms) => Promise.race([Promise.allSettled(all), sleep(ms)]),
+  };
+}
+
+// Нужно ли искать мессенджеры по ссылкам (сайт, таплинк и т.п.)
+const needsMessengers = (c) => !hasMessenger(c) && !!(c.website || c.instagram || (c.other && c.other.length));
+
+// Что нового пришло из повторной находки того же заведения
+function mergeDraft(lead, draft) {
+  const patch = {};
+  const c = mergeContacts(lead.contacts, draft.contacts);
+  if (JSON.stringify(c) !== JSON.stringify(sanitizeContacts(lead.contacts))) patch.contacts = c;
+  if (draft.contactsKnown && lead.contactsKnown === false) patch.contactsKnown = true;
+  if (!lead.photos?.length && draft.photos?.length) patch.photos = draft.photos;
+  if (!lead.goods?.length && draft.goods?.length) patch.goods = draft.goods;
+  for (const k of ['hours', 'description']) if (!lead[k] && draft[k]) patch[k] = draft[k];
+  if (!lead.features?.length && draft.features?.length) patch.features = draft.features;
+  if (!lead.schedule && draft.schedule) patch.schedule = draft.schedule;
+  if (!lead.point && draft.point) patch.point = draft.point;
+  const links = { ...(lead.links || {}) };
+  let linksChanged = false;
+  for (const [k, v] of Object.entries(draft.links || {})) {
+    // прямая ссылка на организацию лучше ссылки на поиск
+    if (v && (!links[k] || (/[?&]text=/.test(links[k]) && !/[?&]text=/.test(v)))) {
+      links[k] = v;
+      linksChanged = true;
+    }
+  }
+  if (linksChanged) patch.links = links;
+  if ((draft.reviews || 0) > (lead.reviews || 0)) Object.assign(patch, { reviews: draft.reviews, rating: draft.rating || lead.rating });
+  return patch;
+}
+
+// Применить найденные подробности (товары, фото, контакты) к лиду
+function applyDetails(lead, d) {
+  const patch = {};
+  if (!d || typeof d !== 'object') return patch;
+  if (Array.isArray(d.goods) && d.goods.length) patch.goods = d.goods.slice(0, 200);
+  if (Array.isArray(d.photos) && d.photos.length) patch.photos = [...new Set([...d.photos, ...(lead.photos || [])])].slice(0, 24);
+  for (const k of ['description', 'hours']) if (typeof d[k] === 'string' && d[k].trim()) patch[k] = d[k].trim();
+  if (Array.isArray(d.features) && d.features.length) patch.features = d.features;
+  if (d.schedule) patch.schedule = d.schedule;
+  if (d.contacts) {
+    patch.contacts = mergeContacts(lead.contacts, d.contacts);
+    patch.contactsKnown = true;
+  }
+  if (d.links) patch.links = { ...(lead.links || {}), ...Object.fromEntries(Object.entries(d.links).filter(([, v]) => v)) };
+  for (const k of ['rating', 'reviews']) if (Number(d[k]) > 0) patch[k] = Number(d[k]);
+  if (d.booking !== undefined) patch.booking = d.booking && typeof d.booking === 'object' ? { via: String(d.booking.via || 'yandex').slice(0, 20), url: String(d.booking.url || '').slice(0, 300) } : null;
+  if (d.chain) patch.chain = typeof d.chain === 'string' ? d.chain.slice(0, 80) : true;
+  if (Number(d.branchCount) > (lead.branchCount || 1)) patch.branchCount = Number(d.branchCount);
+  // отзывы не храним, только найденные жалобы с короткой цитатой
+  if (Array.isArray(d.reviewTexts) && d.reviewTexts.length) {
+    patch.weak = weakPoints(d.reviewTexts);
+    patch.reviewsReadAt = Date.now();
+    patch.reviewsRead = d.reviewTexts.length;
+  }
+  return patch;
+}
+
+// Сделка: цена, предоплата в %, срок, абонплата и оплаты. Числа чистим, лишнее не храним.
+function cleanDeal(d = {}, prev = {}) {
+  const s = store.settings();
+  const num = (v, def = 0) => (v === '' || v == null || Number.isNaN(Number(v)) ? def : Math.max(0, Math.round(Number(v))));
+  const pays = (Array.isArray(d.payments) ? d.payments : prev?.payments || [])
+    .map((x) => ({ id: String(x.id || Math.random().toString(36).slice(2, 8)), at: Number(x.at) || Date.now(), amount: num(x.amount), kind: ['prepay', 'final', 'full', 'support', 'other'].includes(x.kind) ? x.kind : 'other', note: String(x.note || '').slice(0, 200) }))
+    .filter((x) => x.amount > 0);
+  return {
+    price: num(d.price, num(prev?.price, s.priceFrom)),
+    prepay: Math.min(100, num(d.prepay, num(prev?.prepay, s.prepayPercent))),
+    days: num(d.days, num(prev?.days, s.devDays)) || 7,
+    support: num(d.support, num(prev?.support, 0)),
+    payments: pays,
+    invoices: Array.isArray(d.invoices) ? d.invoices : prev?.invoices || [],
+    contractNo: d.contractNo || prev?.contractNo || null,
+    contractAt: d.contractAt || prev?.contractAt || null,
+  };
+}
+
+function removeSiteDir(lead) {
+  const slug = lead?.demo?.slug;
+  if (!slug || !/^[\w.-]+$/.test(slug) || slug.startsWith('.')) return;
+  try {
+    fs.rmSync(path.join(store.SITES_DIR, slug), { recursive: true, force: true });
+  } catch {}
+}
+
+// Карточку удалили: убираем всё, что от неё осталось. Папка демо (сайт, видео-превью), снимки проверки
+// на телефоне, аудит/договор/счета и опубликованное демо на Vercel. Vercel удаляем в фоне; если нет сети
+// или токена, проект ждёт в settings.vercelTrash и снимается при следующем запуске.
+function removeLeadFiles(lead) {
+  if (!lead) return;
+  removeSiteDir(lead);
+  try {
+    fs.rmSync(CHECKS_DIR(lead.id), { recursive: true, force: true });
+  } catch {}
+  try {
+    const safe = String(lead.id).replace(/[^\w-]/g, '');
+    const dir = path.join(store.SITES_DIR, '_docs');
+    for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      if (new RegExp(`^(audit|contract|invoice)-${safe}(\\.|-)`).test(f)) fs.rmSync(path.join(dir, f), { force: true });
+    }
+  } catch {}
+  const d = lead.demo || {};
+  if (d.slug && d.publishedUrl) {
+    const trash = store.settings().vercelTrash || [];
+    if (!trash.some((t) => t.slug === d.slug)) store.updateSettings({ vercelTrash: [...trash, { slug: d.slug, project: d.project || '', name: lead.name || '', at: Date.now() }] });
+    scheduleVercelTrash();
+  }
+}
+
+let trashTimer = null, trashBusy = false;
+function scheduleVercelTrash(delay = 300) {
+  clearTimeout(trashTimer);
+  trashTimer = setTimeout(drainVercelTrash, delay);
+  trashTimer.unref?.();
+}
+async function drainVercelTrash() {
+  if (trashBusy) return scheduleVercelTrash(2000);
+  const token = store.settings().vercelToken;
+  if (!token || !(store.settings().vercelTrash || []).length) return;
+  trashBusy = true;
+  let failed = 0;
+  try {
+    for (const t of [...(store.settings().vercelTrash || [])]) {
+      // карточку с тем же демо вернули (импорт, отмена)? тогда не трогаем
+      const back = store.allLeads().some((l) => l.demo?.slug === t.slug && l.demo?.publishedUrl);
+      let done = back;
+      if (!back) {
+        try {
+          await withTimeout(unpublishFromVercel(token, t.slug, t.project), 20000);
+          done = true;
+          console.log(`Демо «${t.name || t.slug}» снято с Vercel`);
+        } catch (e) {
+          if (/не проект демо/.test(e.message) || Date.now() - (t.at || 0) > 30 * 864e5) done = true; // не наш или висит больше месяца: не пытаемся вечно
+          else failed++;
+          console.error(`Не удалось снять демо «${t.name || t.slug}» с Vercel: ${e.message}`);
+        }
+      }
+      if (done) store.updateSettings({ vercelTrash: (store.settings().vercelTrash || []).filter((x) => x.slug !== t.slug) });
+    }
+  } finally {
+    trashBusy = false;
+  }
+  if (failed) scheduleVercelTrash(10 * 60e3);
+}
+
+// ───────── поиск (поток NDJSON) ─────────
+
+async function runSearch(req, res, body) {
+  const s = store.settings();
+  const cities = (body.cities || []).map((c) => String(c).trim()).filter(Boolean);
+  const queries = (body.queries || []).map((q) => String(q).trim()).filter(Boolean);
+  const limit = Math.max(5, Math.min(Number(body.limit) || 50, 500));
+  const minRating = Number(body.minRating) || 0;
+  const minReviews = Number(body.minReviews) || 0;
+  const excludeChains = body.excludeChains !== false;
+  const checkSites = body.checkSites !== false;
+  const pid0 = PROVIDER_IDS.includes(body.provider) ? body.provider : PROVIDER_IDS.includes(s.provider) ? s.provider : 'yandex';
+  // Несколько источников сразу (например, Яндекс Карты и 2ГИС): одно заведение из двух источников попадает в базу один раз.
+  const pids = [...new Set((Array.isArray(body.providers) ? body.providers : [pid0]).filter((x) => PROVIDER_IDS.includes(x)))];
+  if (!pids.length) pids.push(pid0);
+  const pid = pids[0];
+  // Сколько заведений нужно всего: поиск останавливается, когда набралось. 0 = без общего предела.
+  const target = Math.max(0, Math.min(Number(body.target) || 0, 2000));
+  const siteFilter = SITE_FILTERS.some((f) => f.id === body.siteFilter) ? body.siteFilter : 'none';
+
+  res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+  const send = (o) => {
+    if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(o) + '\n');
+  };
+  const ctl = new AbortController();
+  const signal = ctl.signal;
+  res.on('close', () => ctl.abort());
+
+  if (!cities.length || !queries.length) {
+    send({ type: 'error', message: 'Выберите город и хотя бы один запрос' });
+    return res.end();
+  }
+  if (pids.includes('2gis') && !s.dgisKey) {
+    send({ type: 'error', message: 'Для источника «2ГИС API» нужен ключ: Настройки, 2ГИС. Или выберите Яндекс Карты, там ключ не нужен.' });
+    return res.end();
+  }
+  const provs = [];
+  for (const id of pids) {
+    const pr = await loadProvider(id);
+    if (pr.error) send({ type: 'error', message: `Источник «${providerName(id)}» сейчас недоступен (${pr.error}).` });
+    else provs.push([id, pr]);
+  }
+  if (!provs.length) {
+    send({ type: 'error', message: 'Ни один источник сейчас не работает. Выберите другой источник.' });
+    return res.end();
+  }
+  const enrich = await loadEnrich();
+  const findMessengers = enrich.mod?.findMessengers;
+
+  const state = { regions: {}, contacts: undefined };
+  const stats = { seen: 0, kept: 0, added: 0, skipped: 0 };
+  const skippedBy = { site: 0, site_ok: 0, site_unk: 0, excluded: 0, rating: 0, reviews: 0, chain: 0, blocked: 0, contacted: 0, dup: 0 };
+  const runKept = new Set(); // заведения, уже показанные в этом поиске: второй источник их не повторяет
+  const full = () => target > 0 && stats.kept >= target;
+  // хороший или непроверяемый сайт (защита от роботов, сеть не пускает) в режиме «без сайта или с плохим» не берём
+  const siteSkip = (st) => (st === 'ok' ? 'site_ok' : st === 'unknown' ? 'site_unk' : '');
+  const skip = (why) => {
+    stats.skipped++;
+    skippedBy[why]++;
+  };
+  const sites = limiter(4);
+  const finder = limiter(3);
+  const onStatus = (ev = {}) => {
+    if (ev.type === 'captcha') send({ type: 'captcha', message: ev.message || 'Пройдите проверку в окне браузера' });
+    else if (ev.type === 'captcha-solved') send({ type: 'captcha-solved', message: ev.message || 'Проверка пройдена' });
+    else if (ev.message) send({ type: 'status', message: ev.message });
+  };
+
+  const afterKeep = (lead) => {
+    if (siteFilter === 'all' && checkSites && lead.contacts?.website && !lead.site) {
+      sites.add(async () => {
+        if (signal.aborted) return;
+        const site = await checkSite(lead.contacts.website);
+        send({ type: 'update', lead: withDemoInfo(store.patchLead(lead.id, { site })) });
+      });
+    }
+    if (findMessengers && !lead.enrichedAt && needsMessengers(sanitizeContacts(lead.contacts))) {
+      finder.add(async () => {
+        if (signal.aborted) return;
+        const cur = store.getLead(lead.id);
+        if (!cur) return;
+        const extra = await withTimeout(Promise.resolve(findMessengers(sanitizeContacts(cur.contacts))), 30000).catch(() => ({}));
+        const contacts = mergeContacts(cur.contacts, extra || {});
+        const upd = store.patchLead(lead.id, { contacts, messengersCheckedAt: Date.now() });
+        send({ type: 'update', lead: withDemoInfo(upd) });
+      });
+    }
+  };
+
+  let perQuery = 0;
+  const keep = (draft) => {
+    // чёрный список: таким уже писали или они отказали
+    if (store.isBlocked(draft)) return skip('blocked');
+    if (full()) return;
+    if (excludeChains && (draft.branchCount || 1) >= 3) return skip('chain');
+    stats.kept++;
+    perQuery++;
+    let lead = store.findDuplicate(draft);
+    let fresh = false;
+    if (!lead) {
+      lead = store.addLead(draft);
+      stats.added++;
+      fresh = true;
+    } else {
+      // уже нашли в этом поиске через другой источник: дополняем данными, но второй раз не показываем
+      if (runKept.has(lead.id)) {
+        const patch = mergeDraft(lead, draft);
+        if (Object.keys(patch).length) send({ type: 'update', lead: withDemoInfo(store.patchLead(lead.id, patch)) });
+        stats.kept--;
+        perQuery--;
+        return skip('dup');
+      }
+      const patch = mergeDraft(lead, draft);
+      if (Object.keys(patch).length) lead = store.patchLead(lead.id, patch);
+      // база помнит, что это сеть (например, после «Найти контакты»)
+      if (excludeChains && (lead.branchCount || 1) >= 3) {
+        stats.kept--;
+        perQuery--;
+        return skip('chain');
+      }
+      // дубль того, с кем уже идёт переписка: в выдачу не возвращаем
+      if (CONTACTED.has(lead.status)) {
+        stats.kept--;
+        perQuery--;
+        return skip('contacted');
+      }
+      // заведение уже было в базе, и там у него указан сайт
+      if (siteFilter === 'none' && sanitizeContacts(lead.contacts).website) {
+        stats.kept--;
+        perQuery--;
+        return skip('site');
+      }
+    }
+    runKept.add(lead.id);
+    send({ type: 'lead', lead: withDemoInfo(lead), fresh });
+    afterKeep(lead);
+    if (full()) send({ type: 'status', message: `Набралось ${stats.kept}, как вы просили. Останавливаю поиск.` });
+  };
+
+  send({ type: 'start', provider: pid, providers: provs.map(([id]) => id), siteFilter, target });
+  let lastErr = '';
+  outer: for (const city of cities) {
+    for (const query of queries) {
+     for (const [pid, prov] of provs) {
+      if (signal.aborted || full()) break outer;
+      const group = GROUPS.find((g) => g.queries.includes(query))?.id || 'home';
+      if (provs.length > 1) send({ type: 'status', message: `${providerName(pid)}: «${query}», ${city}` });
+      send({ type: 'progress', city, query, ...stats, skippedBy });
+      perQuery = 0;
+      // в режиме «с плохим сайтом» большинство сайтов оказываются нормальными, поэтому просматриваем больше
+      const maxItems = siteFilter === 'all' ? limit : Math.min(limit * (siteFilter === 'none_or_bad' ? 12 : 4), 600);
+      // Яндекс и 2ГИС через сайт умеют сами отбрасывать заведения с сайтом и листать дальше
+      const webAccept =
+        siteFilter === 'none' && pid !== '2gis' && pid !== 'demo'
+          ? (d) => {
+              try { marketRecord({ ...d, kind: d.kind || detectKind(d.rubrics, d.name), group: d.group || group, city: d.city || city }); } catch {}
+              if (!sanitizeContacts(d.contacts).website) return true;
+              stats.seen++;
+              skip('site');
+              return false;
+            }
+          : undefined;
+      try {
+        const gen =
+          pid === '2gis'
+            ? prov.mod.search({ key: s.dgisKey, tier: s.dgisTier, city, query, group, maxItems, state, signal })
+            : prov.mod.search({ city, query, group, maxItems: webAccept ? limit : maxItems, signal, onStatus, accept: webAccept, maxScan: webAccept ? Math.min(500, limit * 10) : undefined });
+        for await (const raw of gen) {
+          if (signal.aborted) break outer;
+          stats.seen++;
+          const draft = { ...raw, contacts: sanitizeContacts(raw.contacts), city: raw.city || city, group: raw.group || group };
+          draft.kind ||= detectKind(draft.rubrics, draft.name);
+          try { marketRecord(draft); } catch {}
+          const hay = `${draft.name} ${(draft.rubrics || []).join(' ')}`;
+          if (EXCLUDE_RE.test(hay)) skip('excluded');
+          else if ((draft.reviews || 0) < minReviews) skip('reviews');
+          else if (draft.rating && draft.rating < minRating) skip('rating');
+          else if (excludeChains && (draft.branchCount || 1) >= 3) skip('chain');
+          else if (draft.contacts.website && siteFilter === 'none') skip('site');
+          else if (draft.contacts.website && siteFilter === 'none_or_bad') {
+            if (draft.site?.status) {
+              if (siteSkip(draft.site.status)) skip(siteSkip(draft.site.status));
+              else keep(draft);
+            } else {
+              const dup = store.findDuplicate(draft);
+              if (dup?.site?.status && Date.now() - (dup.site.checkedAt || 0) < 7 * 864e5) {
+                if (siteSkip(dup.site.status)) skip(siteSkip(dup.site.status));
+                else keep({ ...draft, site: dup.site });
+              } else {
+                sites.add(async () => {
+                  if (signal.aborted) return;
+                  const site = await checkSite(draft.contacts.website);
+                  if (signal.aborted) return;
+                  if (siteSkip(site.status)) skip(siteSkip(site.status));
+                  else keep({ ...draft, site });
+                });
+              }
+            }
+          } else keep(draft);
+          if (stats.seen % 10 === 0) send({ type: 'progress', city, query, ...stats, skippedBy });
+          if (perQuery >= limit || full()) break;
+        }
+      } catch (e) {
+        if (signal.aborted) break outer;
+        const msg = e?.message || String(e);
+        send({ type: 'error', message: `${query}, ${city}: ${msg}` });
+        if (msg === lastErr || e?.fatal) break outer; // одна и та же ошибка дважды: дальше нет смысла
+        lastErr = msg;
+      }
+     }
+    }
+  }
+  if (pids.includes('2gis') && state.contacts === false)
+    send({ type: 'notice', code: 'no-contacts', message: 'Ключ 2ГИС не отдаёт контакты. Сайт и мессенджеры можно подтянуть кнопкой «Найти контакты» или выбрать источник «Яндекс Карты».' });
+
+  // дождаться проверок сайтов и поиска мессенджеров
+  if (!signal.aborted && (sites.pending || finder.pending)) {
+    send({ type: 'status', message: `Проверяю сайты и ищу мессенджеры: ${sites.pending + finder.pending}` });
+    await sites.wait(60000);
+    if (!signal.aborted) await finder.wait(60000);
+  }
+  store.logSearch({ cities, queries, ...stats, skippedBy, provider: provs.map(([id]) => id).join('+'), siteFilter, target });
+  send({ type: 'done', ...stats, skippedBy, aborted: signal.aborted });
+  res.end();
+}
+
+// ───────── экспорт в Excel ─────────
+const PRES_TEXT = { nothing: 'Сайта нет', phone: 'Сайта нет, только телефон', socials: 'Сайта нет, только соцсети', site_dead: 'Сайт не открывается', site_bad: 'Плохой сайт', site_unchecked: 'Сайт не проверен', site_ok: 'Сайт нормальный', unknown: 'Контакты не получены' };
+function exportXlsx(leads) {
+  const st = Object.fromEntries(STATUSES.map((x) => [x.id, x.name]));
+  const paid = (l) => (l.deal?.payments || []).reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  const columns = [
+    { title: 'Название', width: 30 }, { title: 'Ниша', width: 18 }, { title: 'Город', width: 14 }, { title: 'Адрес', width: 34 },
+    { title: 'Потенциал', type: 'number', width: 11 }, { title: 'Рейтинг', type: 'number', width: 9 }, { title: 'Отзывов', type: 'number', width: 9 },
+    { title: 'Статус', width: 14 }, { title: 'Сайт', width: 24 }, { title: 'Адрес сайта', width: 26 }, { title: 'Запись онлайн', width: 14 }, { title: 'Сеть', width: 8 },
+    { title: 'Телефон', width: 18 }, { title: 'Telegram', width: 18 }, { title: 'WhatsApp', width: 16 }, { title: 'VK', width: 22 }, { title: 'MAX', width: 18 }, { title: 'Instagram', width: 20 }, { title: 'Почта', width: 24 },
+    { title: 'Демо', width: 34 }, { title: 'Касаний', type: 'number', width: 9 }, { title: 'Последнее касание', type: 'date', width: 14 }, { title: 'Напомнить', type: 'date', width: 12 },
+    { title: 'Цена сделки', type: 'number', width: 12 }, { title: 'Оплачено', type: 'number', width: 11 }, { title: 'Поддержка в месяц', type: 'number', width: 12 },
+    { title: 'Заметки', width: 40 }, { title: 'Яндекс Карты', width: 30 }, { title: '2ГИС', width: 30 }, { title: 'Добавлено', type: 'date', width: 12 },
+  ];
+  const rows = leads
+    .sort((a, b) => (b.potential || 0) - (a.potential || 0))
+    .map((l) => {
+      const c = sanitizeContacts(l.contacts);
+      const t = l.touches || [];
+      return [
+        l.name, KIND_LABEL[l.kind] || (l.rubrics || [])[0] || '', l.city, l.address,
+        l.potential ?? '', l.rating || '', l.reviews || '',
+        st[l.status] || l.status, PRES_TEXT[l.presence] || '', c.website, l.booking ? (l.booking.via && l.booking.via !== 'yandex' && l.booking.via !== 'other' ? l.booking.via : 'есть') : '', (l.branchCount || 1) >= 3 || l.chain ? 'да' : '',
+        (c.phones || []).join(', '), c.telegram ? '@' + String(c.telegram).replace(/^@/, '') : '', c.whatsapp, c.vk, c.max, c.instagram, c.email,
+        l.demo?.publishedUrl || '', t.length || '', t.length ? t[t.length - 1].at : '', l.followupAt || '',
+        l.deal?.price || '', paid(l) || '', l.deal?.support || '',
+        l.notes || '', l.links?.yandex || '', l.links?.dgis || '', l.createdAt || '',
+      ];
+    });
+  return buildXlsx({ sheet: 'Заведения', columns, rows });
+}
+
+// ───────── готовое сообщение для быстрой отправки ─────────
+// Карточка одновременно открывает мессенджер (через /go) и копирует текст в буфер: оба запроса должны получить один текст,
+// поэтому держим его 10 минут и не генерируем ИИ дважды.
+const readyCache = new Map();
+function readyMessage(lead) {
+  const s = store.settings();
+  const link = lead.demo?.publishedUrl || '';
+  const dueAt = followupDue(lead, s);
+  // уже писали и срок напоминания подошёл: шлём напоминание; уже писали, но рано: всё равно напоминание, а не первое сообщение
+  const due = !!dueAt && (lead.touches || []).length > 0;
+  const variant = due ? 'followup' : lead.lastVariant && lead.lastVariant !== 'followup' ? normVariant(lead.lastVariant) : 'demo';
+  const key = `${lead.id}|${variant}|${link}|${s.shortMsg ? 's' : ''}`;
+  const hit = readyCache.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
+  const d = msgInfo(lead);
+  const p = (async () => {
+    if (variant === 'followup') return { text: followupMessage(d, s, link), variant, link, ai: false };
+    const out = await withTimeout(writeMessage(d, s, variant, link), 25000).catch(() => ({ text: templateMessage(d, s, variant, link), ai: false }));
+    return { text: out.text, variant, link, ai: !!out.ai };
+  })();
+  readyCache.set(key, { at: Date.now(), p });
+  if (readyCache.size > 200) readyCache.delete(readyCache.keys().next().value);
+  return p;
+}
+
+// ───────── дозагрузка подробностей: товары, фото, мессенджеры ─────────
+
+async function enrichLead(lead) {
+  const report = { details: 'skipped', messengers: 'skipped', message: '', found: [] };
+  let cur = lead;
+  const pid = PROVIDER_BY_SOURCE[lead.source];
+  if (pid) {
+    const prov = await loadProvider(pid);
+    if (prov.error || typeof prov.mod?.fetchDetails !== 'function') {
+      report.details = 'missing';
+      report.message = `Источник «${providerName(pid)}» недоступен`;
+    } else {
+      try {
+        const s = store.settings();
+        const d = await withTimeout(Promise.resolve(prov.mod.fetchDetails(lead, { key: s.dgisKey })), 120000, 'Карты не ответили за 2 минуты');
+        const patch = { ...applyDetails(lead, d), detailsAt: Date.now() };
+        cur = store.patchLead(lead.id, patch);
+        report.details = 'ok';
+        if (patch.goods) report.found.push(`товаров и услуг: ${patch.goods.length}`);
+        if (patch.photos) report.found.push(`фото: ${patch.photos.length}`);
+      } catch (e) {
+        report.details = 'error';
+        report.message = e.message;
+      }
+    }
+  }
+  const enrich = await loadEnrich();
+  if (typeof enrich.mod?.findMessengers !== 'function') report.messengers = 'missing';
+  else {
+    try {
+      const before = sanitizeContacts(cur.contacts);
+      const extra = await withTimeout(Promise.resolve(enrich.mod.findMessengers(before)), 45000).catch(() => ({}));
+      const contacts = mergeContacts(before, extra || {});
+      for (const [k, n] of [['telegram', 'Telegram'], ['whatsapp', 'WhatsApp'], ['max', 'MAX'], ['vk', 'VK'], ['instagram', 'Instagram'], ['email', 'почта'], ['website', 'сайт']])
+        if (!before[k] && contacts[k]) report.found.push(n);
+      if (contacts.phones.length > before.phones.length) report.found.push('телефон');
+      report.messengers = 'ok';
+      const patch = { contacts, messengersCheckedAt: Date.now() };
+      if (before.website !== contacts.website) patch.site = null;
+      cur = store.patchLead(lead.id, patch);
+    } catch (e) {
+      report.messengers = 'error';
+    }
+  }
+  cur = store.patchLead(lead.id, { enrichedAt: Date.now() });
+  return { ...withDemoInfo(cur), enrichReport: report };
+}
+
+// ───────── демо-сайт ─────────
+
+async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
+  if (lead.demo?.config && !regenerate) return { config: lead.demo.config, aiError: null };
+  const s = store.settings();
+  const cfg = buildConfig(decorate(lead), s);
+  let aiError = null;
+  if (ai && s.deepseekKey) {
+    try {
+      const extra = await writeSiteContent(decorate(lead), s, cfg);
+      if (extra) {
+        for (const k of ['tagline', 'sub', 'about', 'features', 'services', 'steps', 'marquee']) if (extra[k]?.length || typeof extra[k] === 'string') cfg[k] = extra[k];
+        const d = extra.design || {};
+        if (cfg.theme) {
+          if (d.palette) cfg.theme.palette = d.palette;
+          if (d.layout && d.layout !== cfg.theme.layout) {
+            // у каждого шаблона свои скругления и кнопки
+            const t = templateFor(d.layout);
+            Object.assign(cfg.theme, { layout: t.id, radius: t.radius, button: t.button });
+          }
+          if (d.font) cfg.theme.font = d.font;
+        }
+      }
+    } catch (e) {
+      aiError = e.message;
+    }
+  }
+  return { config: cfg, aiError };
+}
+
+function writeSiteFiles(lead, config) {
+  const slug = lead.demo?.slug || slugify(lead.name, lead.id);
+  const html = renderSite(config);
+  const dir = path.join(store.SITES_DIR, slug);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.html'), html);
+  return { slug, html };
+}
+
+// ───────── роутер ─────────
+
+let extApi = null;
+async function api(req, res, url) {
+  const m = req.method;
+  const p = url.pathname;
+  const parts = p.split('/').filter(Boolean); // ['api', ...]
+  // расширение браузера (lib/extapi.js)
+  if (p.startsWith('/api/ext/')) return (extApi ||= createExtApi({ json, readBody, withDemoInfo, enrichLead }))(req, res, url);
+
+  if (p === '/api/state' && m === 'GET') {
+    return json(res, 200, {
+      settings: publicSettings(),
+      groups: GROUPS,
+      statuses: STATUSES,
+      kinds: KIND_LABEL,
+      providers: providersInfo(),
+      siteFilters: SITE_FILTERS,
+      leads: store.allLeads().map(withDemoInfo),
+      blacklist: store.blacklist().length,
+    });
+  }
+
+  if (p === '/api/settings' && m === 'PUT') {
+    const b = await readBody(req);
+    const patch = { ...b };
+    for (const k of ['dgisKey', 'deepseekKey', 'vercelToken', 'tgToken']) if (!patch[k]) delete patch[k]; // пустое поле не затирает ключ
+    if (Array.isArray(b.clear)) for (const k of b.clear) if (['dgisKey', 'deepseekKey', 'vercelToken', 'tgToken'].includes(k)) patch[k] = '';
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash']) delete patch[k]; // их ведёт только сервер
+    if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
+    for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
+    if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
+    if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
+    if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
+    if ('provider' in patch && !PROVIDER_IDS.includes(patch.provider)) delete patch.provider;
+    if ('browser' in patch && !['auto', 'edge', 'chrome'].includes(patch.browser)) delete patch.browser;
+    store.updateSettings(patch);
+    if ('browser' in patch) applyBrowserPref();
+    if (patch.vercelToken) scheduleVercelTrash(1000);
+    return json(res, 200, { ...publicSettings(), browserRestart: 'browser' in patch && modCache.has('lib/browser/cdp.js') });
+  }
+
+  if (p === '/api/test/dgis' && m === 'POST') {
+    try {
+      const b = await readBody(req);
+      const key = b.key || store.settings().dgisKey;
+      if (!key) throw new Error('Ключ не указан');
+      return json(res, 200, await dgisPing(key));
+    } catch (e) {
+      return json(res, 200, { ok: false, message: e.message });
+    }
+  }
+  if (p === '/api/test/provider' && m === 'POST') {
+    const b = await readBody(req);
+    const pid = PROVIDER_IDS.includes(b.provider) ? b.provider : store.settings().provider;
+    if (pid === '2gis') {
+      const key = store.settings().dgisKey;
+      if (!key) return json(res, 200, { ok: false, message: 'Нужен ключ 2ГИС' });
+      return json(res, 200, await dgisPing(key).catch((e) => ({ ok: false, message: e.message })));
+    }
+    const prov = await loadProvider(pid);
+    if (prov.error || typeof prov.mod?.ping !== 'function') return json(res, 200, { ok: false, message: `Источник «${providerName(pid)}» недоступен: ${prov.error || 'нет проверки'}` });
+    try {
+      const r = await withTimeout(Promise.resolve(prov.mod.ping()), 90000);
+      return json(res, 200, { ok: !!r?.ok, message: r?.message || (r?.ok ? 'Работает' : 'Не работает') });
+    } catch (e) {
+      return json(res, 200, { ok: false, message: e.message });
+    }
+  }
+  if (p === '/api/test/deepseek' && m === 'POST') {
+    try {
+      const b = await readBody(req);
+      const key = b.key || store.settings().deepseekKey;
+      if (!key) throw new Error('Ключ не указан');
+      return json(res, 200, await pingDeepseek(key));
+    } catch (e) {
+      return json(res, 200, { ok: false, message: e.message });
+    }
+  }
+  // Сборщик заявок и Telegram-бот в вашем Vercel
+  if (p.startsWith('/api/hub/') && m === 'POST') {
+    const act = p.slice(9);
+    try {
+      if (act === 'setup') {
+        const r = await setupHub();
+        const st = await checkHub({ redeploy: false }).catch((e) => ({ error: e.message }));
+        return json(res, 200, { ok: true, url: r.url, state: st, settings: publicSettings() });
+      }
+      if (act === 'check') return json(res, 200, { ok: true, state: await checkHub(), settings: publicSettings() });
+      if (act === 'pull') { const r = await pullEvents(); return json(res, 200, { ok: true, events: r.events, opens: r.opens || 0, inq: r.leads || 0, news: r.news || [], leads: (r.ids || []).map((x) => store.getLead(x)).filter(Boolean).map(withDemoInfo) }); }
+      if (act === 'test') return json(res, 200, await hubNotify('Проверка связи из Витрины. Уведомления работают.'));
+      if (act === 'seen') {
+        const b = await readBody(req);
+        const l = store.getLead(String(b.id || ''));
+        if (l) store.patchLead(l.id, { seenOpen: true, seenInquiry: true });
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 404, { error: 'Нет такого действия' });
+    } catch (e) {
+      return json(res, 200, { ok: false, message: e.message, settings: publicSettings() });
+    }
+  }
+
+  if (p === '/api/test/vercel' && m === 'POST') {
+    try {
+      const b = await readBody(req);
+      const key = b.key || store.settings().vercelToken;
+      if (!key) throw new Error('Токен не указан');
+      return json(res, 200, await pingVercel(key));
+    } catch (e) {
+      return json(res, 200, { ok: false, message: e.message });
+    }
+  }
+
+  // Окно браузера, в котором идёт поиск по картам: показать (для проверки «я не робот») или спрятать
+  if (parts[1] === 'browser' && m === 'POST' && ['show', 'hide', 'close'].includes(parts[2])) {
+    const br = await loadBrowser();
+    const fn = br.mod?.[{ show: 'showWindow', hide: 'hideWindow', close: 'closeBrowser' }[parts[2]]];
+    if (typeof fn !== 'function') return json(res, 200, { ok: false, message: 'Управление браузером недоступно' });
+    try {
+      await withTimeout(Promise.resolve(fn()), 15000);
+      return json(res, 200, { ok: true });
+    } catch (e) {
+      return json(res, 200, { ok: false, message: e.message });
+    }
+  }
+
+  if (p === '/api/search' && m === 'POST') {
+    const b = await readBody(req);
+    return runSearch(req, res, b);
+  }
+
+  if (p === '/api/leads' && m === 'POST') {
+    const b = await readBody(req);
+    if (!b.name) return json(res, 400, { error: 'Нужно название' });
+    const c = sanitizeContacts({ ...emptyContacts(), ...(b.contacts || {}) });
+    const kind = b.kind || detectKind([], b.name);
+    const lead = store.addLead({
+      source: 'manual',
+      name: b.name,
+      kind,
+      group: groupOfKind(kind),
+      rubrics: [],
+      city: b.city || '',
+      address: b.address || '',
+      rating: Number(b.rating) || 0,
+      reviews: Number(b.reviews) || 0,
+      branchCount: 1,
+      links: b.links || { dgis: '', yandex: '' },
+      contacts: c,
+      contactsKnown: true,
+    });
+    return json(res, 200, withDemoInfo(lead));
+  }
+
+  if (p === '/api/leads/bulk-delete' && m === 'POST') {
+    const b = await readBody(req);
+    const all = store.allLeads();
+    let ids;
+    if (Array.isArray(b.ids)) ids = b.ids.map(String);
+    else if (b.status) ids = all.filter((l) => l.status === b.status).map((l) => l.id);
+    else if (b.kind) ids = all.filter((l) => l.kind === b.kind).map((l) => l.id);
+    else if (b.source) ids = all.filter((l) => l.source === b.source).map((l) => l.id);
+    else if (b.all === true) ids = all.map((l) => l.id);
+    else return json(res, 400, { error: 'Укажите, что удалять: ids, status, kind или all' });
+    if (b.block) for (const id of ids) store.blockLead(store.getLead(id), b.reason || 'удалён с запретом');
+    const removed = store.removeMany(ids);
+    removed.forEach(removeLeadFiles);
+    return json(res, 200, { deleted: removed.length, ids: removed.map((l) => l.id), unpublished: removed.filter((l) => l.demo?.publishedUrl).length });
+  }
+
+  if (p === '/api/leads/bulk-status' && m === 'POST') {
+    const b = await readBody(req);
+    if (!STATUSES.some((s) => s.id === b.status)) return json(res, 400, { error: 'Нет такого статуса' });
+    const out = [];
+    for (const id of Array.isArray(b.ids) ? b.ids : []) {
+      const lead = store.getLead(String(id));
+      if (!lead) continue;
+      out.push(withDemoInfo(lead.status === b.status ? lead : store.patchLead(lead.id, { status: b.status, statusAt: Date.now() })));
+    }
+    return json(res, 200, { updated: out.length, leads: out });
+  }
+
+  // ── чёрный список ──
+  // Экспорт в Excel: все заведения или выбранные (?ids=a,b,c)
+  if (p === '/api/export.xlsx' && m === 'GET') {
+    const ids = (url.searchParams.get('ids') || '').split(',').filter(Boolean);
+    const leads = (ids.length ? ids.map((id) => store.getLead(id)).filter(Boolean) : store.allLeads()).map(withDemoInfo);
+    const buf = exportXlsx(leads);
+    const d = new Date();
+    const name = `vitrina-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.xlsx`;
+    res.writeHead(200, {
+      'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'content-disposition': `attachment; filename="${name}"`,
+      'content-length': buf.length,
+      'cache-control': 'no-store',
+    });
+    return res.end(buf);
+  }
+  // Резервная копия базы файлом. ?keys=1: вместе с ключами DeepSeek, 2ГИС и Vercel
+  if (p === '/api/backup' && m === 'GET') {
+    const withKeys = url.searchParams.get('keys') === '1';
+    const body = Buffer.from(JSON.stringify(store.snapshot({ withKeys })));
+    const d = new Date();
+    const name = `vitrina-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'content-length': body.length, 'cache-control': 'no-store' });
+    return res.end(body);
+  }
+  if (p === '/api/backups' && m === 'GET') return json(res, 200, { items: store.listBackups(), dir: store.BACKUP_DIR });
+  if (p === '/api/backups' && m === 'POST') {
+    const name = store.backupNow('manual');
+    return json(res, 200, { name, items: store.listBackups(), dir: store.BACKUP_DIR });
+  }
+  // Восстановить из файла копии или из копии в data/backups (?name=...)
+  if (p === '/api/restore' && m === 'POST') {
+    // только из самой программы: чужая страница не может отправить application/json без разрешения CORS
+    if (!/application\/json/i.test(req.headers['content-type'] || '')) return json(res, 415, { error: 'Нужен application/json' });
+    const name = url.searchParams.get('name');
+    let obj;
+    if (name) {
+      if (!/^db-[\w.-]+\.json$/.test(name)) return json(res, 400, { error: 'Неверное имя копии' });
+      obj = JSON.parse(fs.readFileSync(path.join(store.BACKUP_DIR, name), 'utf8'));
+    } else obj = await readBody(req, 200e6);
+    try {
+      return json(res, 200, store.restore(obj));
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+
+  if (p === '/api/blacklist' && m === 'GET') return json(res, 200, { items: store.blacklist().map(({ keys, ...e }) => e) });
+  if (p === '/api/blacklist' && m === 'POST') {
+    // { ids, reason, remove }: занести заведения в список; remove: true ещё и убрать их из базы
+    const b = await readBody(req);
+    const ids = (Array.isArray(b.ids) ? b.ids : []).map(String);
+    let n = 0;
+    for (const id of ids) if (store.blockLead(store.getLead(id), b.reason || '')) n++;
+    let removed = [];
+    if (b.remove) {
+      removed = store.removeMany(ids);
+      removed.forEach(removeLeadFiles);
+    } else for (const id of ids) store.patchLead(id, { blocked: true, ...(store.getLead(id)?.status === 'new' ? { status: 'rejected', statusAt: Date.now() } : {}) });
+    return json(res, 200, { blocked: n, removed: removed.map((l) => l.id), leads: b.remove ? [] : ids.map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo), total: store.blacklist().length });
+  }
+  if (parts[1] === 'blacklist' && parts[2] && m === 'DELETE') {
+    const id = parts[2];
+    const entry = store.blacklist().find((e) => e.id === id);
+    const n = store.unblock(id);
+    if (entry?.leadId && store.getLead(entry.leadId)) store.patchLead(entry.leadId, { blocked: false });
+    return json(res, 200, { removed: n, total: store.blacklist().length });
+  }
+
+  if (p === '/api/import' && m === 'POST') {
+    const b = await readBody(req);
+    const rows = String(b.text || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const created = [];
+    for (const line of rows) {
+      const cells = line.split(/[;\t]/).map((x) => x.trim());
+      if (/^(название|name)$/i.test(cells[0])) continue;
+      const [name, city, phone, site, tg] = cells;
+      if (!name) continue;
+      const c = emptyContacts();
+      if (phone) c.phones = [normPhone(phone)];
+      if (site) {
+        const n = normalizeContacts([{ contacts: [{ type: 'website', value: site }] }]);
+        Object.assign(c, { website: n.website, vk: n.vk, telegram: n.telegram, instagram: n.instagram, max: n.max, whatsapp: n.whatsapp, other: n.other });
+      }
+      if (tg) c.telegram = tg.replace(/^.*t\.me\//, '').replace(/^@/, '');
+      const kind = b.kind || detectKind([], name);
+      created.push(
+        withDemoInfo(
+          store.addLead({ source: 'import', name, kind, group: groupOfKind(kind), rubrics: [], city: city || b.city || '', address: '', rating: 0, reviews: 0, branchCount: 1, links: { dgis: '', yandex: '' }, contacts: sanitizeContacts(c), contactsKnown: true }),
+        ),
+      );
+    }
+    return json(res, 200, { created });
+  }
+
+  // Проверка сайтов на телефоне очередью: { ids } или { all: true, fresh: дни } — только у кого есть сайт
+  if (p === '/api/sitecheck/run' && m === 'POST') {
+    const b = await readBody(req);
+    const fresh = Number(b.skipFreshDays ?? 7) * 864e5;
+    let ids = Array.isArray(b.ids) ? b.ids.map(String) : store.allLeads().map((l) => l.id);
+    ids = ids.filter((id) => {
+      const l = store.getLead(id);
+      if (!l || !sanitizeContacts(l.contacts).website) return false;
+      if (!Array.isArray(b.ids) && l.mobile && Date.now() - (l.mobile.checkedAt || 0) < fresh) return false;
+      return !sc.queue.includes(id) && sc.current?.id !== id;
+    });
+    if (!sc.running) Object.assign(sc, { total: 0, done: 0, errors: [] });
+    sc.queue.push(...ids);
+    sc.total += ids.length;
+    if (ids.length) scLoop();
+    return json(res, 200, { added: ids.length, ...scStatus(Number(b.since) || Date.now()) });
+  }
+  if (p === '/api/sitecheck/status' && m === 'GET') return json(res, 200, scStatus(Number(url.searchParams.get('since')) || 0));
+  if (p === '/api/sitecheck/stop' && m === 'POST') {
+    sc.stop = true;
+    sc.queue = [];
+    return json(res, 200, scStatus(Date.now()));
+  }
+
+  // /api/leads/:id[/...]
+  if (parts[1] === 'leads' && parts[2]) {
+    const id = parts[2];
+    const lead = store.getLead(id);
+    if (!lead) return json(res, 404, { error: 'Лид не найден' });
+    const sub = parts[3];
+
+    if (!sub && m === 'PATCH') {
+      const b = await readBody(req);
+      const patch = {};
+      for (const k of ['status', 'notes', 'name', 'city', 'address', 'kind', 'rating', 'reviews', 'links', 'goods', 'photos', 'hours', 'description', 'features', 'deal']) if (k in b) patch[k] = b[k];
+      if (b.contacts) {
+        const c = sanitizeContacts({ ...emptyContacts(), ...b.contacts });
+        patch.contacts = c;
+        patch.contactsKnown = true;
+        // сменился сайт → старая проверка не годится
+        if ((sanitizeContacts(lead.contacts).website || '') !== (c.website || '')) Object.assign(patch, { site: null, mobile: null });
+      }
+      if (patch.status && patch.status !== lead.status) {
+        patch.statusAt = Date.now();
+        // перевели в «Отправлено» руками: считаем это первым касанием, от него пойдут напоминания
+        if (patch.status === 'sent' && !(lead.touches || []).length) patch.touches = [{ at: Date.now(), kind: 'first', variant: lead.lastVariant || '' }];
+      }
+      if (patch.deal) patch.deal = cleanDeal(patch.deal, lead.deal);
+      return json(res, 200, withDemoInfo(store.patchLead(id, patch)));
+    }
+
+    // Записать касание: первое сообщение или повторное. { variant, text }
+    if (sub === 'touch' && m === 'POST') {
+      const b = await readBody(req);
+      const touches = [...(lead.touches || [])];
+      touches.push({ at: Date.now(), kind: touches.length ? 'follow' : 'first', variant: String(b.variant || '').slice(0, 20) });
+      const patch = { touches };
+      if (['new', 'work', 'demo'].includes(lead.status)) Object.assign(patch, { status: 'sent', statusAt: Date.now() });
+      if (!lead.sentVariant && b.variant) patch.sentVariant = String(b.variant).slice(0, 20);
+      return json(res, 200, withDemoInfo(store.patchLead(id, patch)));
+    }
+    if (sub === 'touch' && m === 'DELETE') {
+      const touches = (lead.touches || []).slice(0, -1);
+      return json(res, 200, withDemoInfo(store.patchLead(id, { touches })));
+    }
+
+    // Аудит сайта в PDF: проверка, снимки компьютера и телефона, демо как альтернатива
+    if (sub === 'audit' && m === 'POST') {
+      const website = sanitizeContacts(lead.contacts).website;
+      if (!website) return json(res, 400, { error: 'У заведения нет сайта, аудит делать не по чему' });
+      const s = store.settings();
+      let site = lead.site;
+      if (!site || Date.now() - (site.checkedAt || 0) > 864e5) site = await checkSite(website).catch(() => lead.site);
+      if (site) store.patchLead(id, { site });
+      const pr = await printer();
+      const url = site?.url || (/^https?:/i.test(website) ? website : 'http://' + website);
+      const shots = {};
+      const tries = [];
+      if (site?.status !== 'dead') {
+        tries.push(pr.screenshotJpeg(url, { width: 1280, height: 800 }).then((x) => (shots.desktop = x)));
+        tries.push(pr.screenshotJpeg(url, { width: 390, height: 780, scale: 2, mobile: true }).then((x) => (shots.mobile = x)));
+      }
+      if (lead.demo?.slug) tries.push(pr.screenshotJpeg(selfUrl(`/demo/${lead.demo.slug}/`), { width: 390, height: 780, scale: 2, mobile: true }).then((x) => (shots.demo = x)));
+      await Promise.allSettled(tries);
+      const file = `audit-${id}`;
+      fs.writeFileSync(path.join(DOCS_DIR(), file + '.html'), auditHtml(withDemoInfo(store.getLead(id)), site, shots, s));
+      const buf = await pr.pdf(selfUrl(`/demo/_docs/${file}.html`));
+      fs.writeFileSync(path.join(DOCS_DIR(), file + '.pdf'), buf);
+      const upd = store.patchLead(id, { auditAt: Date.now() });
+      return json(res, 200, { lead: withDemoInfo(upd), url: `/demo/_docs/${file}.pdf`, html: `/demo/_docs/${file}.html`, shots: Object.keys(shots) });
+    }
+
+    // Счёт и договор: { kind: 'invoice' | 'contract', part: 'prepay' | 'final' | 'full' | 'support' }
+    if (sub === 'doc' && m === 'POST') {
+      const b = await readBody(req);
+      const s = store.settings();
+      const deal = cleanDeal(lead.deal || {}, lead.deal);
+      let html, file, patch = {};
+      if (b.kind === 'contract') {
+        if (!deal.contractNo) Object.assign(deal, { contractNo: store.nextDocNo(), contractAt: Date.now() });
+        html = contractHtml(withDemoInfo(lead), deal, s);
+        file = `contract-${id}`;
+      } else {
+        const price = deal.price || s.priceFrom || 0;
+        const pct = deal.prepay;
+        const prepay = Math.round((price * pct) / 100);
+        const part = ['prepay', 'final', 'full', 'support'].includes(b.part) ? b.part : pct > 0 && pct < 100 ? 'prepay' : 'full';
+        const amount = part === 'prepay' ? prepay : part === 'final' ? price - prepay : part === 'support' ? deal.support || s.priceSupport : price;
+        const title = { prepay: `Предоплата ${pct}% за создание сайта`, final: 'Окончательный расчёт за создание сайта', full: 'Создание сайта', support: `Поддержка сайта за ${new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}` }[part];
+        const inv = { no: store.nextDocNo(), at: Date.now(), part, amount, title, client: lead.name, items: [{ name: title, qty: 1, price: amount }] };
+        deal.invoices = [...(deal.invoices || []), { no: inv.no, at: inv.at, part, amount }];
+        html = invoiceHtml(withDemoInfo(lead), inv, s);
+        file = `invoice-${id}-${inv.no}`;
+      }
+      patch.deal = deal;
+      fs.writeFileSync(path.join(DOCS_DIR(), file + '.html'), html);
+      let url = `/demo/_docs/${file}.html`, pdfOk = false;
+      try {
+        const pr = await printer();
+        fs.writeFileSync(path.join(DOCS_DIR(), file + '.pdf'), await pr.pdf(selfUrl(`/demo/_docs/${file}.html`)));
+        url = `/demo/_docs/${file}.pdf`;
+        pdfOk = true;
+      } catch (e) {
+        console.error('PDF не получился, отдаю страницу для печати:', e.message);
+      }
+      const upd = store.patchLead(id, patch);
+      return json(res, 200, { lead: withDemoInfo(upd), url, html: `/demo/_docs/${file}.html`, pdf: pdfOk });
+    }
+    if (!sub && m === 'DELETE') {
+      const gone = store.removeLead(id);
+      removeLeadFiles(gone);
+      return json(res, 200, { ok: true, unpublished: !!gone?.demo?.publishedUrl });
+    }
+
+    if (sub === 'analyze' && m === 'POST') {
+      const website = sanitizeContacts(lead.contacts).website;
+      if (!website) return json(res, 400, { error: 'У заведения нет сайта' });
+      const site = await checkSite(website);
+      // результаты проверки на телефоне сохраняются при повторной обычной проверке
+      return json(res, 200, withDemoInfo(store.patchLead(id, { site: lead.mobile && lead.mobile.url === (/^https?:/i.test(website) ? website : 'http://' + website) ? mergeMobile(site, lead.mobile) : site })));
+    }
+
+    // Проверка сайта на телефоне: несколько разрешений, нажатия, ссылки. Долго: до 2–3 минут.
+    if (sub === 'mobile' && m === 'POST') {
+      if (sc.current?.id === id) return json(res, 409, { error: 'Этот сайт уже проверяется в очереди' });
+      const upd = await runMobileCheck(id);
+      return json(res, 200, withDemoInfo(upd));
+    }
+
+    if (sub === 'enrich' && m === 'POST') {
+      return json(res, 200, await enrichLead(lead));
+    }
+
+    // Готовое сообщение для быстрой отправки из карточки: один и тот же текст и для ссылки в мессенджер, и для буфера обмена
+    if (sub === 'ready-message' && m === 'GET') {
+      const r = await readyMessage(lead);
+      return json(res, 200, r);
+    }
+    // Переход в мессенджер с вставленным текстом: /api/leads/:id/go/wa|tg|max|vk
+    if (sub === 'go' && m === 'GET') {
+      const ch = parts[4];
+      const c = sanitizeContacts(lead.contacts);
+      const r = await readyMessage(lead);
+      const t = encodeURIComponent(r.text);
+      const tgUser = String(c.telegram || '').replace(/^@/, '').replace(/^.*t\.me\//, '').replace(/[/?#].*$/, '');
+      const url =
+        ch === 'wa' && c.whatsapp ? `https://wa.me/${String(c.whatsapp).replace(/\D/g, '')}?text=${t}`
+        : ch === 'tg' && tgUser ? (/^\+?\d{10,}$/.test(tgUser) ? `https://t.me/+${tgUser.replace(/\D/g, '')}` : `https://t.me/${tgUser}?text=${t}`)
+        : ch === 'max' && c.max ? (/^https?:/i.test(c.max) ? c.max : 'https://max.ru/' + c.max)
+        : ch === 'vk' && c.vk ? (/^https?:/i.test(c.vk) ? c.vk : 'https://vk.com/' + c.vk)
+        : '';
+      if (!url) {
+        res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end('<p style="font:16px sans-serif">У заведения нет такого контакта.</p>');
+      }
+      res.writeHead(302, { location: url, 'cache-control': 'no-store' });
+      return res.end();
+    }
+
+    if (sub === 'insights' && m === 'GET') {
+      let rivals = [];
+      try { rivals = competitors(lead, { extra: store.allLeads(), limit: 5 }); } catch {}
+      return json(res, 200, { weak: lead.weak || [], reviewsReadAt: lead.reviewsReadAt || 0, reviewsRead: lead.reviewsRead || 0, rivals });
+    }
+
+    if (sub === 'message' && m === 'POST') {
+      const b = await readBody(req);
+      const d = msgInfo(lead);
+      const link = lead.demo?.publishedUrl || '';
+      if (b.variant === 'followup') return json(res, 200, { text: followupMessage(d, store.settings(), link), ai: false, due: followupDue(lead, store.settings()) });
+      if (b.variant && b.variant !== lead.lastVariant) store.patchLead(id, { lastVariant: String(b.variant).slice(0, 20) });
+      if (b.ai === false) return json(res, 200, { text: templateMessage(d, store.settings(), b.variant || 'demo', link), ai: false });
+      const out = await writeMessage(d, store.settings(), b.variant || 'demo', link);
+      return json(res, 200, out);
+    }
+
+    if (sub === 'demo') {
+      const act = parts[4];
+      if (!act && m === 'POST') {
+        const b = await readBody(req);
+        const r = await ensureConfig(lead, { regenerate: !!b.regenerate, ai: b.ai !== false });
+        const config = r.config || r;
+        if (!lead.demo?.config || b.regenerate) store.patchLead(id, { demo: { ...(lead.demo || {}), config } });
+        return json(res, 200, { config, aiError: r.aiError || null, saved: !!lead.demo?.slug, publishedUrl: lead.demo?.publishedUrl || '' });
+      }
+      if (!act && m === 'PUT') {
+        const b = await readBody(req);
+        const { slug } = writeSiteFiles(lead, b.config);
+        let upd = store.patchLead(id, { demo: { ...(lead.demo || {}), config: b.config, slug, savedAt: Date.now() }, ...(lead.status === 'new' || lead.status === 'work' ? { status: 'demo', statusAt: Date.now() } : {}) });
+        // сразу выкладываем на Vercel: в сообщение уйдёт готовая ссылка
+        const s = store.settings();
+        let publishError = '';
+        if (s.vercelToken && s.autoPublish !== false && b.publish !== false) {
+          try {
+            const r = await withTimeout(publishToVercel(s.vercelToken, slug, withBeacon(renderSite(b.config), s.hubUrl, slug)), 45000);
+            upd = store.patchLead(id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl } });
+            await registerSite(slug, lead.name);
+          } catch (e) {
+            publishError = e.message;
+          }
+        }
+        return json(res, 200, { lead: withDemoInfo(upd), localUrl: `/demo/${slug}/`, publishedUrl: upd.demo.publishedUrl || '', publishError });
+      }
+      if (act === 'publish' && m === 'POST') {
+        const s = store.settings();
+        if (!s.vercelToken) return json(res, 400, { error: 'Нужен токен Vercel: Настройки, Публикация' });
+        if (!lead.demo?.config) return json(res, 400, { error: 'Сначала сохраните демо' });
+        const { slug, html } = writeSiteFiles(lead, lead.demo.config);
+        try {
+          const r = await publishToVercel(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug));
+          const upd = store.patchLead(id, { demo: { ...lead.demo, slug, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl } });
+          await registerSite(slug, lead.name);
+          return json(res, 200, { lead: withDemoInfo(upd), url: r.url });
+        } catch (e) {
+          return json(res, 502, { error: e.message });
+        }
+      }
+      // Видео-превью: прокрутка демо на телефоне, 60 кадров в секунду
+      if (act === 'video' && m === 'POST') {
+        if (!lead.demo?.slug) return json(res, 400, { error: 'Сначала сохраните демо' });
+        if (videoBusy) return json(res, 409, { error: 'Уже записываю другое видео, подождите минуту' });
+        videoBusy = true;
+        try {
+          const slug = lead.demo.slug;
+          const muxerSrc = (readEmbedded('public/vendor/mp4-muxer.js') || fs.readFileSync(path.join(PUBLIC, 'vendor', 'mp4-muxer.js'))).toString('utf8');
+          const pr = await printer();
+          const r = await withTimeout(pr.scrollVideo(selfUrl(`/demo/${slug}/`), { muxerSrc }), 240000, 'Видео записывалось слишком долго');
+          fs.writeFileSync(path.join(store.SITES_DIR, slug, 'preview.mp4'), r.mp4);
+          const upd = store.patchLead(id, { demo: { ...lead.demo, videoAt: Date.now(), videoInfo: { seconds: r.seconds, size: r.mp4.length, codec: r.codec } } });
+          return json(res, 200, { lead: withDemoInfo(upd), url: `/demo/${slug}/preview.mp4?t=${Date.now()}`, ...upd.demo.videoInfo });
+        } finally {
+          videoBusy = false;
+        }
+      }
+      // Показать файл в папке (Windows): чтобы перетащить видео в мессенджер
+      if (act === 'reveal' && m === 'POST') {
+        const b = await readBody(req);
+        const name = b.file === 'video' ? 'preview.mp4' : 'phone.png';
+        const f = path.join(store.SITES_DIR, lead.demo?.slug || '_', name);
+        if (!fs.existsSync(f)) return json(res, 404, { error: 'Файла ещё нет' });
+        if (process.platform === 'win32') exec(`explorer /select,"${f}"`);
+        return json(res, 200, { ok: true, path: f });
+      }
+      // Картинка демо на телефоне: отправить в мессенджер вместе со ссылкой
+      if (act === 'shot' && m === 'POST') {
+        if (!lead.demo?.slug) return json(res, 400, { error: 'Сначала сохраните демо' });
+        const slug = lead.demo.slug;
+        const dir = path.join(store.SITES_DIR, slug);
+        fs.writeFileSync(path.join(dir, 'phone.html'), phoneCardHtml(`/demo/${slug}/`, lead.name));
+        const pr = await printer();
+        const png = await pr.screenshot(selfUrl(`/demo/${slug}/phone.html`), { width: 560, height: 980, scale: 2 });
+        fs.writeFileSync(path.join(dir, 'phone.png'), png);
+        const upd = store.patchLead(id, { demo: { ...lead.demo, shotAt: Date.now() } });
+        return json(res, 200, { lead: withDemoInfo(upd), url: `/demo/${slug}/phone.png?t=${Date.now()}` });
+      }
+      if (act === 'html' && m === 'GET') {
+        if (!lead.demo?.config) return json(res, 404, { error: 'Демо ещё не создано' });
+        const html = renderSite(lead.demo.config);
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'content-disposition': `attachment; filename="${lead.demo.slug || 'site'}.html"`,
+        });
+        return res.end(html);
+      }
+    }
+  }
+
+  return json(res, 404, { error: 'Нет такого метода' });
+}
+
+async function dgisPing(key) {
+  const { mod, error } = await loadProvider('2gis');
+  if (error) throw new Error(error);
+  return mod.ping(key);
+}
+
+// Файл интерфейса: из exe (встроенный) или с диска
+function serveApp(res, rel) {
+  if (IS_EXE) {
+    const buf = readEmbedded(rel);
+    if (!buf) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end('Не найдено');
+    }
+    res.writeHead(200, { 'content-type': MIME[path.extname(rel).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-cache' });
+    return res.end(buf);
+  }
+  const f = safeJoin(ROOT, rel);
+  return f ? serveFile(res, f) : json(res, 403, {});
+}
+
+function serveFile(res, file) {
+  fs.readFile(file, (err, buf) => {
+    if (err) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end('Не найдено');
+    }
+    res.writeHead(200, { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-cache' });
+    res.end(buf);
+  });
+}
+
+const safeJoin = (base, rel) => {
+  const f = path.normalize(path.join(base, rel));
+  return f === base || f.startsWith(base + path.sep) ? f : null;
+};
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+
+    // Клиентский конструктор импортирует общие модули прямо из lib/ (нужен живой предпросмотр сайта)
+    if (url.pathname.startsWith('/lib/')) {
+      const rel = path.posix.normalize(decodeURIComponent(url.pathname));
+      // в браузер отдаём только генератор сайтов (там нет ключей и серверного кода)
+      if (!rel.startsWith('/lib/sitegen/')) return json(res, 403, {});
+      return serveApp(res, rel.slice(1));
+    }
+    if (url.pathname.startsWith('/demo/')) {
+      let rel = decodeURIComponent(url.pathname.slice(6));
+      if (rel.endsWith('/') || !rel) rel += 'index.html';
+      const f = safeJoin(store.SITES_DIR, rel);
+      return f ? serveFile(res, f) : json(res, 403, {});
+    }
+    let rel = path.posix.normalize(decodeURIComponent(url.pathname));
+    if (rel === '/') rel = '/index.html';
+    if (rel.includes('..')) return json(res, 403, {});
+    return serveApp(res, 'public' + rel);
+  } catch (e) {
+    if (!res.headersSent) json(res, 500, { error: e.message });
+    else res.end();
+  }
+});
+
+// ready: адрес, когда сервер слушает порт (нужен окну-приложению из app.js)
+export const ready = new Promise((resolve, reject) => {
+  server.once('error', reject);
+  // резервная копия базы раз в сутки
+  store.autoBackup();
+  setInterval(() => store.autoBackup(), 3 * 3600e3).unref();
+  startHubLoop();
+  scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
+  server.listen(PORT, '127.0.0.1', () => {
+    server.off('error', reject);
+    const url = `http://localhost:${PORT}`;
+    console.log(`Витрина запущена: ${url}`);
+    if (process.env.NO_OPEN !== '1' && process.platform === 'win32') exec(`start "" ${url}`);
+    resolve(url);
+  });
+});
+ready.catch((e) => {
+  console.error(e.code === 'EADDRINUSE' ? `Порт ${PORT} занят. Закройте другую копию Витрины или запустите с PORT=другой_порт.` : `Сервер не запустился: ${e.message}`);
+  if (!process.env.VITRINA_APP) process.exit(1);
+});
+
+// При закрытии программы закрываем и окно браузера, которым ходили по картам
+let quitting = false;
+export async function shutdown() {
+  if (quitting) return;
+  quitting = true;
+  const br = modCache.get('lib/browser/cdp.js');
+  try {
+    if (br?.closeBrowser) await withTimeout(Promise.resolve(br.closeBrowser()), 3000);
+  } catch {}
+  process.exit(0);
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
+  try {
+    process.on(sig, shutdown);
+  } catch {}
+}

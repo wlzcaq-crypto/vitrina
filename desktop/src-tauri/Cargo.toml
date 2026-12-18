@@ -1,0 +1,21 @@
+[package]
+name = "vitrina"
+version = "0.2.0"
+description = "Витрина: поиск заведений без сайта, CRM и демо-сайты"
+edition = "2021"
+rust-version = "1.92"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+open = "5"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

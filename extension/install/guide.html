@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Как поставить расширение Витрины</title>
+<style>
+:root { --bg: #18181a; --card: #222224; --line: #303033; --fg: #ededed; --mut: #9d9da3; --amber: #e8a33d; --red: #ff3d4d; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 48px 24px 80px; }
+.top { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0; }
+.lead { color: var(--mut); margin: 6px 0 32px; }
+ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; counter-reset: s; }
+li { counter-increment: s; background: var(--card); border-radius: 14px; padding: 18px 20px 18px 64px; position: relative; }
+li::before { content: counter(s); position: absolute; left: 18px; top: 16px; width: 30px; height: 30px; border-radius: 50%; background: var(--amber); color: #18181a; font-weight: 700; display: grid; place-items: center; }
+li b { font-weight: 600; }
+.mut { color: var(--mut); font-size: 14px; }
+.mock { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; background: #1b1b1d; font-size: 14px; }
+.sw { width: 36px; height: 20px; border-radius: 10px; background: var(--red); position: relative; flex: none; }
+.sw::after { content: ""; position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+.fakebtn { border: 1px solid #555; border-radius: 6px; padding: 5px 12px; font-size: 13.5px; }
+.path { display: flex; gap: 8px; margin-top: 12px; }
+.path code { flex: 1; background: #111; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font: 13.5px/1.3 Consolas, monospace; overflow: auto; white-space: nowrap; }
+button { all: unset; cursor: pointer; background: var(--amber); color: #18181a; font-weight: 600; border-radius: 8px; padding: 0 14px; font-size: 14px; display: grid; place-items: center; }
+kbd { background: #333; border-radius: 5px; padding: 1px 7px; font: 13px Consolas, monospace; }
+h2 { font-size: 19px; margin: 40px 0 12px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.card { background: var(--card); border-radius: 14px; padding: 16px 18px; }
+.card h3 { margin: 0 0 6px; font-size: 15.5px; }
+.card p { margin: 0; color: var(--mut); font-size: 14px; }
+.note { border-left: 3px solid var(--amber); padding: 4px 0 4px 14px; color: var(--mut); font-size: 14.5px; margin: 14px 0; }
+.upd { display: none; background: rgba(232,163,61,.12); border: 1px solid rgba(232,163,61,.4); border-radius: 12px; padding: 14px 18px; margin-bottom: 20px; }
+@media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <svg width="40" height="40" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#232325"/><path d="M6 9.5h20v3.75c0 .83-.67 1.5-1.5 1.5h-17c-.83 0-1.5-.67-1.5-1.5z" fill="#e8a33d"/><rect x="8.1" y="17.2" width="15.8" height="6.6" rx=".7" fill="none" stroke="#ededed" stroke-width="1.6"/><path d="M16 17.6v5.8" stroke="#ededed" stroke-width="1.3"/></svg>
+    <h1>Расширение Витрины</h1>
+  </div>
+  <p class="lead" id="lead">Файлы уже на месте. Осталось включить расширение в браузере: три щелчка.</p>
+
+  <div class="upd" id="upd"><b>Это обновление.</b> Откройте страницу расширений и нажмите круглую стрелку «Обновить» у «Витрина: лиды с карт». Потом обновите вкладки карт и мессенджеров клавишей <kbd>F5</kbd>.</div>
+
+  <ol>
+    <li><b>Откройте страницу расширений.</b> Она должна была открыться в соседней вкладке. Если нет: в Opera GX нажмите <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> или наберите в адресной строке <kbd id="extpage">opera://extensions</kbd>.</li>
+    <li><b>Включите «Режим разработчика».</b> Переключатель справа вверху страницы. Без него Opera не даёт ставить расширения не из своего магазина.
+      <div class="mock"><span style="flex:1">Режим разработчика</span><span class="sw"></span></div>
+    </li>
+    <li><b>Нажмите «Загрузить распакованное расширение»</b> и выберите папку. Путь уже в буфере обмена: в окне выбора щёлкните в поле «Папка», нажмите <kbd>Ctrl</kbd>+<kbd>V</kbd>, затем «Выбор папки».
+      <div class="mock"><span class="fakebtn">Загрузить распакованное расширение</span><span class="fakebtn">Упаковать расширение</span></div>
+      <div class="path"><code id="path">%LOCALAPPDATA%\Vitrina\extension</code><button id="copy">Копировать</button></div>
+    </li>
+    <li><b>Закрепите значок.</b> Щёлкните по кубику справа от адресной строки и нажмите булавку рядом с «Витрина». На значке будет число: сколько заведений пора напомнить.</li>
+  </ol>
+
+  <div class="note">Opera может спросить про «Разрешить доступ к результатам поиска». Если панель не появилась на Яндекс Картах, откройте «Подробнее» у расширения и включите этот переключатель.</div>
+
+  <h2>Как пользоваться</h2>
+  <div class="grid">
+    <div class="card"><h3>Карточка на карте</h3><p>Откройте заведение на Яндекс Картах или в 2ГИС. Справа панель: есть ли оно в базе, писали ли ему, потенциал и почему. Кнопка «В Витрину» или <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>.</p></div>
+    <div class="card"><h3>Вся выдача</h3><p>Найдите «барбершоп Казань». Панель посчитает, сколько подходит: без сайта, не сети, не в базе. «Пролистать» загрузит всё, «Забрать» добавит подходящие. У названий в списке видны значки.</p></div>
+    <div class="card"><h3>Переписка</h3><p>Откройте чат в WhatsApp Web, Telegram Web или VK. Помощник узнает заведение по номеру, нику или названию и даст готовый текст, ответы на возражения и кнопку «Отправил».</p></div>
+    <div class="card"><h3>Напоминания</h3><p>Число на значке расширения: кому пора написать ещё раз. В окне расширения кнопки WhatsApp и Telegram открывают чат сразу с текстом напоминания.</p></div>
+  </div>
+  <div class="note">Помощник работает в обычной вкладке: web.whatsapp.com, web.telegram.org, vk.com/im. В боковой панели мессенджеров Opera GX расширения не запускаются.</div>
+  <div class="note">Панель можно перетащить за шапку, двойной щелчок по шапке возвращает её на место. Кнопка «–» сворачивает её в маленькую плашку.</div>
+</main>
+<script>
+const q = new URLSearchParams(location.hash.slice(1));
+const p = q.get('path');
+if (p) document.getElementById('path').textContent = p;
+const b = q.get('browser') || '';
+const page = /Chrome/.test(b) ? 'chrome://extensions' : /Edge/.test(b) ? 'edge://extensions' : /Яндекс/.test(b) ? 'browser://tune' : 'opera://extensions';
+document.getElementById('extpage').textContent = page;
+if (q.get('update') === '1') {
+  document.getElementById('upd').style.display = 'block';
+  document.getElementById('lead').textContent = 'Новые файлы расширения уже на месте.';
+}
+document.getElementById('copy').onclick = async (e) => {
+  try { await navigator.clipboard.writeText(document.getElementById('path').textContent); e.target.textContent = 'Скопировано'; } catch { e.target.textContent = 'Выделите и скопируйте'; }
+};
+</script>
+</body>
+</html>

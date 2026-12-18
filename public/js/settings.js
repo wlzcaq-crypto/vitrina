@@ -1,0 +1,287 @@
+import { $, $$, esc, icon, api, toast } from './util.js';
+import { state, emit, bulkDelete } from './state.js';
+import { openAddLead, openImport, confirmModal } from './modals.js';
+
+let root;
+
+export function mountSettings(el) {
+  root = el;
+  const s = state.settings;
+  const keyField = (id, label, set, masked, ph) => `<div class="field"><label for="${id}">${label}</label><div class="key-row"><input class="inp" id="${id}" type="password" autocomplete="off" placeholder="${set ? masked + ' (сохранён)' : ph}"><button class="btn" data-act="test" data-k="${id}">Проверить</button>${set ? `<button class="btn ghost danger" data-act="clear" data-k="${id}" title="Удалить ключ">${icon('trash')}</button>` : ''}</div><div class="res" id="${id}-res"></div></div>`;
+  root.innerHTML = `<div class="head"><h1>Настройки</h1></div>
+<div class="settings"><div class="set-grid">
+<section class="set-card"><h2>Где искать заведения</h2>
+<p class="hint">Источник по умолчанию для поиска. В самом поиске его можно поменять для одного запуска.</p>
+<div class="radios" role="radiogroup" aria-label="Источник по умолчанию">${state.providers.map((p) => `<button role="radio" aria-checked="${s.provider === p.id}" class="radio ${s.provider === p.id ? 'on' : ''} ${p.available ? '' : 'off'}" data-act="provider" data-v="${p.id}"><i></i><span><b>${esc(p.name)}</b><small>${esc(p.hint)}</small></span>${p.available ? '' : '<em>скоро</em>'}</button>`).join('')}</div>
+<div class="row"><button class="btn" data-act="test-prov">Проверить источник</button><span class="res" id="prov-res"></span></div></section>
+
+<section class="set-card"><h2>Браузер для карт</h2>
+<p class="hint">Для Яндекс Карт и 2ГИС программа открывает отдельное окно браузера со своим профилем: ваши вкладки и пароли не трогаются. Если карты попросят пройти проверку «я не робот», пройдите её в этом окне, поиск продолжится сам.</p>
+<div class="field"><label for="browser">Каким браузером ходить</label><select class="sel" id="browser">${[['auto', 'Автоматически: Edge, если нет, то Chrome'], ['edge', 'Microsoft Edge'], ['chrome', 'Google Chrome']].map(([v, n]) => `<option value="${v}" ${s.browser === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+<div class="row"><button class="btn" data-act="br-show">${icon('monitor', 16)}Показать окно браузера</button><button class="btn ghost" data-act="br-close">Закрыть браузер</button></div></section>
+
+<section class="set-card"><h2>2ГИС API</h2>
+<p class="hint">Нужен только для источника «2ГИС API». Ключ берётся в <a href="https://platform.2gis.ru/" target="_blank" rel="noopener">кабинете платформы 2ГИС</a>. Демо-ключ бесплатный на месяц, но сайт и мессенджеры в нём закрыты, поэтому для поиска заведений без сайта удобнее Яндекс Карты.</p>
+${keyField('dgisKey', 'Ключ API', s.has.dgisKey, s.masked.dgisKey, 'Вставьте ключ')}
+<div class="field"><label for="dgisTier">Тариф ключа</label><select class="sel" id="dgisTier"><option value="demo" ${s.dgisTier === 'demo' ? 'selected' : ''}>Демо: по 10 на страницу, до 5 страниц</option><option value="full" ${s.dgisTier === 'full' ? 'selected' : ''}>Платный: по 50 на страницу</option></select></div></section>
+
+<section class="set-card"><h2>DeepSeek: сообщения и тексты сайта</h2>
+<p class="hint">Ключ создаётся на <a href="https://platform.deepseek.com/" target="_blank" rel="noopener">platform.deepseek.com</a>. Без него работают шаблонные тексты. ИИ пишет сообщение под конкретное заведение и тексты для демо-сайта.</p>
+${keyField('deepseekKey', 'Ключ API', s.has.deepseekKey, s.masked.deepseekKey, 'sk-…')}</section>
+
+<section class="set-card"><h2>Публикация демо</h2>
+<p class="hint">Vercel бесплатно размещает демо и даёт ссылку вида имя.vercel.app. Один раз: зарегистрируйтесь на <a href="https://vercel.com/signup" target="_blank" rel="noopener">vercel.com</a> (план Hobby, бесплатный), откройте <a href="https://vercel.com/account/tokens" target="_blank" rel="noopener">Account Settings, Tokens</a>, создайте токен и вставьте сюда.</p>
+${keyField('vercelToken', 'Токен Vercel', s.has.vercelToken, s.masked.vercelToken, 'Вставьте токен')}
+<label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish !== false ? 'checked' : ''}><span class="sw"></span>Публиковать демо сразу при сохранении: ссылка сама попадёт в сообщение</label></section>
+
+${hubCard(s)}
+
+<section class="set-card"><h2>Повторные касания</h2>
+<p class="hint">Когда вы отмечаете сообщение отправленным, программа ждёт ответа. Если ответа нет, заведение появится в «Напомнить» с готовым текстом. Третье касание идёт через удвоенный срок.</p>
+<div class="row2"><div class="field"><label for="followupDays">Напомнить через, дней</label><input class="inp mono" id="followupDays" type="number" min="1" max="30" value="${s.followupDays ?? 3}"></div><div class="field"><label for="followupMax">Сколько напоминаний</label><select class="sel" id="followupMax">${[0, 1, 2, 3].map((n) => `<option value="${n}" ${Number(s.followupMax ?? 2) === n ? 'selected' : ''}>${n === 0 ? 'Не напоминать' : n}</option>`).join('')}</select></div></div>
+<div><button class="btn" data-act="save-me">Сохранить</button></div></section>
+
+<section class="set-card"><h2>Реквизиты для счёта и договора</h2>
+<p class="hint">Попадают в счёт и договор. Договор это шаблон под самозанятого или ИП: прочитайте его перед первой отправкой.</p>
+<div class="row2"><div class="field"><label for="bizName">ФИО или название</label><input class="inp" id="bizName" value="${esc(s.bizName || '')}" placeholder="Иванов Иван Иванович"></div><div class="field"><label for="bizStatus">Статус</label><select class="sel" id="bizStatus">${['Самозанятый', 'ИП', 'ООО'].map((x) => `<option ${s.bizStatus === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>
+<div class="row2"><div class="field"><label for="bizInn">ИНН</label><input class="inp mono" id="bizInn" value="${esc(s.bizInn || '')}" inputmode="numeric"></div><div class="field"><label for="bizCity">Город в договоре</label><input class="inp" id="bizCity" value="${esc(s.bizCity || '')}" placeholder="г. Москва"></div></div>
+<div class="field"><label for="bizBank">Реквизиты для оплаты</label><textarea class="txt" id="bizBank" rows="3" placeholder="Банк, БИК, счёт или номер карты и телефон для СБП">${esc(s.bizBank || '')}</textarea></div>
+<div class="row2"><div class="field"><label for="prepayPercent">Предоплата по умолчанию, %</label><input class="inp mono" id="prepayPercent" type="number" min="0" max="100" step="10" value="${s.prepayPercent ?? 50}"></div><div class="field"><label for="devDays">Срок по умолчанию, дней</label><input class="inp mono" id="devDays" type="number" min="1" max="90" value="${s.devDays ?? 7}"></div></div>
+<div><button class="btn" data-act="save-me">Сохранить</button></div></section>
+
+<section class="set-card"><h2>Чёрный список</h2>
+<p class="hint">Кому уже писали, кто отказал или с кем не хотите работать. Такие заведения больше не появляются в поиске, даже из другого источника. Повторы тех, с кем уже идёт переписка, в поиск тоже не попадают.</p>
+<div id="bl-list" class="bl-list"><p class="muted small">Загружаю…</p></div></section>
+
+<section class="set-card"><h2>Вы и ваши цены</h2>
+<p class="hint">Эти данные попадают в текст сообщения и в плашку на демо-сайте.</p>
+<div class="row2"><div class="field"><label for="senderName">Как вас зовут</label><input class="inp" id="senderName" value="${esc(s.senderName)}"></div><div class="field"><label for="senderContact">Как с вами связаться</label><input class="inp" id="senderContact" value="${esc(s.senderContact)}" placeholder="@telegram или телефон"></div></div>
+<div class="row2"><div class="field"><label for="priceFrom">Цена сайта от, ₽</label><input class="inp mono" id="priceFrom" type="number" min="0" step="500" value="${s.priceFrom}"></div><div class="field"><label for="priceSupport">Поддержка в месяц, ₽</label><input class="inp mono" id="priceSupport" type="number" min="0" step="100" value="${s.priceSupport}"></div></div>
+<label class="tog"><input type="checkbox" id="showRibbon" ${s.showRibbon ? 'checked' : ''}><span class="sw"></span>Плашка «Демо-версия» на новых демо</label>
+<label class="tog"><input type="checkbox" id="linkFirst" ${s.linkFirst ? 'checked' : ''}><span class="sw"></span>Ссылка на демо сразу в первом сообщении (по умолчанию выключено: сначала спрашиваем «Могу скинуть скрин, посмотрите?», так отвечают чаще)</label>
+<label class="tog"><input type="checkbox" id="shortMsg" ${s.shortMsg ? 'checked' : ''}><span class="sw"></span>Короткие сообщения и ответы на возражения: одна-две фразы (то же переключается кнопкой «Коротко» в карточке)</label>
+<div class="row2"><div class="field"><label for="caseWork">Ваша похожая работа, для подхода «Опыт»</label><input class="inp" id="caseWork" value="${esc(s.caseWork || '')}" placeholder="например: сайт с онлайн-записью для барбершопа «Бритва»"></div><div class="field"><label for="caseUrl">Ссылка на эту работу</label><input class="inp" id="caseUrl" value="${esc(s.caseUrl || '')}" placeholder="https://…"></div></div>
+<p class="hint">Пустое поле: кнопки «Опыт» в сообщении не будет. Пишите только настоящую работу, придуманный опыт быстро всплывает.</p>
+<div><button class="btn pri" data-act="save-me">Сохранить</button></div></section>
+
+<section class="set-card"><h2>Excel и резервная копия</h2>
+<p class="hint">Таблица Excel со всеми заведениями: контакты, статусы, касания, оплаты. Копия базы сама сохраняется раз в сутки в папку data\\backups рядом с программой, там лежат последние 20.</p>
+<div class="row"><a class="btn" href="/api/export.xlsx" download>${icon('download')}Скачать Excel</a><a class="btn" id="bk-dl" href="/api/backup" download>${icon('download')}Скачать копию базы</a><button class="btn" data-act="bk-now">${icon('check')}Сделать копию сейчас</button></div>
+<label class="tog"><input type="checkbox" id="bk-keys"><span class="sw"></span>Вместе с ключами DeepSeek, 2ГИС и Vercel (храните такой файл только у себя)</label>
+<div id="bk-list" class="bl-list"><p class="muted small">Загружаю…</p></div>
+<div class="row"><label class="btn ghost">${icon('upload')}Восстановить из файла<input type="file" id="bk-file" accept=".json,application/json" hidden></label></div></section>
+
+<section class="set-card"><h2>База</h2>
+<p class="hint">Сейчас в базе: ${state.leads.size}. Демо-данные придуманы, писать по ним некому. Удалить по статусу или нише можно в воронке: кнопка «Очистить».</p>
+<div class="row"><button class="btn" data-act="add">${icon('plus')}Добавить вручную</button><button class="btn" data-act="import">${icon('upload')}Импорт списком</button><button class="btn danger" data-act="drop-demo">${icon('trash')}Удалить демо-данные</button><button class="btn danger" data-act="drop-all">${icon('trash')}Удалить всё</button></div></section>
+</div></div>`;
+  root.addEventListener('click', onClick);
+  loadBlacklist();
+  loadBackups();
+  root.addEventListener('change', async (e) => {
+    if (e.target.id === 'bk-keys') return void ($('#bk-dl', root).href = '/api/backup' + (e.target.checked ? '?keys=1' : ''));
+    if (e.target.id === 'bk-file') return restoreFromFile(e.target);
+    if (e.target.id !== 'browser') return;
+    try {
+      const r = await api('/api/settings', { method: 'PUT', body: { browser: e.target.value } });
+      state.settings.browser = e.target.value;
+      toast(r.browserRestart ? 'Сохранено. Новый браузер включится после перезапуска программы' : 'Сохранено');
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
+}
+
+async function onClick(e) {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act, k = b.dataset.k;
+  try {
+    if (act === 'test') {
+      const out = $('#' + k + '-res', root);
+      out.className = 'res';
+      out.textContent = 'Проверяю…';
+      const key = $('#' + k, root).value.trim();
+      const ep = { dgisKey: 'dgis', deepseekKey: 'deepseek', vercelToken: 'vercel' }[k];
+      if (key) await api('/api/settings', { method: 'PUT', body: { [k]: key } }); // чтобы после проверки ключ не потерялся
+      const r = await api('/api/test/' + ep, { body: key ? { key } : {} });
+      out.className = 'res ' + (r.ok ? 'ok' : 'err');
+      out.textContent = r.ok ? (r.region ? `Работает, найден город ${r.region}` : r.user ? `Работает, аккаунт ${r.user}` : 'Работает') : r.message;
+      if (key) await refresh();
+    } else if (act === 'clear') {
+      await api('/api/settings', { method: 'PUT', body: { clear: [k] } });
+      toast('Ключ удалён');
+      await refresh();
+    } else if (act === 'save-me') {
+      const v = (id) => $('#' + id, root).value;
+      const body = { browser: v('browser'), senderName: v('senderName').trim(), senderContact: v('senderContact').trim(), priceFrom: v('priceFrom'), priceSupport: v('priceSupport'), showRibbon: $('#showRibbon', root).checked, linkFirst: $('#linkFirst', root).checked, shortMsg: $('#shortMsg', root).checked, caseWork: v('caseWork').trim().slice(0, 200), caseUrl: v('caseUrl').trim().slice(0, 300), dgisTier: v('dgisTier'),
+        autoPublish: $('#autoPublish', root).checked, followupDays: v('followupDays'), followupMax: v('followupMax'),
+        bizName: v('bizName').trim(), bizStatus: v('bizStatus'), bizInn: v('bizInn').trim(), bizCity: v('bizCity').trim(), bizBank: v('bizBank').trim(), prepayPercent: v('prepayPercent'), devDays: v('devDays') };
+      const key = $('#dgisKey', root).value.trim(), ds = $('#deepseekKey', root).value.trim(), vt = $('#vercelToken', root).value.trim();
+      if (key) body.dgisKey = key;
+      if (ds) body.deepseekKey = ds;
+      if (vt) body.vercelToken = vt;
+      await api('/api/settings', { method: 'PUT', body });
+      toast('Сохранено');
+      await refresh();
+    } else if (act === 'hub-setup' || act === 'hub-check') {
+      const out = $('#hub-res', root);
+      const tok = $('#tgToken', root)?.value.trim();
+      if (tok) await api('/api/settings', { method: 'PUT', body: { tgToken: tok } });
+      b.disabled = true;
+      out.className = 'res';
+      out.textContent = act === 'hub-setup' ? 'Создаю сборщик в вашем Vercel, это около минуты…' : 'Пересобираю сборщик и проверяю связь, до минуты…';
+      const r = await api('/api/hub/' + (act === 'hub-setup' ? 'setup' : 'check'), { body: {} });
+      b.disabled = false;
+      if (!r.ok) {
+        out.className = 'res err';
+        out.textContent = r.message;
+        return;
+      }
+      const st = r.state || {};
+      out.className = 'res ' + (st.redis && st.tg ? 'ok' : '');
+      out.textContent = !st.redis ? 'Сборщик готов. Осталось подключить базу в Vercel (шаг 2) и нажать «Проверить»' : st.tg ? `Всё работает, бот @${st.bot || ''} прислал сообщение` : st.tgError || 'База подключена. Добавьте бота Telegram (шаг 3)';
+      await refresh();
+      const o2 = $('#hub-res', root);
+      if (o2) { o2.className = out.className; o2.textContent = out.textContent; }
+    } else if (act === 'hub-test') {
+      const r = await api('/api/hub/test', { body: {} });
+      toast(r.ok ? 'Отправил, посмотрите Telegram' : r.message || 'Бот не ответил', r.ok ? '' : 'err');
+    } else if (act === 'hub-pull') {
+      const r = await api('/api/hub/pull', { body: {} });
+      if (!r.ok) return toast(r.message, 'err');
+      if (r.leads) for (const l of r.leads) state.leads.set(l.id, l);
+      emit('leads');
+      toast(r.events ? `Новых событий: ${r.events}. Открытий ${r.opens}, заявок ${r.inq}` : 'Новых событий нет');
+    } else if (act === 'bk-now') {
+      const r = await api('/api/backups', { method: 'POST', body: {} });
+      toast('Копия сохранена: ' + r.name);
+      renderBackups(r.items);
+    } else if (act === 'bk-restore') {
+      const name = b.dataset.v;
+      if (!(await confirmModal({ title: 'Восстановить базу из копии?', text: `Сейчас в базе ${state.leads.size}. Текущая база сначала сохранится отдельной копией, так что вернуть её можно.`, ok: 'Восстановить', danger: false }))) return;
+      const r = await api('/api/restore?name=' + encodeURIComponent(name), { method: 'POST', body: {} });
+      toast(`Восстановлено заведений: ${r.leads}`);
+      location.reload();
+    } else if (act === 'unblock') {
+      const r = await api('/api/blacklist/' + b.dataset.v, { method: 'DELETE' });
+      state.blacklist = r.total;
+      b.closest('li')?.remove();
+      toast('Убрано из чёрного списка');
+      if (!r.total) loadBlacklist();
+    } else if (act === 'add') openAddLead();
+    else if (act === 'import') openImport();
+    else if (act === 'drop-demo') {
+      const n = [...state.leads.values()].filter((l) => l.source === 'demo').length;
+      if (!n) return toast('Демо-данных нет');
+      if (!(await confirmModal({ title: `Удалить демо-данные: ${n}?`, text: 'Это вымышленные заведения, писать по ним некому.', ok: `Удалить ${n}` }))) return;
+      toast(`Удалено: ${await bulkDelete({ source: 'demo' })}`);
+      await refresh();
+    } else if (act === 'drop-all') {
+      const n = state.leads.size;
+      if (!n) return toast('База уже пустая');
+      if (!(await confirmModal({ title: `Удалить всю базу: ${n}?`, text: 'Все заведения, заметки, статусы и демо-сайты. Ключи и настройки останутся. Отменить это нельзя.', ok: `Удалить всё (${n})` }))) return;
+      toast(`Удалено: ${await bulkDelete({ all: true })}`);
+      await refresh();
+    } else if (act === 'provider') {
+      const p = state.providers.find((x) => x.id === b.dataset.v);
+      if (!p?.available) return toast(`«${p?.name}» ещё не установлен в этой версии программы`, 'err');
+      await api('/api/settings', { method: 'PUT', body: { provider: p.id } });
+      state.prefs.provider = '';
+      toast(`Источник по умолчанию: ${p.name}`);
+      await refresh();
+    } else if (act === 'test-prov') {
+      const out = $('#prov-res', root);
+      out.className = 'res';
+      out.textContent = 'Проверяю, это может занять до минуты…';
+      const r = await api('/api/test/provider', { body: { provider: state.settings.provider } });
+      out.className = 'res ' + (r.ok ? 'ok' : 'err');
+      out.textContent = r.message || (r.ok ? 'Работает' : 'Не работает');
+    } else if (act === 'br-show' || act === 'br-close') {
+      const r = await api('/api/browser/' + (act === 'br-show' ? 'show' : 'close'), { body: {} });
+      if (!r.ok) toast(r.message || 'Не получилось', 'err');
+      else if (act === 'br-close') toast('Браузер закрыт');
+    }
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+}
+
+async function loadBackups() {
+  try {
+    const { items } = await api('/api/backups');
+    renderBackups(items);
+  } catch (e) {
+    const box = $('#bk-list', root);
+    if (box) box.innerHTML = `<p class="muted small">${esc(e.message)}</p>`;
+  }
+}
+function renderBackups(items = []) {
+  const box = $('#bk-list', root);
+  if (!box) return;
+  const kb = (n) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' МБ' : Math.max(1, Math.round(n / 1e3)) + ' КБ');
+  const tag = (n) => (/-before-restore/.test(n) ? 'перед восстановлением' : /-manual/.test(n) ? 'вручную' : 'автоматически');
+  box.innerHTML = items.length
+    ? `<ul class="docs">${items.slice(0, 6).map((x) => `<li><span><b class="mono">${new Date(x.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b><small class="muted">${tag(x.name)} · ${kb(x.size)}</small></span><button class="btn sm ghost" data-act="bk-restore" data-v="${esc(x.name)}">Восстановить</button></li>`).join('')}</ul>`
+    : '<p class="muted small">Копий пока нет. Первая появится сама при следующем запуске или по кнопке.</p>';
+}
+async function restoreFromFile(input) {
+  const f = input.files?.[0];
+  input.value = '';
+  if (!f) return;
+  try {
+    const obj = JSON.parse(await f.text());
+    const n = Object.keys(obj.leads || {}).length;
+    if (!obj.leads) throw new Error('В файле нет базы Витрины');
+    if (!(await confirmModal({ title: `Восстановить базу из файла: ${n} заведений?`, text: `Сейчас в базе ${state.leads.size}. Текущая база сначала сохранится отдельной копией.`, ok: 'Восстановить', danger: false }))) return;
+    const r = await api('/api/restore', { method: 'POST', body: obj });
+    toast(`Восстановлено заведений: ${r.leads}`);
+    location.reload();
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
+async function loadBlacklist() {
+  const box = $('#bl-list', root);
+  if (!box) return;
+  try {
+    const { items } = await api('/api/blacklist');
+    box.innerHTML = items.length
+      ? `<ul class="docs">${items.map((x) => `<li><span><b>${esc(x.name)}</b><small class="muted">${esc([x.city, x.address].filter(Boolean).join(', '))}${x.reason ? ` · ${esc(x.reason)}` : ''}</small></span><span class="muted">${new Date(x.at).toLocaleDateString('ru-RU')}</span><button class="btn sm ghost" data-act="unblock" data-v="${x.id}">Убрать</button></li>`).join('')}</ul>`
+      : '<p class="muted small">Пусто. Добавить можно кнопкой с перечёркнутым кругом в карточке заведения или пачкой: отметьте карточки и нажмите «В чёрный список».</p>';
+  } catch (e) {
+    box.innerHTML = `<p class="muted small">${esc(e.message)}</p>`;
+  }
+}
+
+async function refresh() {
+  const s = await api('/api/state');
+  state.settings = s.settings;
+  emit('settings');
+  const y = $('.settings', root)?.scrollTop || 0;
+  root.replaceWith(root.cloneNode(false));
+  const fresh = $('#main-view');
+  mountSettings(fresh);
+  $('.settings', fresh).scrollTop = y;
+}
+
+// Заявки с демо-сайтов, отметки «открыл демо» и Telegram-бот: всё в вашем Vercel
+function hubCard(s) {
+  const st = s.hubState || {};
+  const has = s.has || {};
+  const step = (done, n, title, body) => `<li class="hub-step ${done ? 'done' : ''}"><i>${done ? icon('check', 14) : n}</i><div><b>${title}</b>${body}</div></li>`;
+  const when = st.pulledAt ? new Date(st.pulledAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
+  return `<section class="set-card"><h2>Заявки и уведомления</h2>
+<p class="hint">Демо-сайты сообщают, когда их открыли и когда оставили заявку. Бот в Telegram пишет об этом сразу, а утром присылает, кому пора написать повторно. Всё работает в вашем бесплатном Vercel, своего хостинга не нужно.</p>
+<ol class="hub-steps">
+${step(has.hub, 1, 'Сборщик в Vercel', has.hub ? `<small class="muted">${esc(s.hubUrl || '')}</small>` : `<small class="muted">${has.vercelToken ? 'Программа сама создаст проект vitrina-hub в вашем аккаунте.' : 'Сначала добавьте токен Vercel в «Публикация демо».'}</small>`)}
+${step(st.redis, 2, 'База для событий', st.redis ? '<small class="muted">Upstash Redis подключена</small>' : `<small class="muted">На <a href="https://vercel.com/dashboard" target="_blank" rel="noopener">vercel.com</a> откройте проект vitrina-hub, вкладка Storage, Create Database, Upstash for Redis, тариф Free, Connect. Потом нажмите «Проверить».</small>`)}
+${step(st.tg, 3, 'Бот в Telegram', st.tg ? `<small class="muted">Пишет вам${st.bot ? ' от @' + esc(st.bot) : ''}</small>` : '<small class="muted">В Telegram откройте @BotFather, отправьте /newbot, придумайте имя и вставьте сюда токен. Затем откройте своего бота и нажмите «Старт».</small>')}
+</ol>
+<div class="field"><label for="tgToken">Токен бота</label><input class="inp" id="tgToken" type="password" autocomplete="off" placeholder="${has.tgToken ? esc(s.masked.tgToken) + ' (сохранён)' : '123456789:AA…'}"></div>
+<div class="row">${has.hub ? `<button class="btn pri" data-act="hub-check">Проверить</button>` : `<button class="btn pri" data-act="hub-setup" ${has.vercelToken ? '' : 'disabled'}>Создать сборщик</button>`}
+${st.tg ? '<button class="btn" data-act="hub-test">Тестовое сообщение</button>' : ''}${st.redis ? '<button class="btn ghost" data-act="hub-pull">Забрать сейчас</button>' : ''}${has.hub ? '<button class="btn ghost" data-act="hub-setup" title="Выложить сборщик заново">Пересоздать</button>' : ''}</div>
+<div class="res" id="hub-res">${st.redis && when ? 'Последняя проверка в ' + when + '. Программа сама забирает события раз в 3 минуты.' : ''}</div>
+<p class="hint">Отметки работают на демо, опубликованных после подключения. Старые демо достаточно опубликовать ещё раз.</p></section>`;
+}

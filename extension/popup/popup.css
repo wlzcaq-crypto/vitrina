@@ -1,0 +1,50 @@
+:root { --bg: #18181a; --card: #232325; --line: #2f2f32; --fg: #ededed; --mut: #9a9a9f; --amber: #e8a33d; --ok: #4fbf7a; --bad: #ef6b57; }
+* { box-sizing: border-box; }
+body { margin: 0; width: 360px; background: var(--bg); color: var(--fg); font: 13.5px/1.4 "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+header { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+.brand { font-weight: 600; font-size: 15px; flex: 1; display: flex; align-items: baseline; gap: 6px; }
+.brand small { color: var(--mut); font-weight: 400; font-size: 11.5px; }
+.conn { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut); }
+.conn::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--mut); }
+.conn.ok::before { background: var(--ok); } .conn.off::before { background: var(--bad); }
+main { padding: 14px 16px 16px; display: grid; gap: 14px; }
+.loading, .muted { color: var(--mut); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.stat { background: var(--card); border-radius: 10px; padding: 10px 10px 9px; }
+.stat b { display: block; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--mut); font-size: 11.5px; }
+h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--mut); display: flex; align-items: center; gap: 6px; }
+h3 .n { color: var(--amber); }
+.due { display: grid; gap: 2px; max-height: 220px; overflow: auto; scrollbar-width: thin; }
+.di { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; }
+.di:hover { background: var(--card); }
+.di .t { flex: 1; min-width: 0; }
+.di .t b { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.di .t span { color: var(--mut); font-size: 11.5px; }
+.ch { all: unset; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--card); cursor: pointer; }
+.ch:hover { background: #303034; }
+.ch.wa { color: #25d366; } .ch.tg { color: #2aa3e0; } .ch.vk { color: #4a8fe7; } .ch.max { color: #9a82ff; } .ch.app { color: var(--fg); }
+.btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 9px; background: var(--card); color: var(--fg); cursor: pointer; font-weight: 500; }
+.btn:hover { background: #2c2c2f; }
+.btn.pri { background: var(--amber); color: #18181a; }
+.btn.pri:hover { background: #f0b252; }
+.row { display: flex; gap: 8px; }
+.row .btn { flex: 1; }
+.opts { display: grid; gap: 2px; background: var(--card); border-radius: 10px; padding: 4px; }
+.opt { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+.opt:hover { background: #2a2a2d; }
+.opt span { flex: 1; }
+.opt small { display: block; color: var(--mut); font-size: 11.5px; }
+.sw { appearance: none; width: 32px; height: 18px; border-radius: 10px; background: #3a3a3e; position: relative; cursor: pointer; transition: background .15s; flex: none; margin: 0; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.sw:checked { background: var(--amber); }
+.sw:checked::after { transform: translateX(14px); }
+.note { background: var(--card); border-radius: 10px; padding: 12px; color: var(--mut); }
+.note b { color: var(--fg); font-weight: 500; }
+.note.upd { border: 1px solid rgba(232,163,61,.5); color: var(--fg); }
+.kbd { color: var(--mut); font-size: 11.5px; text-align: center; }
+.kbd b { color: var(--fg); font-weight: 500; background: var(--card); padding: 1px 6px; border-radius: 5px; }
+details summary { cursor: pointer; color: var(--mut); font-size: 12px; list-style: none; }
+details summary::before { content: "▸ "; }
+details[open] summary::before { content: "▾ "; }
+details .opts { margin-top: 6px; }
