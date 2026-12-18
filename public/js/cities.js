@@ -6,7 +6,8 @@ const LIST = CITIES.map((c) => [c, norm(c)]);
 
 /** До n подсказок: сначала города, которые начинаются с введённого, потом те, где слово начинается с него */
 export function suggestCities(q, n = 8, skip = []) {
-  const s = norm(q);
+  const term = norm(q);
+  const s = ({ спб: 'санкт', питер: 'санкт', мск: 'москва', екб: 'екатеринбург', нск: 'новосибирск', нн: 'нижний новгород' })[term] || term;
   if (!s) return [];
   const no = new Set(skip.map(norm));
   const head = [], word = [];

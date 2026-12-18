@@ -1,0 +1,92 @@
+# Сборка Витрины для Windows на GitHub.
+# - Опубликовали релиз (тег вида v0.4.0): собираем установщик и прикладываем к релизу
+#   два одинаковых файла: Vitrina-Setup-0.4.0.exe и Vitrina-Setup.exe (постоянная ссылка
+#   https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-Setup.exe).
+#   Программа видит новый релиз сама (lib/updater.js) и предлагает «Скачать обновление».
+# - Пулл-реквест, который трогает сборку, или ручной запуск: только проверочная сборка,
+#   установщик лежит в артефактах запуска.
+name: Сборка Windows
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'build/**'
+      - 'desktop/**'
+      - 'app.js'
+      - 'lib/updater.js'
+      - 'lib/migrate.js'
+      - 'lib/version.js'
+      - 'package.json'
+      - '.github/workflows/release.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '25'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> ${{ github.workspace }}\target
+
+      - name: Версия из тега релиза
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          node build/version.mjs "$V"
+
+      - name: Зависимости
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          (cd desktop && npm install --no-audit --no-fund)
+
+      - name: Сборка программы и установщика
+        run: npm run desktop:installer
+
+      - name: Собрать файлы
+        id: files
+        shell: bash
+        run: |
+          V=$(node -p "require('./package.json').version")
+          mkdir -p dist
+          SETUP=$(ls target/release/bundle/nsis/*.exe | head -1)
+          cp "$SETUP" "dist/Vitrina-Setup-$V.exe"
+          cp "$SETUP" "dist/Vitrina-Setup.exe"
+          ls -la dist
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Приложить к релизу
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/*.exe --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Артефакт проверочной сборки
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vitrina-Setup-${{ steps.files.outputs.version }}
+          path: dist/Vitrina-Setup-${{ steps.files.outputs.version }}.exe
+          retention-days: 7

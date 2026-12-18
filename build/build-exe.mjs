@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as esbuild from 'esbuild';
+import { syncVersion } from './version.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(ROOT, 'build', 'out');
@@ -25,6 +26,9 @@ if (major < 25) {
   process.exit(1);
 }
 
+const VERSION = syncVersion(ROOT);
+console.log(`Версия: ${VERSION}`);
+
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -38,7 +42,7 @@ const result = await esbuild.build({
   format: 'cjs',
   target: 'node22',
   charset: 'utf8',
-  define: { __VITRINA_BUNDLED__: 'true' },
+  define: { __VITRINA_BUNDLED__: 'true', __VITRINA_VERSION__: JSON.stringify(VERSION) },
   logOverride: { 'empty-import-meta': 'silent' },
   legalComments: 'none',
   metafile: true,

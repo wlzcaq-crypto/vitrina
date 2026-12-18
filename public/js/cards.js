@@ -54,7 +54,6 @@ export function channelHref(k, c) {
     case 'max': return url(v, 'https://max.ru/');
     case 'vk': return url(v, 'https://vk.com/');
     case 'instagram': return url(v, 'https://instagram.com/');
-    case 'phones': return 'tel:+' + String(v).replace(/\D/g, '');
     case 'email': return 'mailto:' + v;
     case 'website': return url(v, 'http://');
   }
@@ -82,14 +81,23 @@ const chHref = (l, k, c) => (canSend(l, k) ? `/api/leads/${l.id}/go/${GO[k]}` : 
 const chAttrs = (l, k) => (canSend(l, k) ? `data-send="${l.id}" data-ch="${GO[k]}"` : '');
 const chTitle = (l, k, n, c) => (canSend(l, k) ? `${n}: открыть чат с готовым сообщением и ссылкой на демо` : `${n}: ${channelValue(k, c)}`);
 
+export function phoneButtons(c, mode = 'card') {
+  return (c.phones || []).map(raw => {
+    const full = '+' + String(raw).replace(/\D/g, '');
+    const label = 'Скопировать номер ' + full;
+    const cls = mode === 'table' ? 'on phone' : mode === 'detail' ? 'v' : 'chn phone';
+    return `<button type="button" class="${cls} phone-copy" data-stop data-copy-phone="${full}" title="${label}" aria-label="${label}">${mode === 'detail' ? '' : icon('phone', 14)}${mode === 'table' ? '' : esc(fmtPhone(raw))}</button>`;
+  }).join('');
+}
+
 // Карточка: найденные каналы кнопками, ненайденные одной строкой
 export function channels(l, { compact = false } = {}) {
   const c = l.contacts || {};
   const busy = state.enriching.has(l.id);
   const present = CHANNELS.filter(([k]) => hasCh(k, c) && k !== 'website');
   const missing = CHANNELS.filter(([k]) => !hasCh(k, c) && ['telegram', 'whatsapp', 'max', 'vk'].includes(k));
-  const btn = ([k, n, ic]) =>
-    `<a class="chn ${ic}${canSend(l, k) ? ' sendable' : ''}" href="${esc(chHref(l, k, c))}" ${k === 'phones' || k === 'email' ? '' : 'target="_blank" rel="noopener"'} ${chAttrs(l, k)} data-stop title="${esc(chTitle(l, k, n, c))}">${icon(ic, 14)}<span>${k === 'phones' ? esc(fmtPhone(c.phones[0])) : n}</span></a>`;
+  const btn = ([k, n, ic]) => k === 'phones' ? phoneButtons(c) :
+    `<a class="chn ${ic}${canSend(l, k) ? ' sendable' : ''}" href="${esc(chHref(l, k, c))}" ${k === 'email' ? '' : 'target="_blank" rel="noopener"'} ${chAttrs(l, k)} data-stop title="${esc(chTitle(l, k, n, c))}">${icon(ic, 14)}<span>${n}</span></a>`;
   let out = present.length ? `<div class="chns">${present.map(btn).join('')}</div>` : '';
   const canFind = !l.enrichedAt && (l.contactsKnown === false || !hasMessenger(l));
   if (!present.length) out += `<div class="miss">${l.contactsKnown === false ? 'Источник не отдал контакты' : 'Контактов в карточке нет'}</div>`;
@@ -104,7 +112,7 @@ export function channelIcons(l) {
   const c = l.contacts || {};
   return `<div class="chi">${CHANNELS.map(([k, n, ic]) =>
     hasCh(k, c)
-      ? `<a class="on ${ic}${canSend(l, k) ? ' sendable' : ''}" href="${esc(chHref(l, k, c))}" ${k === 'phones' || k === 'email' ? '' : 'target="_blank" rel="noopener"'} ${chAttrs(l, k)} data-stop title="${esc(chTitle(l, k, n, c))}">${icon(ic, 14)}</a>`
+      ? k === 'phones' ? phoneButtons(c, 'table') : `<a class="on ${ic}${canSend(l, k) ? ' sendable' : ''}" href="${esc(chHref(l, k, c))}" ${k === 'email' ? '' : 'target="_blank" rel="noopener"'} ${chAttrs(l, k)} data-stop title="${esc(chTitle(l, k, n, c))}">${icon(ic, 14)}</a>`
       : `<span title="${esc(n)}: не найден">${icon(ic, 14)}</span>`,
   ).join('')}</div>`;
 }
@@ -140,7 +148,7 @@ export function miniCard(l, { i = 0, enter = false } = {}) {
 <div class="lead-top"><div class="lead-name">${esc(l.name)}</div>${meter(l.potential, { tip: false })}</div>
 <div class="lead-meta"><span>${esc(rubric(l))}</span>${l.rating ? `<span class="r">${icon('star', 12)}<span class="mono">${fmtRating(l.rating)}</span></span>` : ''}</div>
 ${siteBadge(l, { reasons: 0 })}${pulseTags(l)}
-<div class="mini-ch">${ch.length ? ch.map(([, n, ic]) => `<span title="${n}">${icon(ic, 14)}</span>`).join('') : `<span class="muted">${c.phones?.length ? 'только телефон' : 'нет мессенджеров'}</span>`}</div></article>`;
+<div class="mini-ch">${phoneButtons(c, 'table')}${ch.length ? ch.map(([, n, ic]) => `<span title="${n}">${icon(ic, 14)}</span>`).join('') : c.phones?.length ? '' : '<span class="muted">нет мессенджеров</span>'}</div></article>`;
 }
 
 export function leadRow(l, { i = 0, enter = false } = {}) {
