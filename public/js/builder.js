@@ -1,7 +1,7 @@
 import { $, $$, esc, icon, api, toast, copyText, debounce } from './util.js';
 import { state, upsert } from './state.js';
 import { renderSite, normalizeConfig } from '/lib/sitegen/render.js';
-import { TEMPLATES, PALETTES, FONT_PAIRS, RADII, BUTTONS, SECTIONS, isHex, autoDesign, palettesFor, templateFor } from '/lib/sitegen/themes.js';
+import { TEMPLATES, PRESETS, PALETTES, FONT_PAIRS, RADII, BUTTONS, SECTIONS, isHex, autoDesign, palettesFor, templateFor } from '/lib/sitegen/themes.js';
 import { sectionOrder } from '/lib/sitegen/defaults.js';
 import { openDrawer, invalidateMessage } from './drawer.js';
 
@@ -31,7 +31,7 @@ export async function openBuilder(leadId) {
   const root = $('#builder-root');
   root.innerHTML = `<div class="builder on"><div class="b-head"><h2>Загружаю конструктор</h2></div><div></div></div>`;
   // Товары, цены и фото с карт подтягиваем сами перед первой сборкой демо, чтобы сайт сразу был с настоящим прайсом
-  if (lead && !lead.demo?.config && !lead.detailsAt && !(lead.goods || []).length && ['yandex', '2gis-web', '2gis'].includes(lead.source)) {
+  if (lead && !lead.demo?.config && !lead.detailsAt && !(lead.goods || []).length && lead.source === '2gis' && state.settings?.has?.dgisKey) {
     const h = $('.b-head h2', root);
     if (h) h.textContent = 'Подтягиваю товары, цены и фото с карт';
     try {
@@ -46,6 +46,7 @@ export async function openBuilder(leadId) {
     const out = await api(`/api/leads/${leadId}/demo`, { body: {} });
     B = {
       id: leadId, cfg: normalizeConfig(out.config), tab: 'data', device: 'desktop', dirty: false, renders: 0, listMode: false,
+      styles: styleOptions(out.config),
       localUrl: lead?.demo?.slug ? `/demo/${lead.demo.slug}/` : '', published: lead?.demo?.publishedUrl || '', busy: '',
     };
     if (out.aiError) toast('ИИ не ответил: ' + out.aiError, 'err');
@@ -76,7 +77,7 @@ function draw() {
 <div class="b-head"><button class="btn ghost" data-act="back">${icon('back')}К карточке</button><h2>${esc(lead().name || B.cfg.name)}: демо-сайт</h2>
 <span class="muted b-state" id="b-state"></span>
 <button class="btn" data-act="ai" ${B.busy ? 'disabled' : ''} title="Переписать тексты и подобрать оформление через DeepSeek">${icon('pen')}Тексты через ИИ</button>
-<button class="btn pri" data-act="save" ${B.busy ? 'disabled' : ''}>Сохранить</button></div>
+<button class="btn pri" data-act="save" ${B.busy ? 'disabled' : ''}>${state.settings?.autoPublish && state.settings?.has?.vercelToken ? 'Сохранить и опубликовать' : 'Сохранить'}</button></div>
 <div class="b-body"><div class="b-side"><div class="b-tabs b-tabs4">${TABS.map(([k, n]) => `<button data-act="btab" data-v="${k}" class="${B.tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div class="b-pane" id="b-pane"></div></div>
 <div class="b-view"><div class="b-bar"><div class="seg icons"><button data-act="dev" data-v="desktop" class="${B.device === 'desktop' ? 'on' : ''}" title="Компьютер">${icon('monitor')}</button><button data-act="dev" data-v="mobile" class="${B.device === 'mobile' ? 'on' : ''}" title="Телефон">${icon('phoneui')}</button></div>
 <div class="addr" id="b-addr"></div><button class="btn sm ghost" data-act="replay" title="Проиграть анимации первого экрана">${icon('play', 14)}Анимация</button><a class="btn sm" id="b-open" target="_blank" rel="noopener" href="${B.localUrl || '#'}" ${B.localUrl ? '' : 'hidden'}>${icon('ext', 14)}Открыть</a></div>
@@ -154,6 +155,22 @@ function parseServicesText(text) {
     });
 }
 
+// Три стартовых сочетания без подмены композиции и содержимого другой нишей.
+function styleOptions(cfg) {
+  const layout = templateFor(cfg.kind).id;
+  const presets = PRESETS[layout].filter(([id]) => id === layout);
+  const preferred = presets.find(([,p]) => p === cfg.theme?.palette) || presets[0];
+  const mode = id => PALETTES.find(p => p.id === id)?.mode;
+  const opposite = presets.find(([,p]) => mode(p) !== mode(preferred[1]));
+  return [...new Set([preferred, opposite, ...presets].filter(Boolean))].slice(0, 3);
+}
+function stylePicker() {
+  return '<div class="grp"><h3>Стиль сайта</h3><div class="pals">' + B.styles.map(([layout, palette, font], i) => {
+    const p = PALETTES.find(x => x.id === palette), t = B.cfg.theme;
+    const active = t.layout === layout && t.palette === palette && t.font === font && !t.accent;
+    return `<button class="pal ${active ? 'on' : ''}" aria-pressed="${active}" data-act="style" data-v="${i}" title="${esc(FONT_PAIRS.find(x => x.id === font)?.name || font)}"><i style="background:${p.bg};--ac:${p.accent};--sf:${p.surface};--ink:${p.ink}"></i><span>${esc(p.name)}</span></button>`;
+  }).join('') + '</div></div>';
+}
 function paneData() {
   const c = B.cfg;
   const sv = c.services || [];
@@ -169,9 +186,10 @@ function paneData() {
         )
         .join('')}</div><datalist id="b-cats">${[...new Set(sv.map((s) => s.cat).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
   return `
+${stylePicker()}
 <div class="grp"><h3>Главное</h3>${inp('name', 'Название')}${inp('tagline', 'Заголовок первого экрана')}${area('sub', 'Подзаголовок', 2)}${inp('cta', 'Текст главной кнопки', 'Записаться')}</div>
 <div class="grp"><div class="row b-grp-h"><h3>Услуги и цены <span class="muted">${sv.length}</span></h3><div class="seg"><button data-act="list-mode" data-v="0" class="${B.listMode ? '' : 'on'}">Строками</button><button data-act="list-mode" data-v="1" class="${B.listMode ? 'on' : ''}">Текстом</button></div></div>
-${fromMaps ? `<p class="b-hint">Позиции и цены взяты с карточки на картах. Поправьте, если что-то устарело.</p>` : `<p class="b-hint">На картах прайса не нашлось, здесь типовые позиции для ниши. Замените своими или оставьте как пример.</p>`}
+${fromMaps ? `<p class="b-hint">Позиции и цены взяты с карточки на картах. Поправьте, если что-то устарело.</p>` : `<p class="b-hint">Показаны примеры для ниши. Укажите свои позиции и цены перед публикацией.</p>`}
 ${services}
 <div class="row"><button class="btn sm" data-act="row-add" data-list="services">${icon('plus', 14)}Добавить позицию</button>${sv.length ? `<button class="btn sm ghost" data-act="svc-clear">${icon('trash', 14)}Очистить</button>` : ''}</div></div>
 <div class="grp"><h3>Фотографии</h3>${photosBlock()}</div>
@@ -233,7 +251,7 @@ function panePub() {
   return `
 <div class="grp"><h3>Подпись на демо</h3>${check('meta.ribbon', 'Плашка «Демо-версия» сверху')}${inp('meta.author', 'Ваше имя', 'Тимур')}${inp('meta.authorContact', 'Как с вами связаться', '@telegram или телефон')}</div>
 <div class="pub-box"><b style="font-weight:500">Куда выложить</b>
-<div class="row"><button class="btn" data-act="save">${icon('check')}Сохранить локально</button><a class="btn" href="/api/leads/${B.id}/demo/html" ${l.demo?.config || B.localUrl ? '' : 'hidden'}>${icon('download')}Скачать HTML</a></div>
+<div class="row"><button class="btn" data-act="save-local">${icon('check')}Сохранить локально</button><a class="btn" href="/api/leads/${B.id}/demo/html" ${l.demo?.config || B.localUrl ? '' : 'hidden'}>${icon('download')}Скачать HTML</a></div>
 <button class="btn pri" data-act="publish" ${B.busy ? 'disabled' : ''}>${icon('upload')}Опубликовать на Vercel</button>
 ${hasTok ? '' : `<p class="muted" style="font-size:12px;line-height:16px">Нужен токен Vercel, добавьте его в <a href="#/settings" data-act="to-settings" style="color:var(--accent)">настройках</a>. Токен создаётся в Vercel: Account Settings, Tokens.</p>`}
 ${B.published ? `<div class="link-line"><span>${esc(B.published)}</span><button class="ibtn" data-act="copy-pub" title="Копировать">${icon('copy', 14)}</button><a class="ibtn" href="${esc(B.published)}" target="_blank" rel="noopener" title="Открыть">${icon('ext', 14)}</a></div>` : ''}</div>
@@ -282,16 +300,22 @@ function onInput(e) {
   }
 }
 
-async function save(silent) {
+async function save(silent, publish = !silent) {
   B.busy = 'Сохраняю';
   stateLabel();
   try {
-    const out = await api(`/api/leads/${B.id}/demo`, { method: 'PUT', body: { config: B.cfg } });
+    const out = await api(`/api/leads/${B.id}/demo`, { method: 'PUT', body: { config: B.cfg, publish } });
     if (out.lead) upsert(out.lead);
     B.localUrl = out.localUrl || B.localUrl;
     B.dirty = false;
     B.busy = '';
-    if (!silent) toast('Сохранено');
+    if (out.publishedUrl && !out.publishError) {
+      B.published = out.publishedUrl;
+      invalidateMessage(B.id);
+    }
+    if (out.publishError) toast('Сохранено локально. Публикация не удалась: ' + out.publishError, 'err');
+    else if (!silent) toast(publish && state.settings.autoPublish && out.publishedUrl ? 'Сохранено и опубликовано' : 'Сохранено на компьютере');
+    if (!silent) drawPane();
     const o = $('#b-open');
     if (o && B.localUrl) { o.href = B.localUrl; o.hidden = false; }
   } catch (e) {
@@ -304,7 +328,10 @@ async function save(silent) {
 }
 
 async function back() {
-  if (B?.dirty) await save(true).catch(() => {});
+  if (B?.busy) return;
+  if (B?.dirty) {
+    try { await save(true, false); } catch { return; }
+  }
   const id = B?.id;
   closeBuilder();
   if (id) openDrawer(id);
@@ -314,7 +341,7 @@ const swap = (arr, i, j) => { if (j < 0 || j >= arr.length) return; [arr[i], arr
 
 async function onClick(e) {
   const b = e.target.closest('[data-act]');
-  if (!b || b.disabled) return;
+  if (!b || b.disabled || B?.busy) return;
   const act = b.dataset.act, v = b.dataset.v;
   const t = B.cfg.theme;
   switch (act) {
@@ -322,6 +349,12 @@ async function onClick(e) {
     case 'btab': B.tab = v; $('#b-pane').scrollTop = 0; drawPane(); return;
     case 'dev': B.device = v; $$('[data-act=dev]').forEach((x) => x.classList.toggle('on', x.dataset.v === v)); fit(); return;
     case 'replay': preview(true); return;
+    case 'style': {
+      const [layout, palette, font] = B.styles[Number(v)];
+      const tpl = templateFor(layout);
+      Object.assign(t, { layout, palette, font, radius: tpl.radius, button: tpl.button, accent: '' });
+      return touch(true);
+    }
     case 'set': t[b.dataset.k] = v; return touch(true);
     case 'tpl': {
       const tpl = TEMPLATES.find((x) => x.id === v);
@@ -366,6 +399,7 @@ async function onClick(e) {
       return touch(true);
     }
     case 'order-reset': B.cfg.order = null; return touch(true);
+    case 'save-local': return save(false, false).catch(() => {});
     case 'save': return save().catch(() => {});
     case 'ai': {
       if (!state.settings?.has?.deepseekKey) return toast('Добавьте ключ DeepSeek в настройках', 'err');
@@ -392,7 +426,7 @@ async function onClick(e) {
       stateLabel();
       drawPane();
       try {
-        await save(true);
+        await save(true, false);
         B.busy = 'Публикую на Vercel';
         stateLabel();
         const out = await api(`/api/leads/${B.id}/demo/publish`, { method: 'POST', body: {} });
@@ -411,7 +445,7 @@ async function onClick(e) {
     case 'copy-pub': return copyText(B.published);
     case 'to-settings': closeBuilder(); return;
     case 'to-msg': {
-      if (B.dirty) await save(true).catch(() => {});
+      if (B.dirty) { try { await save(true, false); } catch { return; } }
       const id = B.id;
       closeBuilder();
       invalidateMessage(id);

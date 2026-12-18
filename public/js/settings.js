@@ -15,13 +15,13 @@ export function mountSettings(el) {
 <div class="radios" role="radiogroup" aria-label="Источник по умолчанию">${state.providers.map((p) => `<button role="radio" aria-checked="${s.provider === p.id}" class="radio ${s.provider === p.id ? 'on' : ''} ${p.available ? '' : 'off'}" data-act="provider" data-v="${p.id}"><i></i><span><b>${esc(p.name)}</b><small>${esc(p.hint)}</small></span>${p.available ? '' : '<em>скоро</em>'}</button>`).join('')}</div>
 <div class="row"><button class="btn" data-act="test-prov">Проверить источник</button><span class="res" id="prov-res"></span></div></section>
 
-<section class="set-card"><h2>Браузер для карт</h2>
-<p class="hint">Для Яндекс Карт и 2ГИС программа открывает отдельное окно браузера со своим профилем: ваши вкладки и пароли не трогаются. Если карты попросят пройти проверку «я не робот», пройдите её в этом окне, поиск продолжится сам.</p>
-<div class="field"><label for="browser">Каким браузером ходить</label><select class="sel" id="browser">${[['auto', 'Автоматически: Edge, если нет, то Chrome'], ['edge', 'Microsoft Edge'], ['chrome', 'Google Chrome']].map(([v, n]) => `<option value="${v}" ${s.browser === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+<section class="set-card"><h2>Браузер для отчётов</h2>
+<p class="hint">Для снимков, проверки сайтов и PDF используется отдельный профиль. Ссылки на карты открываются только по вашему нажатию.</p>
+<div class="field"><label for="browser">Движок для снимков</label><select class="sel" id="browser">${[['auto', 'Автоматически: Edge, если нет, то Chrome'], ['edge', 'Microsoft Edge'], ['chrome', 'Google Chrome']].map(([v, n]) => `<option value="${v}" ${s.browser === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
 <div class="row"><button class="btn" data-act="br-show">${icon('monitor', 16)}Показать окно браузера</button><button class="btn ghost" data-act="br-close">Закрыть браузер</button></div></section>
 
 <section class="set-card"><h2>2ГИС API</h2>
-<p class="hint">Нужен только для источника «2ГИС API». Ключ берётся в <a href="https://platform.2gis.ru/" target="_blank" rel="noopener">кабинете платформы 2ГИС</a>. Демо-ключ бесплатный на месяц, но сайт и мессенджеры в нём закрыты, поэтому для поиска заведений без сайта удобнее Яндекс Карты.</p>
+<p class="hint">Нужен только для источника «2ГИС API». Ключ берётся в <a href="https://platform.2gis.ru/" target="_blank" rel="noopener">кабинете платформы 2ГИС</a>. Если контакты закрыты, ищите с фильтром «Все» и проверяйте сайт вручную.</p>
 ${keyField('dgisKey', 'Ключ API', s.has.dgisKey, s.masked.dgisKey, 'Вставьте ключ')}
 <div class="field"><label for="dgisTier">Тариф ключа</label><select class="sel" id="dgisTier"><option value="demo" ${s.dgisTier === 'demo' ? 'selected' : ''}>Демо: по 10 на страницу, до 5 страниц</option><option value="full" ${s.dgisTier === 'full' ? 'selected' : ''}>Платный: по 50 на страницу</option></select></div></section>
 
@@ -30,9 +30,9 @@ ${keyField('dgisKey', 'Ключ API', s.has.dgisKey, s.masked.dgisKey, 'Вста
 ${keyField('deepseekKey', 'Ключ API', s.has.deepseekKey, s.masked.deepseekKey, 'sk-…')}</section>
 
 <section class="set-card"><h2>Публикация демо</h2>
-<p class="hint">Vercel бесплатно размещает демо и даёт ссылку вида имя.vercel.app. Один раз: зарегистрируйтесь на <a href="https://vercel.com/signup" target="_blank" rel="noopener">vercel.com</a> (план Hobby, бесплатный), откройте <a href="https://vercel.com/account/tokens" target="_blank" rel="noopener">Account Settings, Tokens</a>, создайте токен и вставьте сюда.</p>
+<p class="hint">Для публикации нужен <a href="https://vercel.com/account/tokens" target="_blank" rel="noopener">токен Vercel</a>. Перед публикацией проверьте содержимое сайта и условия своего тарифа. Удаление из базы не снимает опубликованный сайт.</p>
 ${keyField('vercelToken', 'Токен Vercel', s.has.vercelToken, s.masked.vercelToken, 'Вставьте токен')}
-<label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish !== false ? 'checked' : ''}><span class="sw"></span>Публиковать демо сразу при сохранении: ссылка сама попадёт в сообщение</label></section>
+<label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish === true ? 'checked' : ''}><span class="sw"></span>Публиковать демо при нажатии «Сохранить»: ссылка сама попадёт в сообщение</label></section>
 
 ${hubCard(s)}
 
@@ -178,20 +178,21 @@ async function onClick(e) {
       state.blacklist = r.total;
       b.closest('li')?.remove();
       toast('Убрано из чёрного списка');
-      if (!r.total) loadBlacklist();
+      await refresh();
     } else if (act === 'add') openAddLead();
     else if (act === 'import') openImport();
     else if (act === 'drop-demo') {
-      const n = [...state.leads.values()].filter((l) => l.source === 'demo').length;
+      const ids = [...state.leads.values()].filter(l => l.source === 'demo').map(l => l.id);
+      const n = ids.length;
       if (!n) return toast('Демо-данных нет');
       if (!(await confirmModal({ title: `Удалить демо-данные: ${n}?`, text: 'Это вымышленные заведения, писать по ним некому.', ok: `Удалить ${n}` }))) return;
-      toast(`Удалено: ${await bulkDelete({ source: 'demo' })}`);
+      toast(`Удалено: ${await bulkDelete({ ids })}`);
       await refresh();
     } else if (act === 'drop-all') {
-      const n = state.leads.size;
+      const ids = [...state.leads.keys()], n = ids.length;
       if (!n) return toast('База уже пустая');
-      if (!(await confirmModal({ title: `Удалить всю базу: ${n}?`, text: 'Все заведения, заметки, статусы и демо-сайты. Ключи и настройки останутся. Отменить это нельзя.', ok: `Удалить всё (${n})` }))) return;
-      toast(`Удалено: ${await bulkDelete({ all: true })}`);
+      if (!(await confirmModal({ title: `Удалить всю базу: ${n}?`, text: 'Все заведения, заметки, статусы и локальные демо. Публикации, ключи и настройки останутся. Отменить это нельзя.', ok: `Удалить всё (${n})` }))) return;
+      toast(`Удалено: ${await bulkDelete({ ids })}`);
       await refresh();
     } else if (act === 'provider') {
       const p = state.providers.find((x) => x.id === b.dataset.v);
@@ -268,6 +269,8 @@ async function loadBlacklist() {
 async function refresh() {
   const s = await api('/api/state');
   state.settings = s.settings;
+  state.leads = new Map(s.leads.map(l => [l.id, l]));
+  emit('leads');
   emit('settings');
   const y = $('.settings', root)?.scrollTop || 0;
   root.replaceWith(root.cloneNode(false));

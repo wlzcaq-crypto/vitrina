@@ -164,3 +164,9 @@ video.ps-img { display: block; aspect-ratio: 390 / 844; object-fit: cover; backg
 .seg .rate { font: 500 11px/1 var(--mono); color: var(--t3); }
 .seg button.on .rate { color: var(--accent); }
 .sect.obj .obj-g { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+button.phone-copy { cursor: copy; font: inherit; color: inherit; }
+button.phone-copy:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.chi button.phone-copy,.mini-ch button.phone-copy,.chlist button.phone-copy { background: transparent; border: none; padding: 3px; opacity: 1; }
+.chlist button.phone-copy { display: block; margin-left: auto; white-space: nowrap; }
+.chlist button.phone-copy:hover { text-decoration: underline; }
+
