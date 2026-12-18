@@ -21,6 +21,7 @@ import { withBeacon } from './lib/hubsrc.js';
 import { weakPoints } from './lib/weak.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
+import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
 
 // Корень исходников (при запуске из exe интерфейс и lib/sitegen отдаются из встроенных файлов)
 const ROOT = APP_DIR;
@@ -819,13 +820,19 @@ async function api(req, res, url) {
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
+    if ('discordRpc' in patch) patch.discordRpc = !!patch.discordRpc;
+    if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
+    if ('discordAppId' in patch) patch.discordAppId = String(patch.discordAppId || '').replace(/\D/g, '').slice(0, 24);
     if ('provider' in patch && !PROVIDER_IDS.includes(patch.provider)) delete patch.provider;
     if ('browser' in patch && !['auto', 'edge', 'chrome'].includes(patch.browser)) delete patch.browser;
     store.updateSettings(patch);
     if ('browser' in patch) applyBrowserPref();
     if (patch.vercelToken) scheduleVercelTrash(1000);
+    if (['discordRpc', 'discordStats', 'discordAppId'].some((k) => k in patch)) refreshDiscord();
     return json(res, 200, { ...publicSettings(), browserRestart: 'browser' in patch && modCache.has('lib/browser/cdp.js') });
   }
+
+  if (p === '/api/discord' && m === 'GET') return json(res, 200, discordStatus());
 
   if (p === '/api/test/dgis' && m === 'POST') {
     try {
@@ -1429,6 +1436,7 @@ export const ready = new Promise((resolve, reject) => {
   setInterval(() => store.autoBackup(), 3 * 3600e3).unref();
   startHubLoop();
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
+  startDiscord(); // статус «Играет в Storefront Tycoon» в Discord (lib/discord.js)
   server.listen(PORT, '127.0.0.1', () => {
     server.off('error', reject);
     const url = `http://localhost:${PORT}`;
@@ -1447,6 +1455,7 @@ let quitting = false;
 export async function shutdown() {
   if (quitting) return;
   quitting = true;
+  stopDiscord();
   const br = modCache.get('lib/browser/cdp.js');
   try {
     if (br?.closeBrowser) await withTimeout(Promise.resolve(br.closeBrowser()), 3000);
