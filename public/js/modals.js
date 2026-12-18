@@ -1,4 +1,4 @@
-import { $, esc, icon, api, toast } from './util.js';
+import { $, esc, icon, api, toast, verificationFields, readVerification } from './util.js';
 import { state, upsert, emit } from './state.js';
 import { openDrawer } from './drawer.js';
 
@@ -81,6 +81,7 @@ export function openAddLead() {
 <div class="field"><label>Адрес</label><input class="inp" id="a-addr"></div>
 <div class="row2"><div class="field"><label>Телефон</label><input class="inp" id="a-phone"></div><div class="field"><label>Сайт</label><input class="inp" id="a-site" placeholder="если есть"></div></div>
 <div class="row2"><div class="field"><label>Telegram</label><input class="inp" id="a-tg" placeholder="@имя"></div><div class="field"><label>WhatsApp</label><input class="inp" id="a-wa" placeholder="номер"></div></div>
+${verificationFields('a')}
 <div class="row" style="justify-content:flex-end"><button class="btn" data-close>Отмена</button><button class="btn pri" id="a-ok">Добавить</button></div>`,
     (r) => {
       $('#a-ok', r).onclick = async () => {
@@ -93,10 +94,12 @@ export function openAddLead() {
               city: $('#a-city', r).value.trim(),
               kind: $('#a-kind', r).value,
               address: $('#a-addr', r).value.trim(),
+              verification: readVerification('a', r),
               contacts: { phones: [$('#a-phone', r).value].filter(Boolean), website: $('#a-site', r).value.trim(), telegram: $('#a-tg', r).value.trim().replace(/^@/, ''), whatsapp: $('#a-wa', r).value.replace(/\D/g, '') },
             },
           });
           upsert(lead);
+          if (!state.session.includes(lead.id)) state.session.unshift(lead.id);
           emit('leads');
           close();
           openDrawer(lead.id);
@@ -120,7 +123,7 @@ export function openImport() {
           const out = await api('/api/import', { body: { text: $('#i-text', r).value } });
           out.created.forEach(upsert);
           emit('leads');
-          toast(`Добавлено: ${out.created.length}`);
+          toast(`Добавлено: ${out.created.length}. Дубли: ${out.skipped.duplicate}. В чёрном списке: ${out.skipped.blocked}`);
           close();
         } catch (e) {
           toast(e.message, 'err');

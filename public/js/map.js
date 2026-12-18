@@ -39,8 +39,9 @@ const views = new WeakMap(); // контейнер -> { map, layer, fitted }
 /** Нарисовать лиды на карте внутри host. onOpen(id) открывает карточку. */
 export async function renderMap(host, leads, { onOpen } = {}) {
   const L = await loadLeaflet();
+  if (!host?.isConnected) return { shown: 0, without: 0 };
   let v = views.get(host);
-  if (!v || !host.isConnected) {
+  if (!v) {
     host.innerHTML = '';
     const map = L.map(host, { zoomControl: true, attributionControl: true, preferCanvas: true, worldCopyJump: true }).setView([55.75, 37.62], 10);
     L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {

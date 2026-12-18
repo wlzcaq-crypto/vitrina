@@ -37,7 +37,53 @@ fn app_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Сервер лежит рядом с Vitrina.exe. При запуске из target/ (tauri dev) у файла ещё есть суффикс платформы.
+// На Windows релиз можно перенести одним файлом. Если рядом лежит сервер
+// от этой же сборки, используем его без записи. Чужие файлы не заменяем.
+#[cfg(all(windows, not(debug_assertions)))]
+fn server_path() -> Option<PathBuf> {
+    use std::fs::{File, OpenOptions};
+    use std::io::Read;
+    use std::hash::{DefaultHasher, Hasher};
+    static IMAGE: &[u8] = include_bytes!(concat!("../", env!("VITRINA_SERVER_FILE")));
+    fn matches_image(path: &std::path::Path) -> bool {
+        let Ok(mut file) = File::open(path) else { return false };
+        if file.metadata().map(|m| m.len()).ok() != Some(IMAGE.len() as u64) {
+            return false;
+        }
+        let mut buf = vec![0u8; 256 * 1024];
+        for chunk in IMAGE.chunks(buf.len()) {
+            if file.read_exact(&mut buf[..chunk.len()]).is_err() || &buf[..chunk.len()] != chunk {
+                return false;
+            }
+        }
+        true
+    }
+    let dir = app_dir();
+    let plain = dir.join("vitrina-server.exe");
+    if matches_image(&plain) {
+        return Some(plain);
+    }
+    // Идентификатор нужен только для имени каталога. Содержимое сверяем целиком.
+    let mut tag = DefaultHasher::new();
+    tag.write(IMAGE);
+    let runtime = dir.join("runtime").join(format!("{:016x}", tag.finish()));
+    let path = runtime.join("vitrina-server.exe");
+    if matches_image(&path) {
+        return Some(path);
+    }
+    std::fs::create_dir_all(&runtime).ok()?;
+    let tmp = runtime.join(format!("server-{}.tmp", std::process::id()));
+    let mut output = OpenOptions::new().write(true).create_new(true).open(&tmp).ok()?;
+    output.write_all(IMAGE).ok()?;
+    output.sync_all().ok()?;
+    drop(output);
+    if path.exists() || std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    matches_image(&path).then_some(path)
+}
+
+#[cfg(any(not(windows), debug_assertions))]
 fn server_path() -> Option<PathBuf> {
     let dir = app_dir();
     let ext = if cfg!(windows) { ".exe" } else { "" };
@@ -106,7 +152,7 @@ fn start_server(app: &AppHandle, win: WebviewWindow) {
         splash(
             &win,
             "error",
-            "Не найден vitrina-server.exe рядом с Vitrina.exe. Соберите программу заново командой npm run desktop.",
+            "Не удалось подготовить сервер Витрины. Проверьте свободное место и доступ к папке программы.",
         );
         return;
     };
@@ -116,6 +162,7 @@ fn start_server(app: &AppHandle, win: WebviewWindow) {
     cmd.arg("--sidecar")
         .arg(format!("--port={port}"))
         .env("VITRINA_DATA_DIR", &data)
+        .env("VITRINA_APP_DIR", app_dir())
         .current_dir(app_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -212,6 +259,14 @@ fn open_outside(url: &Url) {
 }
 
 fn main() {
+    let mut context = tauri::generate_context!();
+    // Отдельный экземпляр для автономной проверки в каталоге vitrina-test.
+    // Он никогда не активирует окно пользователя с рабочей базой.
+    if std::env::var("VITRINA_OFFLINE").as_deref() == Ok("1")
+        && app_dir().ends_with("vitrina-test")
+    {
+        context.config_mut().identifier.push_str(".fixture");
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // вторая копия не запускается: показываем уже открытое окно
@@ -248,7 +303,7 @@ fn main() {
             start_server(&handle, win);
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("не удалось запустить окно Витрины");
 
     app.run(|handle, event| {
