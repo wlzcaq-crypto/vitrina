@@ -317,6 +317,8 @@ function applyDetails(lead, d) {
   if (d.links) patch.links = { ...(lead.links || {}), ...Object.fromEntries(Object.entries(d.links).filter(([, v]) => v)) };
   for (const k of ['rating', 'reviews']) if (Number(d[k]) > 0) patch[k] = Number(d[k]);
   if (d.booking !== undefined) patch.booking = d.booking && typeof d.booking === 'object' ? { via: String(d.booking.via || 'yandex').slice(0, 20), url: String(d.booking.url || '').slice(0, 300) } : null;
+  // мастера из онлайн-записи для формы на демо-сайте
+  if (Array.isArray(d.staff) && d.staff.length) patch.staff = d.staff.slice(0, 12).map((x) => ({ name: String(x.name || '').slice(0, 40), role: String(x.role || '').slice(0, 40), photo: /^https?:/.test(x.photo || '') ? String(x.photo).slice(0, 400) : '' }));
   if (d.chain) patch.chain = typeof d.chain === 'string' ? d.chain.slice(0, 80) : true;
   if (Number(d.branchCount) > (lead.branchCount || 1)) patch.branchCount = Number(d.branchCount);
   // отзывы не храним, только найденные жалобы с короткой цитатой
