@@ -21,6 +21,7 @@ import { withBeacon } from './lib/hubsrc.js';
 import { weakPoints } from './lib/weak.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
+import { updateApi, startUpdateLoop } from './lib/updater.js';
 
 // Корень исходников (при запуске из exe интерфейс и lib/sitegen отдаются из встроенных файлов)
 const ROOT = APP_DIR;
@@ -794,6 +795,8 @@ async function api(req, res, url) {
   const parts = p.split('/').filter(Boolean); // ['api', ...]
   // расширение браузера (lib/extapi.js)
   if (p.startsWith('/api/ext/')) return (extApi ||= createExtApi({ json, readBody, withDemoInfo, enrichLead }))(req, res, url);
+  // обновления программы из GitHub Releases (lib/updater.js)
+  if (p === '/api/update' || p.startsWith('/api/update/')) return updateApi(req, res, url, { json, shutdown });
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -1429,6 +1432,7 @@ export const ready = new Promise((resolve, reject) => {
   setInterval(() => store.autoBackup(), 3 * 3600e3).unref();
   startHubLoop();
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
+  startUpdateLoop(); // проверка новой версии на GitHub раз в 6 часов
   server.listen(PORT, '127.0.0.1', () => {
     server.off('error', reject);
     const url = `http://localhost:${PORT}`;
