@@ -43,7 +43,7 @@ async function runOne(id) {
     busy.delete(id);
     upsert(upd);
     const n = upd.mobile?.issues?.length || 0;
-    toast(upd.mobile?.status === 'dead' ? 'Сайт не открылся на телефоне' : n ? `На телефоне нашлось проблем: ${n}` : 'На телефоне проблем нет');
+    toast(upd.mobile?.status === 'dead' ? 'Сайт не открылся на телефоне' : upd.mobile?.status === 'unknown' ? 'Сайт не открылся с этого компьютера (сеть или VPN), проверьте вручную' : n ? `На телефоне нашлось проблем: ${n}` : 'На телефоне проблем нет');
   } catch (e) {
     busy.delete(id);
     if (state.leads.get(id)) upsert(state.leads.get(id));
