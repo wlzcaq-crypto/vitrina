@@ -15,13 +15,13 @@ export function mountSettings(el) {
 <div class="radios" role="radiogroup" aria-label="Источник по умолчанию">${state.providers.map((p) => `<button role="radio" aria-checked="${s.provider === p.id}" class="radio ${s.provider === p.id ? 'on' : ''} ${p.available ? '' : 'off'}" data-act="provider" data-v="${p.id}"><i></i><span><b>${esc(p.name)}</b><small>${esc(p.hint)}</small></span>${p.available ? '' : '<em>скоро</em>'}</button>`).join('')}</div>
 <div class="row"><button class="btn" data-act="test-prov">Проверить источник</button><span class="res" id="prov-res"></span></div></section>
 
-<section class="set-card"><h2>Браузер для карт</h2>
-<p class="hint">Для Яндекс Карт и 2ГИС программа открывает отдельное окно браузера со своим профилем: ваши вкладки и пароли не трогаются. Если карты попросят пройти проверку «я не робот», пройдите её в этом окне, поиск продолжится сам.</p>
-<div class="field"><label for="browser">Каким браузером ходить</label><select class="sel" id="browser">${[['auto', 'Автоматически: Edge, если нет, то Chrome'], ['edge', 'Microsoft Edge'], ['chrome', 'Google Chrome']].map(([v, n]) => `<option value="${v}" ${s.browser === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+<section class="set-card"><h2>Браузер для отчётов</h2>
+<p class="hint">Для снимков, проверки сайтов и PDF используется отдельный профиль. Ссылки на карты открываются только по вашему нажатию.</p>
+<div class="field"><label for="browser">Движок для снимков</label><select class="sel" id="browser">${[['auto', 'Автоматически: Edge, если нет, то Chrome'], ['edge', 'Microsoft Edge'], ['chrome', 'Google Chrome']].map(([v, n]) => `<option value="${v}" ${s.browser === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
 <div class="row"><button class="btn" data-act="br-show">${icon('monitor', 16)}Показать окно браузера</button><button class="btn ghost" data-act="br-close">Закрыть браузер</button></div></section>
 
 <section class="set-card"><h2>2ГИС API</h2>
-<p class="hint">Нужен только для источника «2ГИС API». Ключ берётся в <a href="https://platform.2gis.ru/" target="_blank" rel="noopener">кабинете платформы 2ГИС</a>. Демо-ключ бесплатный на месяц, но сайт и мессенджеры в нём закрыты, поэтому для поиска заведений без сайта удобнее Яндекс Карты.</p>
+<p class="hint">Нужен только для источника «2ГИС API». Ключ берётся в <a href="https://platform.2gis.ru/" target="_blank" rel="noopener">кабинете платформы 2ГИС</a>. Если контакты закрыты, ищите с фильтром «Все» и проверяйте сайт вручную.</p>
 ${keyField('dgisKey', 'Ключ API', s.has.dgisKey, s.masked.dgisKey, 'Вставьте ключ')}
 <div class="field"><label for="dgisTier">Тариф ключа</label><select class="sel" id="dgisTier"><option value="demo" ${s.dgisTier === 'demo' ? 'selected' : ''}>Демо: по 10 на страницу, до 5 страниц</option><option value="full" ${s.dgisTier === 'full' ? 'selected' : ''}>Платный: по 50 на страницу</option></select></div></section>
 
@@ -30,9 +30,9 @@ ${keyField('dgisKey', 'Ключ API', s.has.dgisKey, s.masked.dgisKey, 'Вста
 ${keyField('deepseekKey', 'Ключ API', s.has.deepseekKey, s.masked.deepseekKey, 'sk-…')}</section>
 
 <section class="set-card"><h2>Публикация демо</h2>
-<p class="hint">Vercel бесплатно размещает демо и даёт ссылку вида имя.vercel.app. Один раз: зарегистрируйтесь на <a href="https://vercel.com/signup" target="_blank" rel="noopener">vercel.com</a> (план Hobby, бесплатный), откройте <a href="https://vercel.com/account/tokens" target="_blank" rel="noopener">Account Settings, Tokens</a>, создайте токен и вставьте сюда.</p>
+<p class="hint">Для публикации нужен <a href="https://vercel.com/account/tokens" target="_blank" rel="noopener">токен Vercel</a>. Перед публикацией проверьте содержимое сайта и условия своего тарифа. Удаление из базы не снимает опубликованный сайт.</p>
 ${keyField('vercelToken', 'Токен Vercel', s.has.vercelToken, s.masked.vercelToken, 'Вставьте токен')}
-<label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish !== false ? 'checked' : ''}><span class="sw"></span>Публиковать демо сразу при сохранении: ссылка сама попадёт в сообщение</label></section>
+<label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish === true ? 'checked' : ''}><span class="sw"></span>Публиковать демо при нажатии «Сохранить»: ссылка сама попадёт в сообщение</label></section>
 
 ${hubCard(s)}
 
@@ -64,6 +64,12 @@ ${hubCard(s)}
 <p class="hint">Пустое поле: кнопки «Опыт» в сообщении не будет. Пишите только настоящую работу, придуманный опыт быстро всплывает.</p>
 <div><button class="btn pri" data-act="save-me">Сохранить</button></div></section>
 
+<section class="set-card"><h2>Discord: «Играет в Storefront Tycoon»</h2>
+<p class="hint">Пока Витрина открыта, у вас в Discord висит «Играет в Storefront Tycoon» с припиской «Делает деньги прямо сейчас» и счётчиком воронки. Один раз, минута: откройте <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Discord Developer Portal</a>, нажмите New Application, назовите <b>Storefront Tycoon</b>, загрузите иконку, затем в Rich Presence → Art Assets добавьте ту же картинку с именем <b>logo</b>. Скопируйте Application ID со страницы General Information и вставьте сюда. Discord на компьютере должен быть запущен, в его настройках «Активность» → «Показывать текущую активность» включено.</p>
+<div class="field"><label for="discordAppId">Application ID</label><div class="key-row"><input class="inp mono" id="discordAppId" inputmode="numeric" autocomplete="off" value="${esc(s.discordAppId || '')}" placeholder="например 1318512345678901234"><button class="btn" data-act="discord-save">Сохранить</button></div><div class="res" id="discord-res"></div></div>
+<label class="tog"><input type="checkbox" id="discordRpc" ${s.discordRpc !== false ? 'checked' : ''}><span class="sw"></span>Показывать статус в Discord</label>
+<label class="tog"><input type="checkbox" id="discordStats" ${s.discordStats !== false ? 'checked' : ''}><span class="sw"></span>Показывать цифры: сколько заведений в воронке, демо, ответов и сделок (без названий)</label></section>
+
 <section class="set-card"><h2>Excel и резервная копия</h2>
 <p class="hint">Таблица Excel со всеми заведениями: контакты, статусы, касания, оплаты. Копия базы сама сохраняется раз в сутки в папку data\\backups рядом с программой, там лежат последние 20.</p>
 <div class="row"><a class="btn" href="/api/export.xlsx" download>${icon('download')}Скачать Excel</a><a class="btn" id="bk-dl" href="/api/backup" download>${icon('download')}Скачать копию базы</a><button class="btn" data-act="bk-now">${icon('check')}Сделать копию сейчас</button></div>
@@ -78,9 +84,11 @@ ${hubCard(s)}
   root.addEventListener('click', onClick);
   loadBlacklist();
   loadBackups();
+  loadDiscord();
   root.addEventListener('change', async (e) => {
     if (e.target.id === 'bk-keys') return void ($('#bk-dl', root).href = '/api/backup' + (e.target.checked ? '?keys=1' : ''));
     if (e.target.id === 'bk-file') return restoreFromFile(e.target);
+    if (e.target.id === 'discordRpc' || e.target.id === 'discordStats') return saveDiscord();
     if (e.target.id !== 'browser') return;
     try {
       const r = await api('/api/settings', { method: 'PUT', body: { browser: e.target.value } });
@@ -112,6 +120,8 @@ async function onClick(e) {
       await api('/api/settings', { method: 'PUT', body: { clear: [k] } });
       toast('Ключ удалён');
       await refresh();
+    } else if (act === 'discord-save') {
+      await saveDiscord();
     } else if (act === 'save-me') {
       const v = (id) => $('#' + id, root).value;
       const body = { browser: v('browser'), senderName: v('senderName').trim(), senderContact: v('senderContact').trim(), priceFrom: v('priceFrom'), priceSupport: v('priceSupport'), showRibbon: $('#showRibbon', root).checked, linkFirst: $('#linkFirst', root).checked, shortMsg: $('#shortMsg', root).checked, caseWork: v('caseWork').trim().slice(0, 200), caseUrl: v('caseUrl').trim().slice(0, 300), dgisTier: v('dgisTier'),
@@ -168,20 +178,21 @@ async function onClick(e) {
       state.blacklist = r.total;
       b.closest('li')?.remove();
       toast('Убрано из чёрного списка');
-      if (!r.total) loadBlacklist();
+      await refresh();
     } else if (act === 'add') openAddLead();
     else if (act === 'import') openImport();
     else if (act === 'drop-demo') {
-      const n = [...state.leads.values()].filter((l) => l.source === 'demo').length;
+      const ids = [...state.leads.values()].filter(l => l.source === 'demo').map(l => l.id);
+      const n = ids.length;
       if (!n) return toast('Демо-данных нет');
       if (!(await confirmModal({ title: `Удалить демо-данные: ${n}?`, text: 'Это вымышленные заведения, писать по ним некому.', ok: `Удалить ${n}` }))) return;
-      toast(`Удалено: ${await bulkDelete({ source: 'demo' })}`);
+      toast(`Удалено: ${await bulkDelete({ ids })}`);
       await refresh();
     } else if (act === 'drop-all') {
-      const n = state.leads.size;
+      const ids = [...state.leads.keys()], n = ids.length;
       if (!n) return toast('База уже пустая');
-      if (!(await confirmModal({ title: `Удалить всю базу: ${n}?`, text: 'Все заведения, заметки, статусы и демо-сайты. Ключи и настройки останутся. Отменить это нельзя.', ok: `Удалить всё (${n})` }))) return;
-      toast(`Удалено: ${await bulkDelete({ all: true })}`);
+      if (!(await confirmModal({ title: `Удалить всю базу: ${n}?`, text: 'Все заведения, заметки, статусы и локальные демо. Публикации, ключи и настройки останутся. Отменить это нельзя.', ok: `Удалить всё (${n})` }))) return;
+      toast(`Удалено: ${await bulkDelete({ ids })}`);
       await refresh();
     } else if (act === 'provider') {
       const p = state.providers.find((x) => x.id === b.dataset.v);
@@ -258,6 +269,8 @@ async function loadBlacklist() {
 async function refresh() {
   const s = await api('/api/state');
   state.settings = s.settings;
+  state.leads = new Map(s.leads.map(l => [l.id, l]));
+  emit('leads');
   emit('settings');
   const y = $('.settings', root)?.scrollTop || 0;
   root.replaceWith(root.cloneNode(false));
@@ -284,4 +297,30 @@ ${step(st.tg, 3, 'Бот в Telegram', st.tg ? `<small class="muted">Пишет 
 ${st.tg ? '<button class="btn" data-act="hub-test">Тестовое сообщение</button>' : ''}${st.redis ? '<button class="btn ghost" data-act="hub-pull">Забрать сейчас</button>' : ''}${has.hub ? '<button class="btn ghost" data-act="hub-setup" title="Выложить сборщик заново">Пересоздать</button>' : ''}</div>
 <div class="res" id="hub-res">${st.redis && when ? 'Последняя проверка в ' + when + '. Программа сама забирает события раз в 3 минуты.' : ''}</div>
 <p class="hint">Отметки работают на демо, опубликованных после подключения. Старые демо достаточно опубликовать ещё раз.</p></section>`;
+}
+
+// ───────── Discord ─────────
+
+async function saveDiscord() {
+  const body = { discordAppId: $('#discordAppId', root).value.trim(), discordRpc: $('#discordRpc', root).checked, discordStats: $('#discordStats', root).checked };
+  try {
+    await api('/api/settings', { method: 'PUT', body });
+    Object.assign(state.settings, body);
+    toast('Сохранено');
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+  setTimeout(loadDiscord, 2500); // подключение к Discord занимает секунду-две
+}
+
+async function loadDiscord() {
+  const out = root && $('#discord-res', root);
+  if (!out) return;
+  try {
+    const r = await api('/api/discord');
+    if (!r.on) [out.className, out.textContent] = ['res', 'Выключено'];
+    else if (!r.hasId) [out.className, out.textContent] = ['res', 'Вставьте Application ID, и статус появится'];
+    else if (r.connected) [out.className, out.textContent] = ['res ok', `Работает: в Discord видно «Играет в ${r.name}»`];
+    else [out.className, out.textContent] = ['res err', r.error];
+  } catch {}
 }

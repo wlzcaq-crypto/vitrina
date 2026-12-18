@@ -16,7 +16,7 @@ const touched = (l) => (l.touches || []).length > 0 || ['sent', 'replied', 'deal
 const replied = (l) => ['replied', 'deal'].includes(l.status) || (l.status === 'rejected' && (l.touches || []).length > 0);
 const won = (l) => l.status === 'deal';
 const firstAt = (l) => (l.touches || [])[0]?.at || l.statusAt || l.updatedAt || l.createdAt;
-const tone = (l) => l.sentVariant || (l.touches || [])[0]?.variant || '';
+const tone = l => l.touches?.[0]?.variant || (l.sentVariant === 'followup' ? '' : l.sentVariant) || '';
 
 function supportOf(d) {
   const pays = (d?.payments || []).filter((p) => p.kind === 'support').sort((a, b) => a.at - b.at);
@@ -30,7 +30,8 @@ function compute() {
   const from = period === 'all' ? 0 : Date.now() - Number(period) * DAY;
   const all = [...state.leads.values()];
   const sentL = all.filter((l) => touched(l) && firstAt(l) >= from);
-  const found = all.filter((l) => l.createdAt >= from).length;
+  const cohort = all.filter(l => l.createdAt >= from);
+  const found = cohort.length;
   const pays = all.flatMap((l) => (l.deal?.payments || []).map((p) => ({ ...p, lead: l }))).filter((p) => p.at >= from);
   const deals = all.filter((l) => l.status === 'deal' || (l.deal?.payments || []).length);
   const mrr = deals.reduce((a, l) => a + (l.deal?.support && supportOf(l.deal) && !supportOf(l.deal).overdue ? l.deal.support : 0), 0);
@@ -43,14 +44,22 @@ function compute() {
       g.sent++;
       if (replied(l)) g.replied++;
       if (won(l)) g.won++;
-      g.money += (l.deal?.payments || []).reduce((a, p) => a + p.amount, 0);
+      m.set(k, g);
+    }
+    for (const { lead, amount } of pays) {
+      const k = keyFn(lead);
+      const g = m.get(k) || { key: k, label: labelFn(k), sent: 0, replied: 0, won: 0, money: 0 };
+      g.money += Number(amount) || 0;
       m.set(k, g);
     }
     return [...m.values()].sort((a, b) => b.won - a.won || b.replied - a.replied || b.sent - a.sent);
   };
   return {
     found,
-    work: all.filter((l) => l.createdAt >= from && l.status !== 'new' && (l.status !== 'rejected' || sentL.includes(l))).length,
+    work: cohort.filter(l => touched(l) || !['new','rejected'].includes(l.status)).length,
+    funnelSent: cohort.filter(touched).length,
+    funnelReplied: cohort.filter(replied).length,
+    funnelWon: cohort.filter(won).length,
     demo: all.filter((l) => l.createdAt >= from && l.demo?.slug).length,
     sent: sentL.length,
     replied: sentL.filter(replied).length,
@@ -71,9 +80,9 @@ function funnel(d) {
   const steps = [
     ['Найдено', d.found],
     ['В работе и дальше', d.work],
-    ['Отправлено', d.sent],
-    ['Ответили', d.replied],
-    ['Сделка', d.won],
+    ['Отправлено', d.funnelSent],
+    ['Ответили', d.funnelReplied],
+    ['Сделка', d.funnelWon],
   ];
   const max = Math.max(1, ...steps.map((s) => s[1]));
   return `<div class="fnl">${steps
@@ -109,7 +118,7 @@ ${tile('Сделки', '<span data-n="won"></span>', d.sent ? `${pct(d.won, d.se
 ${tile('Получено', money(d.money), d.mrr ? `поддержка ${money(d.mrr)} в месяц` : 'оплаты записываются во вкладке «Сделка»')}
 </div>
 <div class="st-grid">
-<section class="st-card st-main"><h2>Воронка</h2>${funnel(d)}<p class="muted small">Наведите на строку: видно, какая доля дошла с предыдущего шага.</p></section>
+<section class="st-card st-main"><h2>Воронка</h2>${funnel(d)}<p class="muted small">Здесь показаны заведения, добавленные за период. В сводке и таблицах учитываются первые сообщения и оплаты за период.</p></section>
 <section class="st-card"><h2>Поддержка</h2>${
     d.overdue.length
       ? `<ul class="docs">${d.overdue.map((l) => `<li><a href="#" data-open="${l.id}">${esc(l.name)}</a><span class="mono">${money(l.deal.support)}</span><span class="bad small">просрочено</span></li>`).join('')}</ul>`

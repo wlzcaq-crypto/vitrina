@@ -1,6 +1,6 @@
-import { $, $$, esc, icon, api, toast, copyText, plural, hostOf, fmtPhone } from './util.js';
+import { $, $$, esc, icon, api, toast, copyText, plural, hostOf, fmtPhone, verificationFields, readVerification, BOOKING_LABELS } from './util.js';
 import { state, patch, upsert, remove, on, emit, enrichLead, CHANNELS } from './state.js';
-import { meter, siteBadge, channelHref, channelValue } from './cards.js';
+import { meter, siteBadge, channelHref, channelValue, phoneButtons } from './cards.js';
 import { toast as toast2 } from './util.js';
 import { OBJECTIONS, objectionText } from './objections.js';
 import { variantsFor, normVariant } from './pitch.js';
@@ -23,7 +23,6 @@ import { confirmModal } from './modals.js';
 let tabAnim = false;
 let id = null, tab = 'overview', variant = 'demo', msg = {}, busy2 = false;
 let busy3 = ''; // что сейчас готовится: 'audit' | 'shot' | 'doc' | 'publish'
-const shots = {}; // id лида -> адрес картинки демо на телефоне
 const audits = {}; // id лида -> адрес PDF аудита
 const DAY = 864e5;
 const fmtDate = (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
@@ -156,7 +155,8 @@ function overview(l) {
   const ch = CHANNELS.map(([k, n, ic]) => {
     const has = k === 'phones' ? c.phones?.length : c[k];
     if (!has) return `<li class="off">${icon(ic, 16)}<span>${n}</span><span class="v">не найдено</span></li>`;
-    const ext = k !== 'phones' && k !== 'email';
+    if (k === 'phones') return `<li>${icon(ic, 16)}<span>${n}</span><div class="v">${phoneButtons(c, 'detail')}</div></li>`;
+    const ext = k !== 'email';
     return `<li>${icon(ic, 16)}<span>${n}</span><a class="v" href="${esc(channelHref(k, c))}" ${ext ? 'target="_blank" rel="noopener"' : ''}>${esc(channelValue(k, c))}</a></li>`;
   }).join('');
   const goods = l.goods || [], photos = l.photos || [];
@@ -167,8 +167,8 @@ function overview(l) {
 <p class="sec small">${reasons}</p></div>
 
 <div class="sect"><div class="sect-h"><h3>Контакты</h3><span class="grow"></span><button class="btn sm" data-act="enrich" ${busy ? 'disabled' : ''}>${icon(busy ? 'refresh' : 'search', 14)}${busy ? 'Ищу…' : l.enrichedAt ? 'Поискать ещё раз' : 'Найти контакты'}</button></div>
-<ul class="chlist">${ch}</ul>
-<p class="muted small">${l.enrichedAt ? `Проверено ${new Date(l.enrichedAt).toLocaleDateString('ru-RU')}: карточка на картах и ссылки заведения.` : 'Мессенджеры часто спрятаны на сайте или в таплинке. «Найти контакты» откроет их и заберёт Telegram, WhatsApp, MAX и VK.'} Поправить вручную можно на вкладке «Контакты».</p>
+<ul class="chlist">${ch}${BOOKING_LABELS.map(([k,label]) => `<li><span></span><span>${label}</span><span class="v">${l.availability?.[k] == null ? 'Не удалось проверить' : l.availability[k] ? 'Есть' : 'Нет'}</span></li>`).join('')}</ul>
+<p class="muted small">Нажмите на номер, чтобы скопировать его. Результаты проверки записи можно указать на вкладке «Контакты».</p>
 ${linksMaps ? `<div class="row">${linksMaps}</div>` : ''}</div>
 
 ${c.website ? `<div class="sect"><div class="sect-h"><h3>Сайт</h3><span class="grow"></span><button class="btn sm" data-act="audit" ${busy3 ? 'disabled' : ''} title="PDF «что не так с вашим сайтом» со скриншотами: можно приложить к сообщению">${icon(busy3 === 'audit' ? 'refresh' : 'file', 14)}${busy3 === 'audit' ? 'Готовлю аудит…' : 'Аудит в PDF'}</button><button class="btn sm" data-act="analyze" ${busy2 ? 'disabled' : ''}>${icon('refresh', 14)}${s ? 'Проверить заново' : 'Проверить сайт'}</button></div>
@@ -203,8 +203,8 @@ function demoBlock(l) {
 <div style="display:grid;gap:8px"><div class="row"><button class="btn sm" data-act="demo">${icon('pen', 14)}Редактировать</button><a class="btn sm" href="${demoUrl(l)}" target="_blank" rel="noopener">${icon('eye', 14)}Открыть</a></div>
 <div class="muted" style="font-size:12px;line-height:16px">${l.demo.publishedUrl ? 'Опубликовано, ссылкой можно делиться' : 'Пока только на этом компьютере. Опубликуйте, чтобы получить ссылку.'}</div></div></div>
 ${l.demo.publishedUrl ? `<div class="link-line"><span>${esc(l.demo.publishedUrl)}</span><button class="ibtn" data-act="copy-url" title="Копировать ссылку">${icon('copy', 14)}</button><a class="ibtn" href="${esc(l.demo.publishedUrl)}#v-owner" target="_blank" rel="noopener" title="Открыть. Ваши открытия не считаются">${icon('ext', 14)}</a></div>${hubInfo(l)}` : `<div class="row"><button class="btn sm" data-act="publish" ${busy3 ? 'disabled' : ''} title="${state.settings.has.vercelToken ? 'Выложить на Vercel и получить ссылку' : 'Нужен бесплатный токен Vercel: Настройки, Публикация'}">${icon(busy3 === 'publish' ? 'refresh' : 'upload', 14)}${busy3 === 'publish' ? 'Публикую…' : 'Опубликовать и получить ссылку'}</button></div>`}
-<div class="phone-shot">${shots[l.id] || l.demo.shotAt ? `<a href="${esc(shots[l.id] || `/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" target="_blank" rel="noopener" class="ps-img"><img src="${esc(shots[l.id] || `/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" alt="Демо на телефоне"></a>` : ''}
-<div class="ps-t"><b>Картинка для мессенджера</b><p class="muted small">Сайт на экране телефона. Отправьте её вместе со ссылкой: так сообщение заметнее.</p><div class="row"><button class="btn sm" data-act="shot" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'shot' ? 'refresh' : 'phoneui', 14)}${busy3 === 'shot' ? 'Снимаю…' : shots[l.id] || l.demo.shotAt ? 'Снять заново' : 'Сделать картинку'}</button>${shots[l.id] || l.demo.shotAt ? `<button class="btn sm" data-act="copy-shot">${icon('copy', 14)}Копировать</button>` : ''}</div></div></div>
+<div class="phone-shot">${l.demo.shotAt ? `<a href="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" target="_blank" rel="noopener" class="ps-img"><img src="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" alt="Демо на телефоне"></a>` : ''}
+<div class="ps-t"><b>Картинка для мессенджера</b><p class="muted small">Сайт на экране телефона. Отправьте её вместе со ссылкой: так сообщение заметнее.</p><div class="row"><button class="btn sm" data-act="shot" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'shot' ? 'refresh' : 'phoneui', 14)}${busy3 === 'shot' ? 'Снимаю…' : l.demo.shotAt ? 'Снять заново' : 'Сделать картинку'}</button>${l.demo.shotAt ? `<button class="btn sm" data-act="copy-shot">${icon('copy', 14)}Копировать</button>` : ''}</div></div></div>
 ${videoBlock(l)}</div>`;
 }
 
@@ -246,6 +246,7 @@ ${row('website', 'Сайт', 'если есть, например example.ru', c
 <div class="row2">${row('telegram', 'Telegram', '@имя', c.telegram)}${row('whatsapp', 'WhatsApp', 'номер', c.whatsapp)}</div>
 <div class="row2">${row('vk', 'VK', 'ссылка', c.vk)}${row('max', 'MAX', 'ссылка', c.max)}</div>
 <div class="row2">${row('instagram', 'Instagram', 'ссылка', c.instagram)}${row('email', 'Почта', 'адрес', c.email)}</div>
+${verificationFields('c', l)}
 <div><button class="btn pri" data-act="save-contacts">Сохранить контакты</button></div></div>`;
 }
 
@@ -270,7 +271,7 @@ ${wa ? `<button class="btn" data-act="open-wa"><i class="dot" style="background:
 ${tg ? `<button class="btn" data-act="open-tg"><i class="dot" style="background:var(--tg)"></i>Telegram</button>` : ''}
 ${c.max ? `<button class="btn" data-act="open-max"><i class="dot" style="background:var(--max)"></i>MAX</button>` : ''}
 ${c.vk ? `<button class="btn" data-act="open-vk"><i class="dot" style="background:var(--vk)"></i>VK</button>` : ''}
-</div>${!wa && !tg && !c.max && !c.vk ? `<p class="sec" style="font-size:13px;line-height:20px">Мессенджеров нет. ${c.phones?.length ? `Можно позвонить: ${esc(fmtPhone(c.phones[0]))}.` : 'Добавьте контакты на соседней вкладке.'}</p>` : `<p class="muted" style="font-size:12px;line-height:16px">Отправляйте сами, по несколько штук в день. Массовая рассылка холодным контактам блокируется мессенджерами и нарушает закон о рекламе.</p>`}</div>
+</div>${!wa && !tg && !c.max && !c.vk ? `<p class="sec" style="font-size:13px;line-height:20px">Мессенджеров нет. ${c.phones?.length ? `${phoneButtons(c)}` : 'Добавьте контакты на соседней вкладке.'}</p>` : `<p class="muted" style="font-size:12px;line-height:16px">Отправляйте сами, по несколько штук в день. Массовая рассылка холодным контактам блокируется мессенджерами и нарушает закон о рекламе.</p>`}</div>
 ${objectionsBlock(l)}`;
 }
 
@@ -339,7 +340,7 @@ function deal(l) {
 ${pct > 0 && pct < 100 ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="prepay" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на предоплату</button><button class="btn sm" data-act="doc" data-kind="invoice" data-part="final" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на остаток</button>` : `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="full" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт</button>`}
 ${d.support ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="support" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт за поддержку</button>` : ''}
 <button class="btn sm" data-act="doc" data-kind="contract" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'doc' ? 'refresh' : 'file', 14)}Договор</button></div>
-${docs.length || d.contractNo ? `<ul class="docs">${d.contractNo ? `<li><span>Договор № ${d.contractNo}</span><span class="muted">${fmtDate(d.contractAt)}</span><a class="btn sm ghost" href="/demo/_docs/contract-${l.id}.pdf" target="_blank" rel="noopener">PDF</a></li>` : ''}${docs.map((x) => `<li><span>Счёт № ${x.no}, ${PAY_KIND[x.part] ? PAY_KIND[x.part].toLowerCase() : ''}</span><span class="mono">${money(x.amount)}</span><span class="muted">${fmtDate(x.at)}</span><a class="btn sm ghost" href="/demo/_docs/invoice-${l.id}-${x.no}.pdf" target="_blank" rel="noopener">PDF</a></li>`).join('')}</ul>` : '<p class="muted small">Счёт и договор собираются из условий выше и ваших реквизитов. Договор это шаблон: прочитайте перед отправкой.</p>'}</div>
+${docs.length || d.contractNo ? `<ul class="docs">${d.contractNo ? `<li><span>Договор № ${d.contractNo}</span><span class="muted">${fmtDate(d.contractAt)}</span><a class="btn sm ghost" href="/demo/_docs/contract-${l.id}.${d.contractPdf === false ? 'html' : 'pdf'}" target="_blank" rel="noopener">${d.contractPdf === false ? 'HTML' : 'PDF'}</a></li>` : ''}${docs.map((x) => `<li><span>Счёт № ${x.no}, ${PAY_KIND[x.part] ? PAY_KIND[x.part].toLowerCase() : ''}</span><span class="mono">${money(x.amount)}</span><span class="muted">${fmtDate(x.at)}</span><a class="btn sm ghost" href="/demo/_docs/invoice-${l.id}-${x.no}.${x.pdf === false ? 'html' : 'pdf'}" target="_blank" rel="noopener">${x.pdf === false ? 'HTML' : 'PDF'}</a></li>`).join('')}</ul>` : '<p class="muted small">Счёт и договор собираются из условий выше и ваших реквизитов. Договор это шаблон: прочитайте перед отправкой.</p>'}</div>
 <div class="sect"><h3>Оплаты</h3>
 ${pays.length ? `<ul class="docs">${pays.slice().sort((a, b) => b.at - a.at).map((p) => `<li><span>${PAY_KIND[p.kind]}${p.note ? `, ${esc(p.note)}` : ''}</span><span class="mono">${money(p.amount)}</span><span class="muted">${fmtDate(p.at)}</span><button class="ibtn" data-act="pay-del" data-v="${p.id}" title="Удалить оплату">${icon('x', 12)}</button></li>`).join('')}</ul>` : ''}
 <div class="pay-add"><input class="inp mono" id="pay-amount" inputmode="numeric" placeholder="Сумма" value="${left && !pays.length ? Math.round((price * pct) / 100) || '' : left || ''}"><select class="sel" id="pay-kind">${Object.entries(PAY_KIND).map(([k, n]) => `<option value="${k}" ${(!pays.length && pct > 0 && pct < 100 ? 'prepay' : left ? 'final' : 'support') === k ? 'selected' : ''}>${n}</option>`).join('')}</select><button class="btn" data-act="pay-add">${icon('plus', 14)}Записать оплату</button></div>
@@ -415,13 +416,14 @@ async function onClick(e) {
         toast('Готовлю аудит: проверка и снимки сайта, до минуты');
         const out = await api(`/api/leads/${id}/audit`, { body: {} });
         busy3 = ''; audits[id] = out.url; upsert(out.lead);
+        if (!out.shots.includes('desktop') || !out.shots.includes('mobile')) toast('Аудит создан, часть снимков сайта недоступна', 'err');
         window.open(out.url, '_blank');
         return;
       }
       case 'shot': {
         busy3 = 'shot'; render();
         const out = await api(`/api/leads/${id}/demo/shot`, { body: {} });
-        busy3 = ''; shots[id] = out.url; upsert(out.lead);
+        busy3 = ''; upsert(out.lead);
         toast('Картинка готова');
         return;
       }
@@ -442,7 +444,7 @@ async function onClick(e) {
         return;
       }
       case 'copy-shot': {
-        const src = shots[id] || `/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`;
+        const src = `/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`;
         try {
           const blob = await (await fetch(src)).blob();
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
@@ -514,6 +516,7 @@ async function onClick(e) {
       case 'save-contacts': {
         const g = (k) => $('#c-' + k).value.trim();
         const upd = await patch(id, {
+          verification: readVerification('c'),
           contacts: {
             phones: g('phones').split(/[,;]/).map((x) => x.trim()).filter(Boolean),
             website: g('website'), telegram: g('telegram').replace(/^@/, '').replace(/^.*t\.me\//, ''), whatsapp: g('whatsapp').replace(/\D/g, ''),
@@ -559,6 +562,13 @@ async function saveDealInputs(l) {
 // Глобальные действия карточек и таблиц
 export function bindGlobalActions() {
   document.addEventListener('click', async (e) => {
+    const phone = e.target.closest('[data-copy-phone]');
+    if (phone) {
+      e.preventDefault();
+      const ok = await copyText(phone.dataset.copyPhone, { quiet: true });
+      toast(ok ? 'Номер скопирован' : 'Не удалось скопировать номер', ok ? '' : 'err');
+      return;
+    }
     const stop = e.target.closest('[data-stop]');
     const b = e.target.closest('[data-act][data-id]');
     if (!b || b.closest('#drawer')) return;

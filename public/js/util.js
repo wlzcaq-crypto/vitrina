@@ -116,7 +116,7 @@ export const plural = (n, a, b, c) => {
 
 export function fmtPhone(raw) {
   const d = String(raw || '').replace(/\D/g, '');
-  const n = d.length === 11 ? d : d.length === 10 ? '7' + d : '';
+  const n = d.length === 11 && /^[78]/.test(d) ? d : d.length === 10 ? '7' + d : '';
   return n ? `+7 (${n.slice(1, 4)}) ${n.slice(4, 7)}-${n.slice(7, 9)}-${n.slice(9)}` : String(raw || '');
 }
 export const hostOf = (u) => {
@@ -128,17 +128,45 @@ export const hostOf = (u) => {
 };
 
 export async function copyText(text, { quiet = false } = {}) {
+  let ok = false;
   try {
     await navigator.clipboard.writeText(text);
+    ok = true;
   } catch {
+    const active = document.activeElement;
     const t = document.createElement('textarea');
     t.value = text;
+    t.style.cssText = 'position:fixed;left:-9999px;top:0';
     document.body.append(t);
-    t.select();
-    document.execCommand('copy');
-    t.remove();
+    try {
+      t.select();
+      ok = document.execCommand('copy') === true;
+    } catch {} finally {
+      t.remove();
+      active?.focus({ preventScroll: true });
+    }
   }
-  if (!quiet) toast('Скопировано');
+  if (!quiet) toast(ok ? 'Скопировано' : 'Не удалось скопировать', ok ? '' : 'err');
+  return ok;
+}
+
+// Онлайн-запись: что проверяем у заведения (ключи как в availability на сервере)
+export const BOOKING_LABELS = [['online', 'Любая онлайн-запись'], ['yclients', 'Запись через YCLIENTS'], ['dikidi', 'Запись через DIKIDI'], ['maps', 'Запись в Картах']];
+
+export function verificationFields(prefix, l = {}) {
+  const v = l.availability || {};
+  const field = (key, label) => `<div class="field"><label for="${prefix}-${key}">${label}</label>
+    <select class="sel" id="${prefix}-${key}"><option value="">Не удалось проверить</option>
+    <option value="yes" ${v[key] === true ? 'selected' : ''}>Есть</option>
+    <option value="no" ${v[key] === false ? 'selected' : ''}>Нет</option></select></div>`;
+  return `<label class="tog"><input type="checkbox" id="${prefix}-no-site" ${v.website === false ? 'checked' : ''}><span class="sw"></span>Проверено, сайта нет</label>
+  <div class="row2">${BOOKING_LABELS.map(([k, label]) => field(k, label)).join('')}</div>
+  <div class="muted small">В Картах учитывается кнопка или ссылка записи в карточке Яндекса или 2ГИС. Если карточку не проверяли, оставьте «Не удалось проверить».</div>`;
+}
+
+export function readVerification(prefix, root = document) {
+  const read = key => ({yes: true, no: false})[$('#' + prefix + '-' + key, root).value] ?? null;
+  return { website: $('#' + prefix + '-no-site', root).checked ? false : null, yclients: read('yclients'), dikidi: read('dikidi'), maps: read('maps'), online: read('online') };
 }
 
 export function debounce(fn, ms) {

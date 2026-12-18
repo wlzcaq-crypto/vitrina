@@ -11,3 +11,12 @@ desktop/node_modules/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 desktop/src-tauri/binaries/vitrina-server-*
+
+# материалы чата Claude (скриншоты, архивы обновлений)
+claude-context/
+# Локальные проверки, резервные копии и переносимая версия
+backup/
+runtime/
+build/portable/
+build/qa-vitrine/
+
