@@ -64,6 +64,12 @@ ${hubCard(s)}
 <p class="hint">Пустое поле: кнопки «Опыт» в сообщении не будет. Пишите только настоящую работу, придуманный опыт быстро всплывает.</p>
 <div><button class="btn pri" data-act="save-me">Сохранить</button></div></section>
 
+<section class="set-card"><h2>Discord: «Играет в Storefront Tycoon»</h2>
+<p class="hint">Пока Витрина открыта, у вас в Discord висит «Играет в Storefront Tycoon» с припиской «Делает деньги прямо сейчас» и счётчиком воронки. Один раз, минута: откройте <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Discord Developer Portal</a>, нажмите New Application, назовите <b>Storefront Tycoon</b>, загрузите иконку, затем в Rich Presence → Art Assets добавьте ту же картинку с именем <b>logo</b>. Скопируйте Application ID со страницы General Information и вставьте сюда. Discord на компьютере должен быть запущен, в его настройках «Активность» → «Показывать текущую активность» включено.</p>
+<div class="field"><label for="discordAppId">Application ID</label><div class="key-row"><input class="inp mono" id="discordAppId" inputmode="numeric" autocomplete="off" value="${esc(s.discordAppId || '')}" placeholder="например 1318512345678901234"><button class="btn" data-act="discord-save">Сохранить</button></div><div class="res" id="discord-res"></div></div>
+<label class="tog"><input type="checkbox" id="discordRpc" ${s.discordRpc !== false ? 'checked' : ''}><span class="sw"></span>Показывать статус в Discord</label>
+<label class="tog"><input type="checkbox" id="discordStats" ${s.discordStats !== false ? 'checked' : ''}><span class="sw"></span>Показывать цифры: сколько заведений в воронке, демо, ответов и сделок (без названий)</label></section>
+
 <section class="set-card"><h2>Excel и резервная копия</h2>
 <p class="hint">Таблица Excel со всеми заведениями: контакты, статусы, касания, оплаты. Копия базы сама сохраняется раз в сутки в папку data\\backups рядом с программой, там лежат последние 20.</p>
 <div class="row"><a class="btn" href="/api/export.xlsx" download>${icon('download')}Скачать Excel</a><a class="btn" id="bk-dl" href="/api/backup" download>${icon('download')}Скачать копию базы</a><button class="btn" data-act="bk-now">${icon('check')}Сделать копию сейчас</button></div>
@@ -78,9 +84,11 @@ ${hubCard(s)}
   root.addEventListener('click', onClick);
   loadBlacklist();
   loadBackups();
+  loadDiscord();
   root.addEventListener('change', async (e) => {
     if (e.target.id === 'bk-keys') return void ($('#bk-dl', root).href = '/api/backup' + (e.target.checked ? '?keys=1' : ''));
     if (e.target.id === 'bk-file') return restoreFromFile(e.target);
+    if (e.target.id === 'discordRpc' || e.target.id === 'discordStats') return saveDiscord();
     if (e.target.id !== 'browser') return;
     try {
       const r = await api('/api/settings', { method: 'PUT', body: { browser: e.target.value } });
@@ -112,6 +120,8 @@ async function onClick(e) {
       await api('/api/settings', { method: 'PUT', body: { clear: [k] } });
       toast('Ключ удалён');
       await refresh();
+    } else if (act === 'discord-save') {
+      await saveDiscord();
     } else if (act === 'save-me') {
       const v = (id) => $('#' + id, root).value;
       const body = { browser: v('browser'), senderName: v('senderName').trim(), senderContact: v('senderContact').trim(), priceFrom: v('priceFrom'), priceSupport: v('priceSupport'), showRibbon: $('#showRibbon', root).checked, linkFirst: $('#linkFirst', root).checked, shortMsg: $('#shortMsg', root).checked, caseWork: v('caseWork').trim().slice(0, 200), caseUrl: v('caseUrl').trim().slice(0, 300), dgisTier: v('dgisTier'),
@@ -284,4 +294,30 @@ ${step(st.tg, 3, 'Бот в Telegram', st.tg ? `<small class="muted">Пишет 
 ${st.tg ? '<button class="btn" data-act="hub-test">Тестовое сообщение</button>' : ''}${st.redis ? '<button class="btn ghost" data-act="hub-pull">Забрать сейчас</button>' : ''}${has.hub ? '<button class="btn ghost" data-act="hub-setup" title="Выложить сборщик заново">Пересоздать</button>' : ''}</div>
 <div class="res" id="hub-res">${st.redis && when ? 'Последняя проверка в ' + when + '. Программа сама забирает события раз в 3 минуты.' : ''}</div>
 <p class="hint">Отметки работают на демо, опубликованных после подключения. Старые демо достаточно опубликовать ещё раз.</p></section>`;
+}
+
+// ───────── Discord ─────────
+
+async function saveDiscord() {
+  const body = { discordAppId: $('#discordAppId', root).value.trim(), discordRpc: $('#discordRpc', root).checked, discordStats: $('#discordStats', root).checked };
+  try {
+    await api('/api/settings', { method: 'PUT', body });
+    Object.assign(state.settings, body);
+    toast('Сохранено');
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+  setTimeout(loadDiscord, 2500); // подключение к Discord занимает секунду-две
+}
+
+async function loadDiscord() {
+  const out = root && $('#discord-res', root);
+  if (!out) return;
+  try {
+    const r = await api('/api/discord');
+    if (!r.on) [out.className, out.textContent] = ['res', 'Выключено'];
+    else if (!r.hasId) [out.className, out.textContent] = ['res', 'Вставьте Application ID, и статус появится'];
+    else if (r.connected) [out.className, out.textContent] = ['res ok', `Работает: в Discord видно «Играет в ${r.name}»`];
+    else [out.className, out.textContent] = ['res err', r.error];
+  } catch {}
 }
