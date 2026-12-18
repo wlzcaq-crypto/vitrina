@@ -15,6 +15,7 @@ export const state = {
     cities: ['Москва'],
     provider: '', // пусто: источник из настроек
     siteFilter: 'none',
+    noBooking: [], needMessenger: false,
     groups: ['beauty'],
     queries: ['барбершоп', 'маникюр'],
     limit: 50,
@@ -80,7 +81,7 @@ export const currentProvider = () => state.prefs.provider || state.settings?.pro
 export const providerInfo = (id) => {
   if (id === 'both') {
     const ya = state.providers.find((p) => p.id === 'yandex'), dg = state.providers.find((p) => p.id === '2gis-web');
-    return { id: 'both', name: 'Яндекс Карты + 2ГИС', hint: 'Ищет в обоих, одно заведение попадает один раз', available: !!(ya?.available && dg?.available) };
+    return { id: 'both', name: 'Яндекс Карты + 2ГИС', hint: 'Ссылки на обе карты, ручной ввод', available: !!(ya?.available && dg?.available) };
   }
   return state.providers.find((p) => p.id === id) || { id, name: id, available: false };
 };
