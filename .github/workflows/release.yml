@@ -3,14 +3,23 @@
 #   два одинаковых файла: Vitrina-Setup-0.4.0.exe и Vitrina-Setup.exe (постоянная ссылка
 #   https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-Setup.exe).
 #   Программа видит новый релиз сама (lib/updater.js) и предлагает «Скачать обновление».
-# - Пулл-реквест, который трогает сборку, или ручной запуск: только проверочная сборка,
+# - Ручной запуск (Actions → «Сборка Windows» → Run workflow) с номером версии или пуш тега vX.Y.Z:
+#   собираем и сами создаём релиз vX.Y.Z, описание берём из RELEASE_NOTES.md.
+# - Пулл-реквест, который трогает сборку, или ручной запуск без версии: только проверочная сборка,
 #   установщик лежит в артефактах запуска.
 name: Сборка Windows
 
 on:
   release:
     types: [published]
+  push:
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия релиза, например 0.4.0 (пусто — только проверочная сборка)'
+        required: false
+        default: ''
   pull_request:
     paths:
       - 'build/**'
@@ -20,6 +29,7 @@ on:
       - 'lib/migrate.js'
       - 'lib/version.js'
       - 'package.json'
+      - 'RELEASE_NOTES.md'
       - '.github/workflows/release.yml'
 
 permissions:
@@ -48,12 +58,16 @@ jobs:
         with:
           workspaces: desktop/src-tauri -> ${{ github.workspace }}\target
 
-      - name: Версия из тега релиза
-        if: github.event_name == 'release'
+      - name: Версия релиза
+        id: rel
         shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          V="${GITHUB_REF_NAME#v}"
-          node build/version.mjs "$V"
+          V=""
+          if [ "$GITHUB_EVENT_NAME" = "release" ] || [ "$GITHUB_REF_TYPE" = "tag" ]; then V="${GITHUB_REF_NAME#v}"; fi
+          if [ -n "$INPUT_VERSION" ]; then V="${INPUT_VERSION#v}"; fi
+          if [ -n "$V" ]; then node build/version.mjs "$V"; echo "tag=v$V" >> "$GITHUB_OUTPUT"; fi
 
       - name: Зависимости
         shell: bash
@@ -76,15 +90,22 @@ jobs:
           ls -la dist
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
-      - name: Приложить к релизу
-        if: github.event_name == 'release'
+      - name: Релиз на GitHub
+        if: steps.rel.outputs.tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/*.exe --clobber --repo "$GITHUB_REPOSITORY"
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.exe --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Витрина ${TAG#v}" --notes-file RELEASE_NOTES.md --latest
+          fi
 
       - name: Артефакт проверочной сборки
-        if: github.event_name != 'release'
+        if: steps.rel.outputs.tag == ''
         uses: actions/upload-artifact@v4
         with:
           name: Vitrina-Setup-${{ steps.files.outputs.version }}
