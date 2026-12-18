@@ -4,7 +4,7 @@ import path from 'node:path';
 import { exec } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import * as store from './lib/store.js';
-import { decorate, availability, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts } from './lib/analyze.js';
+import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts } from './lib/analyze.js';
 import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, detectKind, groupOfKind } from './lib/taxonomy.js';
 import { writeMessage, writeSiteContent, pingDeepseek, templateMessage } from './lib/ai.js';
 import { publishToVercel, unpublishFromVercel, pingVercel, slugify } from './lib/publish.js';
@@ -81,6 +81,8 @@ const readBody = (req, max = 8e6) =>
     });
   });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Сколько точек с таким названием в городе (поиск по Яндекс Картам). Ключ «название|город», живёт до перезапуска.
+const chainCache = new Map();
 const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg || 'Превышено время ожидания')), ms))]);
 
 function publicSettings() {
@@ -546,12 +548,55 @@ async function runSearch(req, res, body) {
     }
   };
 
+  // ── сети ──
+  // Отметки «Все филиалы сети» в Яндексе часто нет в выдаче, поэтому сеть узнаём ещё тремя способами:
+  // то же название в этом городе (в этом поиске или в базе), общий сайт у разных точек и,
+  // для Яндекса, отдельный поиск по названию заведения: сколько точек с таким именем в городе.
+  const runPoints = new Map(); // ключ названия → Set точек
+  const pointOf = (d) => d.extId || `${(d.address || '').toLowerCase()}|${d.point ? d.point.lat.toFixed(4) + ',' + d.point.lon.toFixed(4) : ''}`;
+  const siteKey = (d) => {
+    const h = hostOf(sanitizeContacts(d.contacts).website || '').replace(/^www\./, '');
+    return h && !/(^|\.)(clients\.site|business\.site|tilda\.ws|taplink\.(cc|ws))$/.test(h) ? h : '';
+  };
+  const isChainDraft = async (draft, pid) => {
+    if (draft.chain || (draft.branchCount || 1) >= 2) return true;
+    const nn = store.nameKey(draft.name), city = String(draft.city || '').toLowerCase();
+    const key = nn && nn.length >= 3 ? `${nn}|${city}` : '';
+    const me = pointOf(draft), site = siteKey(draft);
+    const points = new Set([me]);
+    if (key) for (const p of runPoints.get(key) || []) points.add(p);
+    for (const l of store.allLeads()) {
+      if (String(l.city || '').toLowerCase() !== city) continue;
+      if (key && store.nameKey(l.name) === nn) points.add(pointOf(l));
+      else if (site && siteKey(l) === site && pointOf(l) !== me) points.add(pointOf(l));
+    }
+    if (key) runPoints.set(key, points);
+    if (points.size >= 2) return draft.branchCount = points.size, true;
+    const yandexMod = provs.find(([id]) => id === 'yandex')?.[1]?.mod;
+    if (!key || pid !== 'yandex' || !yandexMod) return false;
+    if (!chainCache.has(key)) {
+      const probe = (async () => {
+        let n = 0, chain = false;
+        for await (const d of yandexMod.search({ city: draft.city, query: draft.name, maxItems: 25, onePage: true, signal })) {
+          if (d.chain || (d.branchCount || 1) >= 2) chain = true;
+          if (store.nameKey(d.name) === nn) n++;
+        }
+        return chain ? Math.max(n, 2) : n;
+      })();
+      chainCache.set(key, withTimeout(probe, 45000).catch(() => 0));
+    }
+    const n = await chainCache.get(key);
+    if (n >= 2) return draft.branchCount = n, true;
+    return false;
+  };
+
   let perQuery = 0;
-  const keep = (draft) => {
+  const keep = async (draft, pid) => {
     // чёрный список: таким уже писали или они отказали
     if (store.isBlocked(draft)) return skip('blocked');
     if (full()) return;
-    if (excludeChains && (draft.branchCount || 1) >= 3) return skip('chain');
+    if (excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
+    if (signal.aborted || full()) return;
     let lead = store.findDuplicate(draft);
     if (noBooking.length || needMessenger) {
       const merged = lead ? { ...lead, ...mergeDraft(lead, draft) } : draft;
@@ -579,7 +624,7 @@ async function runSearch(req, res, body) {
       const patch = mergeDraft(lead, draft);
       if (Object.keys(patch).length) lead = store.patchLead(lead.id, patch);
       // база помнит, что это сеть (например, после «Найти контакты»)
-      if (excludeChains && (lead.branchCount || 1) >= 3) {
+      if (excludeChains && (lead.chain || (lead.branchCount || 1) >= 2)) {
         stats.kept--;
         perQuery--;
         return skip('chain');
@@ -642,28 +687,28 @@ async function runSearch(req, res, body) {
           if (EXCLUDE_RE.test(hay)) skip('excluded');
           else if ((draft.reviews || 0) < minReviews) skip('reviews');
           else if (draft.rating && draft.rating < minRating) skip('rating');
-          else if (excludeChains && (draft.branchCount || 1) >= 3) skip('chain');
+          else if (excludeChains && (draft.chain || (draft.branchCount || 1) >= 2)) skip('chain');
           else if (draft.contacts.website && siteFilter === 'none') skip('site');
           else if (draft.contacts.website && siteFilter === 'none_or_bad') {
             if (draft.site?.status) {
               if (siteSkip(draft.site.status)) skip(siteSkip(draft.site.status));
-              else keep(draft);
+              else await keep(draft, pid);
             } else {
               const dup = store.findDuplicate(draft);
               if (dup?.site?.status && Date.now() - (dup.site.checkedAt || 0) < 7 * 864e5) {
                 if (siteSkip(dup.site.status)) skip(siteSkip(dup.site.status));
-                else keep({ ...draft, site: dup.site });
+                else await keep({ ...draft, site: dup.site }, pid);
               } else {
                 sites.add(async () => {
                   if (signal.aborted) return;
                   const site = await checkSite(draft.contacts.website);
                   if (signal.aborted) return;
                   if (siteSkip(site.status)) skip(siteSkip(site.status));
-                  else keep({ ...draft, site });
+                  else await keep({ ...draft, site }, pid);
                 });
               }
             }
-          } else keep(draft);
+          } else await keep(draft, pid);
           if (stats.seen % 10 === 0) send({ type: 'progress', city, query, ...stats, skippedBy });
           if (perQuery >= limit || full()) break;
         }
