@@ -1,0 +1,440 @@
+// Список заведений с фильтрами, выделением и массовыми действиями.
+// Используется в поиске (карточки и таблица) и в воронке (доска, карточки, таблица).
+import { $, $$, esc, icon, toast, plural, syncList, debounce } from './util.js';
+import { setNum } from './fx.js';
+import { state, savePrefs, on, patch, upsert, bulkDelete, bulkStatus, hasMessenger, isDue, blockMany } from './state.js';
+import { leadCard, leadRow, miniCard, leadSig } from './cards.js';
+import { confirmModal, pickModal } from './modals.js';
+
+export const PRES = [
+  ['', 'Все', () => true],
+  ['nosite', 'Нет сайта', (l) => ['nothing', 'phone', 'socials'].includes(l.presence)],
+  ['socials', 'Только соцсети', (l) => l.presence === 'socials'],
+  ['phone', 'Только телефон', (l) => l.presence === 'phone'],
+  ['bad', 'Плохой сайт', (l) => ['site_bad', 'site_dead'].includes(l.presence)],
+];
+const presFn = (k) => (PRES.find((p) => p[0] === k) || PRES[0])[2];
+const SORTS = [
+  ['potential', 'По потенциалу'],
+  ['rating', 'По рейтингу'],
+  ['reviews', 'По отзывам'],
+  ['new', 'Сначала новые'],
+  ['name', 'По названию'],
+];
+const SORT_FN = {
+  potential: (a, b) => b.potential - a.potential || b.reviews - a.reviews,
+  rating: (a, b) => b.rating - a.rating || b.reviews - a.reviews,
+  reviews: (a, b) => b.reviews - a.reviews,
+  new: (a, b) => b.createdAt - a.createdAt,
+  name: (a, b) => a.name.localeCompare(b.name, 'ru'),
+};
+const MODE_META = { board: ['board', 'Доска'], cards: ['grid', 'Карточки'], table: ['table', 'Таблица'], map: ['map', 'Карта'] };
+const filtersByView = {};
+const n = (x, a, b, c) => `${x} ${plural(x, a, b, c)}`;
+
+/**
+ * opts: { name, pool: () => leads, modes: ['cards','table'] | ['board','cards','table'], modeKey, sortKey,
+ *         tools: () => html (доп. кнопки слева в панели), empty: (kind) => html, initial: { status } }
+ */
+export function createLeadsView(opts) {
+  const f = (filtersByView[opts.name] ||= { q: '', pres: '', msg: false, due: false, kind: '', status: '', minRating: 0 });
+  const sel = new Set();
+  let root = null, vis = [], lastPick = null, raf = 0, firstPaint = true, dragId = null, animateNext = false;
+  const narrow = () => window.matchMedia('(max-width: 640px)').matches;
+  const mode = () => {
+    const m = opts.modes.includes(state.prefs[opts.modeKey]) ? state.prefs[opts.modeKey] : opts.modes[0];
+    return m === 'table' && narrow() ? 'cards' : m; // на телефоне таблица не помещается
+  };
+  let fbOpen = false;
+  const sortKey = () => state.prefs[opts.sortKey] || 'potential';
+
+  function filtered(ignorePres = false) {
+    const q = f.q.trim().toLowerCase();
+    return opts.pool().filter(
+      (l) =>
+        (ignorePres || presFn(f.pres)(l)) &&
+        (!f.msg || hasMessenger(l)) &&
+        (!f.due || isDue(l)) &&
+        (!f.kind || l.kind === f.kind) &&
+        (!f.status || mode() === 'board' || l.status === f.status) &&
+        (!f.minRating || (l.rating || 0) >= f.minRating) &&
+        (!q || `${l.name} ${l.address || ''} ${l.city || ''} ${(l.rubrics || []).join(' ')} ${l.notes || ''}`.toLowerCase().includes(q)),
+    );
+  }
+
+  function mount(el) {
+    closeMenu();
+    root = el;
+    firstPaint = true;
+    sel.clear();
+    lastPick = null;
+    root.classList.add('lv');
+    root.innerHTML = `<div class="fbar" data-fbar></div><div class="lv-body" data-body></div><div class="selbar" data-selbar hidden></div>`;
+    root.addEventListener('click', onClick);
+    root.addEventListener('change', onChange);
+    root.addEventListener('input', debounce((e) => {
+      if (e.target.matches('[data-f=q]')) {
+        f.q = e.target.value;
+        render(true);
+      }
+    }, 140));
+    renderBar();
+    render(true);
+  }
+
+  function renderBar() {
+    const m = mode();
+    const kinds = Object.entries(state.kinds);
+    $('[data-fbar]', root).classList.toggle('open', fbOpen);
+    $('[data-fbar]', root).innerHTML = `
+<div class="fb-row">
+${opts.tools ? opts.tools() : ''}
+<label class="srch">${icon('search', 14)}<input class="inp" data-f="q" placeholder="Название, адрес, заметки" value="${esc(f.q)}" aria-label="Поиск по базе"><span class="kbd" title="Нажмите «/», чтобы перейти к поиску">/</span></label>
+<div class="chips" data-pres>${PRES.map(([k, name]) => `<button class="chip ${f.pres === k ? 'on' : ''}" data-act="f-pres" data-v="${k}">${name}<span class="cnt" data-cnt="${k}"></span></button>`).join('')}
+<button class="chip ${f.msg ? 'on' : ''}" data-act="f-msg" title="Есть Telegram, WhatsApp, MAX или VK">Есть мессенджер<span class="cnt" data-cnt="msg"></span></button>
+${opts.name === 'crm' ? `<button class="chip due ${f.due ? 'on' : ''}" data-act="f-due" title="Не ответили на сообщение: пора написать ещё раз">${icon('bell', 12)}Пора напомнить<span class="cnt" data-cnt="due"></span></button>` : ''}</div>
+<button class="btn sm fb-more" data-act="f-more" aria-expanded="${fbOpen}">${icon('filter', 14)}Ещё фильтры</button>
+</div>
+<div class="fb-row r2">
+<select class="sel sm" data-f="kind" aria-label="Ниша"><option value="">Все ниши</option>${kinds.map(([k, v]) => `<option value="${k}" ${f.kind === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+${m === 'board' ? '' : `<select class="sel sm" data-f="status" aria-label="Статус"><option value="">Все статусы</option>${state.statuses.map((s) => `<option value="${s.id}" ${f.status === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}</select>`}
+<select class="sel sm" data-f="minRating" aria-label="Рейтинг"><option value="0">Любой рейтинг</option>${[4, 4.3, 4.5, 4.7].map((v) => `<option value="${v}" ${f.minRating === v ? 'selected' : ''}>от ${String(v).replace('.', ',')}</option>`).join('')}</select>
+<select class="sel sm" data-f="sort" aria-label="Сортировка">${SORTS.map(([v, name]) => `<option value="${v}" ${sortKey() === v ? 'selected' : ''}>${name}</option>`).join('')}</select>
+${hasFilters() ? `<button class="btn ghost sm" data-act="f-reset">Сбросить</button>` : ''}
+<span class="grow"></span>
+<span class="muted shown" data-shown></span>
+${m === 'board' ? '' : `<button class="btn ghost sm" data-act="sel-all" title="Отметить все карточки, которые сейчас видны под фильтрами">Выбрать все</button>`}
+${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Вид">${opts.modes.map((x) => `<button data-act="mode" data-v="${x}" class="${m === x ? 'on' : ''}" title="${MODE_META[x][1]}" aria-label="${MODE_META[x][1]}">${icon(MODE_META[x][0])}</button>`).join('')}</div>` : ''}
+<a class="btn sm" href="/api/export.xlsx" download title="Скачать всю базу таблицей Excel: контакты, статусы, касания, оплаты">${icon('download', 14)}Excel</a>
+<div class="menu-w"><button class="btn sm" data-act="clean-menu" aria-haspopup="menu" title="Удалить пачкой: по статусу, по нише, демо-данные или всё">${icon('trash', 14)}Очистить</button></div>
+</div>`;
+  }
+  const hasFilters = () => !!(f.q || f.pres || f.msg || f.due || f.kind || (f.status && mode() !== 'board') || f.minRating);
+
+  function updateCounts() {
+    const base = filtered(true);
+    for (const [k, , fn] of PRES) {
+      const el = $(`[data-cnt="${k}"]`, root);
+      if (el) setNum(el, base.filter(fn).length);
+    }
+    const m = $('[data-cnt="msg"]', root);
+    if (m) setNum(m, base.filter((l) => presFn(f.pres)(l) && hasMessenger(l)).length);
+    const dueEl = $('[data-cnt="due"]', root);
+    if (dueEl) setNum(dueEl, opts.pool().filter(isDue).length);
+    const total = opts.pool().length;
+    const s = $('[data-shown]', root);
+    if (s) s.textContent = vis.length === total ? n(total, 'заведение', 'заведения', 'заведений') : `${vis.length} из ${total}`;
+  }
+
+  function schedule() {
+    if (!root?.isConnected) return;
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => render(false));
+  }
+
+  function render(reset) {
+    if (!root?.isConnected) return;
+    const m = mode();
+    vis = filtered().sort(SORT_FN[sortKey()] || SORT_FN.potential);
+    for (const id of [...sel]) if (!state.leads.has(id)) sel.delete(id);
+    updateCounts();
+    const body = $('[data-body]', root);
+    const total = opts.pool().length;
+    $('[data-fbar]', root).hidden = !total;
+    if (!total || (!vis.length && m !== 'board')) {
+      body.dataset.mode = '';
+      body.innerHTML = total ? `<div class="empty"><h2>Под фильтры ничего не подошло</h2><p>Уберите часть фильтров сверху.</p><button class="btn" data-act="f-reset">Сбросить фильтры</button></div>` : opts.empty();
+      paintSel();
+      return;
+    }
+    const animate = true;
+    // перестраиваем только при смене вида: при фильтрах карточки переезжают, появляются и тают на месте
+    if (body.dataset.mode !== m || !body.querySelector('[data-list],.board')) {
+      body.dataset.mode = m;
+      if (m === 'cards') body.innerHTML = '<div class="scroll"><div class="cards" data-list></div></div>';
+      else if (m === 'map') body.innerHTML = '<div class="map-wrap"><div class="lmap" data-map></div><div class="map-legend"><span><i style="background:#e8a33d"></i>80+</span><span><i style="background:#b98a45"></i>65–79</span><span><i style="background:#85858b"></i>50–64</span><span><i style="background:#5b5b60"></i>ниже</span><span class="muted" data-map-note></span></div></div>';
+      else if (m === 'table')
+        body.innerHTML = `<div class="scroll"><table class="tbl"><thead><tr><th class="c-pick"><button class="pick" role="checkbox" aria-checked="false" aria-label="Выбрать все видимые" data-act="sel-all-t"></button></th><th><span data-tip="Потенциал из 100: нужен ли сайт, живой ли бизнес, можно ли написать">Потенциал</span></th><th>Название</th><th class="c-rub">Рубрика</th><th class="num">Рейтинг</th><th>Сайт</th><th>Контакты</th><th>Статус</th><th></th></tr></thead><tbody data-list></tbody></table></div>`;
+      else {
+        body.innerHTML = `<div class="board">${state.statuses.map((s) => `<section class="col" data-status="${s.id}" data-empty-text="Перетащите карточку сюда"><div class="col-h"><i class="dot ${s.id === 'deal' ? 'ok' : s.id === 'rejected' ? '' : s.id === 'new' ? '' : 'warn'}"></i><b>${s.name}</b><span class="n" data-n></span></div><div class="col-b" data-col></div></section>`).join('')}</div>`;
+        bindDnD(body);
+      }
+    }
+    if (m === 'map') {
+      import('./map.js')
+        .then(({ renderMap }) => renderMap($('[data-map]', body), vis, { onOpen: (lid) => import('./drawer.js').then((d) => d.openDrawer(lid)) }))
+        .then((r) => {
+          const note = $('[data-map-note]', body);
+          if (note) note.textContent = r.without ? `без координат: ${r.without}` : '';
+        })
+        .catch((e) => toast(e.message, 'err'));
+    } else if (m === 'board') {
+      for (const col of body.querySelectorAll('.col')) {
+        const items = vis.filter((l) => l.status === col.dataset.status);
+        setNum(col.querySelector('[data-n]'), items.length);
+        col.classList.toggle('is-empty', !items.length);
+        syncList(col.querySelector('[data-col]'), items, { key: (l) => l.id, sig: leadSig, render: (l, o) => miniCard(l, o), animate });
+      }
+    } else {
+      syncList($('[data-list]', body), vis, {
+        key: (l) => l.id,
+        sig: leadSig,
+        tag: m === 'cards' ? 'div' : 'tbody',
+        render: (l, o) => (m === 'cards' ? leadCard(l, o) : leadRow(l, o)),
+        animate,
+      });
+    }
+    firstPaint = false;
+    animateNext = false;
+    paintSel();
+  }
+
+  // ── выделение ──
+  function paintSel() {
+    for (const b of $$('[data-act=pick]', root)) {
+      const on = sel.has(b.dataset.id);
+      b.setAttribute('aria-checked', on);
+      b.closest('.lead,tr')?.classList.toggle('picked', on);
+    }
+    const allOn = vis.length > 0 && vis.every((l) => sel.has(l.id));
+    const head = $('[data-act=sel-all-t]', root);
+    if (head) head.setAttribute('aria-checked', allOn ? 'true' : sel.size ? 'mixed' : 'false');
+    const sa = $('[data-act=sel-all]', root);
+    if (sa) sa.textContent = allOn ? 'Снять все' : 'Выбрать все';
+    const bar = $('[data-selbar]', root);
+    if (!sel.size) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      return;
+    }
+    const was = !bar.hidden;
+    bar.hidden = false;
+    bar.innerHTML = `<b>Выбрано ${sel.size}</b><span class="sep"></span>
+<button class="btn sm" data-act="b-work">В работу</button>
+<select class="sel sm" data-f="b-status" aria-label="Сменить статус"><option value="">Сменить статус…</option>${state.statuses.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}</select>
+<button class="btn sm" data-act="b-xlsx" title="Скачать выбранные таблицей Excel">${icon('download', 14)}В Excel</button>
+<button class="btn sm" data-act="b-block" title="Больше не показывать в поиске. Заведения останутся в базе">${icon('ban', 14)}В чёрный список</button>
+<button class="btn sm danger" data-act="b-del">${icon('trash', 14)}Удалить</button>
+<span class="grow"></span><span class="muted hint">Shift+клик отмечает диапазон</span><button class="btn ghost sm" data-act="b-clear">Снять выделение</button>`;
+    if (!was) bar.classList.add('in');
+  }
+
+  function togglePick(id, shift) {
+    const want = !sel.has(id);
+    const ids = vis.map((l) => l.id);
+    const a = ids.indexOf(lastPick), b = ids.indexOf(id);
+    if (shift && a >= 0 && b >= 0) {
+      const [from, to] = a < b ? [a, b] : [b, a];
+      for (let i = from; i <= to; i++) want ? sel.add(ids[i]) : sel.delete(ids[i]);
+    } else want ? sel.add(id) : sel.delete(id);
+    lastPick = id;
+    paintSel();
+  }
+
+  // ── массовые действия ──
+  async function deleteIds(ids, title) {
+    if (!ids.length) return toast('Нечего удалять');
+    const ok = await confirmModal({ title: title || `Удалить ${n(ids.length, 'заведение', 'заведения', 'заведений')}?`, text: 'Заведения пропадут из базы вместе с их демо-сайтами: файлы на компьютере и опубликованные ссылки на Vercel. Отменить это нельзя.', ok: `Удалить ${ids.length}`, check: 'И больше не показывать их в поиске' });
+    if (!ok) return;
+    const d = await bulkDelete({ ids, block: ok === 'checked' });
+    ids.forEach((id) => sel.delete(id));
+    toast(`Удалено: ${d}`);
+  }
+
+  async function cleanMenu(btn) {
+    const w = btn.parentElement;
+    if ($('.menu', w)) return closeMenu();
+    const all = [...state.leads.values()];
+    const demo = all.filter((l) => l.source === 'demo').length;
+    w.insertAdjacentHTML(
+      'beforeend',
+      `<div class="menu" role="menu">
+<button role="menuitem" data-act="m-status">Удалить все в статусе…</button>
+<button role="menuitem" data-act="m-kind">Удалить все в нише…</button>
+${demo ? `<button role="menuitem" data-act="m-demo">Удалить демо-данные<span class="mono muted">${demo}</span></button>` : ''}
+<div class="menu-sep"></div>
+<button role="menuitem" class="danger" data-act="m-all">Удалить всё<span class="mono muted">${all.length}</span></button></div>`,
+    );
+    setTimeout(() => document.addEventListener('click', outside, true), 0);
+  }
+  function outside(e) {
+    if (!e.target.closest('.menu-w')) closeMenu();
+  }
+  function closeMenu() {
+    root && $$('.menu', root).forEach((m) => m.remove());
+    document.removeEventListener('click', outside, true);
+  }
+  const countBy = (k) => {
+    const c = {};
+    for (const l of state.leads.values()) c[l[k]] = (c[l[k]] || 0) + 1;
+    return c;
+  };
+  async function menuAction(act) {
+    closeMenu();
+    const all = [...state.leads.values()];
+    if (act === 'm-status') {
+      const c = countBy('status');
+      const v = await pickModal({ title: 'Удалить все в статусе', text: 'Выберите статус. Удалятся все заведения в нём по всей базе.', options: state.statuses.map((s) => ({ value: s.id, label: s.name, count: c[s.id] || 0, disabled: !c[s.id] })) });
+      if (!v) return;
+      const name = state.statuses.find((s) => s.id === v).name;
+      const ok = await confirmModal({ title: `Удалить ${n(c[v], 'заведение', 'заведения', 'заведений')} в статусе «${name}»?`, text: 'Вместе с их демо-сайтами. Отменить это нельзя.', ok: `Удалить ${c[v]}`, check: ['sent', 'replied', 'rejected', 'deal'].includes(v) ? 'И больше не показывать их в поиске' : '' });
+      if (!ok) return;
+      toast(`Удалено: ${await bulkDelete({ status: v, block: ok === 'checked' })}`);
+    } else if (act === 'm-kind') {
+      const c = countBy('kind');
+      const v = await pickModal({ title: 'Удалить все в нише', text: 'Выберите нишу. Удалятся все заведения этой ниши по всей базе.', options: Object.entries(state.kinds).map(([k, name]) => ({ value: k, label: name, count: c[k] || 0, disabled: !c[k] })) });
+      if (!v) return;
+      if (!(await confirmModal({ title: `Удалить ${n(c[v], 'заведение', 'заведения', 'заведений')} в нише «${state.kinds[v]}»?`, text: 'Вместе с их демо-сайтами. Отменить это нельзя.', ok: `Удалить ${c[v]}` }))) return;
+      toast(`Удалено: ${await bulkDelete({ kind: v })}`);
+    } else if (act === 'm-demo') {
+      const k = all.filter((l) => l.source === 'demo').length;
+      if (!(await confirmModal({ title: `Удалить ${n(k, 'вымышленное заведение', 'вымышленных заведения', 'вымышленных заведений')}?`, text: 'Это демо-данные, писать по ним некому.', ok: `Удалить ${k}` }))) return;
+      toast(`Удалено: ${await bulkDelete({ source: 'demo' })}`);
+    } else if (act === 'm-all') {
+      if (!all.length) return toast('База уже пустая');
+      if (!(await confirmModal({ title: `Удалить всю базу: ${n(all.length, 'заведение', 'заведения', 'заведений')}?`, text: 'Все заведения, заметки, статусы и демо-сайты. Ключи и настройки останутся. Отменить это нельзя.', ok: `Удалить всё (${all.length})` }))) return;
+      toast(`Удалено: ${await bulkDelete({ all: true })}`);
+    }
+    sel.clear();
+  }
+
+  async function onClick(e) {
+    const b = e.target.closest('[data-act]');
+    if (!b || !root.contains(b)) return;
+    const act = b.dataset.act, v = b.dataset.v;
+    try {
+      switch (act) {
+        case 'pick':
+          e.preventDefault();
+          e.stopPropagation();
+          return togglePick(b.dataset.id, e.shiftKey);
+        case 'sel-all':
+        case 'sel-all-t': {
+          const allOn = vis.length && vis.every((l) => sel.has(l.id));
+          vis.forEach((l) => (allOn ? sel.delete(l.id) : sel.add(l.id)));
+          return paintSel();
+        }
+        case 'f-pres': f.pres = f.pres === v ? '' : v; break;
+        case 'f-msg': f.msg = !f.msg; break;
+        case 'f-due': f.due = !f.due; break;
+        case 'f-more': fbOpen = !fbOpen; return renderBar();
+        case 'f-reset': Object.assign(f, { q: '', pres: '', msg: false, due: false, kind: '', status: '', minRating: 0 }); break;
+        case 'mode': state.prefs[opts.modeKey] = v; savePrefs(); animateNext = true; break;
+        case 'clean-menu': return cleanMenu(b);
+        case 'b-xlsx': {
+          const a = document.createElement('a');
+          a.href = '/api/export.xlsx?ids=' + [...sel].join(',');
+          a.download = '';
+          document.body.append(a);
+          a.click();
+          a.remove();
+          return;
+        }
+        case 'm-status': case 'm-kind': case 'm-demo': case 'm-all': return menuAction(act);
+        case 'b-clear': sel.clear(); return paintSel();
+        case 'b-work': {
+          const d = await bulkStatus([...sel], 'work');
+          toast(`В работе: ${d}`);
+          sel.clear();
+          return paintSel();
+        }
+        case 'b-del': return deleteIds([...sel]);
+        case 'b-block': {
+          const ids = [...sel];
+          if (!(await confirmModal({ title: `В чёрный список: ${n(ids.length, 'заведение', 'заведения', 'заведений')}?`, text: 'В новых поисках они больше не появятся. Новые без статуса уйдут в «Отказ». Убрать из списка можно в настройках.', ok: 'В чёрный список', danger: false }))) return;
+          const d = await blockMany(ids);
+          sel.clear();
+          paintSel();
+          return toast(`В чёрном списке: ${d}`);
+        }
+        default: return;
+      }
+      renderBar();
+      render(true);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  async function onChange(e) {
+    const k = e.target.dataset.f;
+    if (!k || k === 'q') return;
+    const v = e.target.value;
+    try {
+      if (k === 'b-status') {
+        if (!v) return;
+        const d = await bulkStatus([...sel], v);
+        toast(`Статус «${state.statuses.find((s) => s.id === v)?.name}»: ${d}`);
+        sel.clear();
+        return paintSel();
+      }
+      if (k === 'sort') {
+        state.prefs[opts.sortKey] = v;
+        savePrefs();
+      } else if (k === 'minRating') f.minRating = Number(v);
+      else f[k] = v;
+      renderBar();
+      render(true);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  function bindDnD(view) {
+    view.addEventListener('dragstart', (e) => {
+      const c = e.target.closest('.mini');
+      if (!c) return;
+      dragId = c.dataset.id;
+      c.classList.add('drag');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', dragId);
+    });
+    view.addEventListener('dragend', (e) => {
+      e.target.closest?.('.mini')?.classList.remove('drag');
+      view.querySelectorAll('.col.over').forEach((c) => c.classList.remove('over'));
+    });
+    view.addEventListener('dragover', (e) => {
+      const col = e.target.closest('.col');
+      if (!col || !dragId) return;
+      e.preventDefault();
+      view.querySelectorAll('.col.over').forEach((c) => c !== col && c.classList.remove('over'));
+      col.classList.add('over');
+    });
+    view.addEventListener('drop', async (e) => {
+      const col = e.target.closest('.col');
+      if (!col || !dragId) return;
+      e.preventDefault();
+      col.classList.remove('over');
+      const id = dragId;
+      dragId = null;
+      const lead = state.leads.get(id);
+      if (!lead || lead.status === col.dataset.status) return;
+      upsert({ ...lead, status: col.dataset.status, updatedAt: Date.now() });
+      requestAnimationFrame(() => col.querySelector(`.mini[data-id="${id}"]`)?.classList.add('dropped'));
+      try {
+        await patch(id, { status: col.dataset.status });
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+    });
+  }
+
+  const unsub = [on('lead', schedule), on('leads', schedule)];
+  return {
+    mount,
+    render,
+    renderBar,
+    filters: f,
+    selection: sel,
+    reset() {
+      firstPaint = true;
+    },
+    animateNew() {
+      animateNext = true;
+    },
+    get mounted() {
+      return !!root?.isConnected;
+    },
+    _unsub: unsub,
+  };
+}

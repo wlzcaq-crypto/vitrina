@@ -1,0 +1,580 @@
+import { $, $$, esc, icon, api, toast, copyText, plural, hostOf, fmtPhone } from './util.js';
+import { state, patch, upsert, remove, on, emit, enrichLead, CHANNELS } from './state.js';
+import { meter, siteBadge, channelHref, channelValue } from './cards.js';
+import { toast as toast2 } from './util.js';
+import { OBJECTIONS, objectionText } from './objections.js';
+import { variantsFor, normVariant } from './pitch.js';
+import { mobileBlock } from './sitecheck.js';
+
+let objSel = ''; // выбранное возражение во вкладке «Сообщение»
+
+// Конструктор грузим по требованию: если генератор сайтов сломан, воронка всё равно работает
+export async function openBuilder(leadId) {
+  try {
+    const m = await import('./builder.js');
+    return m.openBuilder(leadId);
+  } catch (e) {
+    console.error(e);
+    toast2('Конструктор сайта не загрузился: ' + e.message, 'err');
+  }
+}
+import { confirmModal } from './modals.js';
+
+let tabAnim = false;
+let id = null, tab = 'overview', variant = 'demo', msg = {}, busy2 = false;
+let busy3 = ''; // что сейчас готовится: 'audit' | 'shot' | 'doc' | 'publish'
+const shots = {}; // id лида -> адрес картинки демо на телефоне
+const audits = {}; // id лида -> адрес PDF аудита
+const DAY = 864e5;
+const fmtDate = (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+const money = (n) => `${Math.round(Number(n) || 0).toLocaleString('ru-RU')} ₽`;
+// когда пора писать ещё раз: «сегодня», «через 2 дня», «просрочено на 1 день»
+export function dueText(t) {
+  const d = Math.round((t - Date.now()) / DAY);
+  if (d > 0) return `через ${d} ${plural(d, 'день', 'дня', 'дней')}, ${fmtDate(t)}`;
+  if (d === 0) return 'сегодня';
+  return `пора, ${-d} ${plural(-d, 'день', 'дня', 'дней')} назад`;
+}
+
+export function openDrawer(leadId, t = 'overview') {
+  id = leadId;
+  tab = t;
+  // кому пора напомнить, сразу открываем напоминание
+  const l0 = state.leads.get(leadId);
+  if (t === 'msg' && l0?.followupAt && l0.followupAt <= Date.now()) variant = 'followup';
+  else if (variant === 'followup' && !(l0?.touches || []).length) variant = 'demo';
+  else if (variant !== 'followup') variant = normVariant(variant);
+  const root = $('#drawer-root');
+  if (!root.firstElementChild) {
+    root.innerHTML = '<div class="scrim" id="dr-scrim"></div><aside class="drawer" id="drawer" role="dialog" aria-label="Карточка заведения"></aside>';
+    $('#dr-scrim').addEventListener('click', closeDrawer);
+    $('#drawer').addEventListener('click', onClick);
+    $('#drawer').addEventListener('change', onChange);
+    $('#drawer').addEventListener('focusout', onBlur);
+  }
+  render();
+  requestAnimationFrame(() => {
+    $('#dr-scrim').classList.add('on');
+    $('#drawer').classList.add('on');
+  });
+  if (tab === 'msg') loadMessage(false);
+  if (l0 && (l0.seenOpen === false || l0.seenInquiry === false)) {
+    api('/api/hub/seen', { body: { id: leadId } }).catch(() => {});
+    l0.seenOpen = true;
+    l0.seenInquiry = true;
+  }
+}
+export function closeDrawer() {
+  $('#dr-scrim')?.classList.remove('on');
+  $('#drawer')?.classList.remove('on');
+  id = null;
+}
+document.addEventListener('keydown', (e) => e.key === 'Escape' && id && !$('#modal-root').firstElementChild && !$('#builder-root .builder.on') && closeDrawer());
+on('lead', (l) => id === l.id && tab !== 'contacts' && document.activeElement?.tagName !== 'TEXTAREA' && render());
+
+export const invalidateMessage = (leadId) => { msg[leadId] = null; };
+const lead = () => state.leads.get(id);
+const demoUrl = (l) => (l.demo?.slug ? `/demo/${l.demo.slug}/` : '');
+
+function render() {
+  const l = lead();
+  if (!l) return closeDrawer();
+  const d = $('#drawer');
+  const keepScroll = $('.dr-b', d)?.scrollTop || 0;
+  d.innerHTML = `
+<div class="dr-h"><div class="top"><h2>${esc(l.name)}</h2>${meter(l.potential)}<button class="ibtn" data-act="close" aria-label="Закрыть">${icon('x', 18)}</button></div>
+<div class="lead-meta"><span>${esc((l.rubrics || [])[0] || state.kinds[l.kind] || '')}</span>${l.rating ? `<span class="r">${icon('star', 12)}<span class="mono">${String(l.rating).replace('.', ',')}</span></span><span class="mono">${l.reviews} ${plural(l.reviews, 'отзыв', 'отзыва', 'отзывов')}</span>` : ''}${l.city ? `<span>${esc(l.city)}</span>` : ''}</div></div>
+<div class="dr-tabs ${tabAnim ? 'anim' : ''}" role="tablist">${[['overview', 'Обзор'], ['contacts', 'Контакты'], ['msg', 'Сообщение'], ['deal', 'Сделка']].map(([k, n]) => `<button data-act="tab" data-v="${k}" class="${tab === k ? 'on' : ''}">${n}${k === 'msg' && l.followupAt && l.followupAt <= Date.now() ? '<i class="tab-dot" title="Пора напомнить"></i>' : ''}</button>`).join('')}</div>
+<div class="dr-b ${tabAnim ? 'tab-in' : ''}">${tab === 'overview' ? overview(l) : tab === 'contacts' ? contacts(l) : tab === 'deal' ? deal(l) : message(l)}</div>
+<div class="dr-f">${footer(l)}</div>`;
+  $('.dr-b', d).scrollTop = tabAnim ? 0 : keepScroll;
+  tabAnim = false;
+  if (tab === 'overview' && !insights.has(insKey(l))) loadInsights(l);
+}
+
+// Слабые места из отзывов и конкуренты рядом: оба попадают в текст сообщения
+const insights = new Map();
+const insKey = (l) => `${l.id}:${l.reviewsReadAt || 0}`;
+async function loadInsights(l) {
+  const k = insKey(l), lid = l.id;
+  insights.set(k, null);
+  try {
+    insights.set(k, await api(`/api/leads/${lid}/insights`));
+  } catch {
+    insights.set(k, { weak: [], rivals: [] });
+  }
+  if (id === lid && tab === 'overview') {
+    const box = $('#dr-ins');
+    if (box) box.outerHTML = insightsBlock(lead());
+  }
+}
+function insightsBlock(l) {
+  const ins = insights.get(insKey(l));
+  if (!ins) return '<div id="dr-ins" class="muted small">Смотрю…</div>';
+  const weak = ins.weak || [];
+  const rv = ins.rivals || [];
+  const km = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} м` : `${(m / 1000).toFixed(1).replace('.', ',')} км`);
+  const w = weak.length
+    ? `<ul class="ins">${weak.slice(0, 3).map((x) => `<li><b>${esc(x.label)}</b>${x.count > 1 ? ` <span class="muted mono">×${x.count}</span>` : ''}<small class="muted">«${esc(x.quote)}»</small></li>`).join('')}</ul>`
+    : `<p class="muted small">${ins.reviewsReadAt ? `Прочитал ${ins.reviewsRead} отзывов: жалоб, которые решает сайт, нет.` : l.source === 'yandex' ? 'Отзывы ещё не читали. Нажмите «Найти контакты» или соберите демо: программа прочитает их сама.' : 'Отзывы читаются для заведений с Яндекс Карт.'}</p>`;
+  const r = rv.length
+    ? `<ul class="ins">${rv.map((x) => `<li><b>${esc(x.name)}</b> <span class="muted mono">${km(x.dist)}</span><small class="muted">${esc(x.site)}${x.rating ? ' · ' + String(x.rating).replace('.', ',') : ''}</small></li>`).join('')}</ul>`
+    : `<p class="muted small">${l.point ? 'Рядом пока не видно заведений этой ниши с сайтом. Список пополняется с каждым поиском.' : 'У заведения нет координат.'}</p>`;
+  return `<div id="dr-ins" class="ins-grid"><div><span class="ins-h">Слабые места из отзывов</span>${w}</div><div><span class="ins-h">Конкуренты рядом с сайтом</span>${r}</div></div>`;
+}
+
+function statusSelect(l) {
+  return `<select class="sel" data-act="status" style="width:164px;height:32px">${state.statuses.map((s) => `<option value="${s.id}" ${l.status === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}</select>`;
+}
+
+function footer(l) {
+  return `${statusSelect(l)}<span class="grow"></span>
+<button class="btn ghost" data-act="block" title="${l.blocked ? 'Уже в чёрном списке: в поиске не появится' : 'В чёрный список: больше не показывать в поиске'}" ${l.blocked ? 'disabled' : ''}>${icon('ban')}</button>
+<button class="btn ghost danger" data-act="del" title="Удалить из базы">${icon('trash')}</button>
+${l.status === 'new' ? `<button class="btn" data-act="to-work">В работу</button>` : ''}
+${['work', 'demo'].includes(l.status) ? `<button class="btn" data-act="mark-sent">${icon('send')}Отправлено</button>` : ''}
+<button class="btn pri" data-act="demo">${icon('play')}${l.demo?.slug ? 'Открыть демо' : 'Сделать демо'}</button>`;
+}
+
+const SRC = { yandex: 'Яндекс Карты', '2gis-web': '2ГИС (сайт)', '2gis': '2ГИС API', demo: 'Демо-данные (вымышленное заведение)', manual: 'Добавлено вручную', import: 'Импорт' };
+
+function overview(l) {
+  const c = l.contacts || {};
+  const s = l.site;
+  const pp = l.potentialParts || {};
+  const busy = state.enriching.has(l.id);
+  const reasons = {
+    nothing: 'В карточке на картах нет ни сайта, ни соцсетей, ни телефона. Клиенты находят заведение только на картах.',
+    phone: 'Есть только телефон. Сайт нужен, чтобы показывать цены и принимать записи без звонков.',
+    socials: 'Клиенты пишут через соцсети. Сайт даст поиск в Яндексе и запись без переписки.',
+    site_bad: 'Сайт есть, но слабый. Новый можно показать как улучшение.',
+    site_dead: 'Сайт указан в карточке, но не открывается. Хороший повод написать.',
+    site_ok: 'С сайтом всё в порядке, как клиент слабый.',
+    site_unchecked: 'Сайт указан, но ещё не проверен. Нажмите «Проверить сайт».',
+    unknown: 'Источник не отдал контакты. Нажмите «Найти контакты»: программа откроет карточку на картах и сайт заведения.',
+  }[l.presence];
+  const ch = CHANNELS.map(([k, n, ic]) => {
+    const has = k === 'phones' ? c.phones?.length : c[k];
+    if (!has) return `<li class="off">${icon(ic, 16)}<span>${n}</span><span class="v">не найдено</span></li>`;
+    const ext = k !== 'phones' && k !== 'email';
+    return `<li>${icon(ic, 16)}<span>${n}</span><a class="v" href="${esc(channelHref(k, c))}" ${ext ? 'target="_blank" rel="noopener"' : ''}>${esc(channelValue(k, c))}</a></li>`;
+  }).join('');
+  const goods = l.goods || [], photos = l.photos || [];
+  const linksMaps = [l.links?.yandex ? `<a class="btn sm" href="${esc(l.links.yandex)}" target="_blank" rel="noopener">${icon('pin', 14)}Яндекс Карты</a>` : '', l.links?.dgis ? `<a class="btn sm" href="${esc(l.links.dgis)}" target="_blank" rel="noopener">${icon('ext', 14)}2ГИС</a>` : ''].join('');
+  return `
+<div class="box"><div class="score"><div class="big">${l.potential}</div><div class="grow">${siteBadge(l, { reasons: 0 })}<div class="muted small">Потенциал из 100</div></div></div>
+<div class="parts"><span>Нужен сайт <b class="mono">${pp.need ?? '–'}</b><small>из 40</small></span><span>Живой бизнес <b class="mono">${pp.quality ?? '–'}</b><small>из 45</small></span><span>Можно написать <b class="mono">${pp.reach ?? '–'}</b><small>из 15</small></span>${pp.chain ? `<span>Сеть <b class="mono">${pp.chain}</b></span>` : ''}</div>
+<p class="sec small">${reasons}</p></div>
+
+<div class="sect"><div class="sect-h"><h3>Контакты</h3><span class="grow"></span><button class="btn sm" data-act="enrich" ${busy ? 'disabled' : ''}>${icon(busy ? 'refresh' : 'search', 14)}${busy ? 'Ищу…' : l.enrichedAt ? 'Поискать ещё раз' : 'Найти контакты'}</button></div>
+<ul class="chlist">${ch}</ul>
+<p class="muted small">${l.enrichedAt ? `Проверено ${new Date(l.enrichedAt).toLocaleDateString('ru-RU')}: карточка на картах и ссылки заведения.` : 'Мессенджеры часто спрятаны на сайте или в таплинке. «Найти контакты» откроет их и заберёт Telegram, WhatsApp, MAX и VK.'} Поправить вручную можно на вкладке «Контакты».</p>
+${linksMaps ? `<div class="row">${linksMaps}</div>` : ''}</div>
+
+${c.website ? `<div class="sect"><div class="sect-h"><h3>Сайт</h3><span class="grow"></span><button class="btn sm" data-act="audit" ${busy3 ? 'disabled' : ''} title="PDF «что не так с вашим сайтом» со скриншотами: можно приложить к сообщению">${icon(busy3 === 'audit' ? 'refresh' : 'file', 14)}${busy3 === 'audit' ? 'Готовлю аудит…' : 'Аудит в PDF'}</button><button class="btn sm" data-act="analyze" ${busy2 ? 'disabled' : ''}>${icon('refresh', 14)}${s ? 'Проверить заново' : 'Проверить сайт'}</button></div>
+${audits[l.id] || l.auditAt ? `<div class="link-line"><span>${icon('file', 14)} Аудит от ${fmtDate(l.auditAt || Date.now())}</span><a class="btn sm ghost" href="${esc(audits[l.id] || `/demo/_docs/audit-${l.id}.pdf`)}" target="_blank" rel="noopener">Открыть PDF</a></div>` : ''}<div class="box">
+<a href="${esc(channelHref('website', c))}" target="_blank" rel="noopener" class="row link">${esc(hostOf(c.website))}${icon('ext', 14)}</a>
+${s ? `<div class="score"><div class="big ${s.status === 'ok' ? 'good' : s.status === 'unknown' ? '' : 'bad'}">${s.status === 'unknown' ? '?' : s.score}</div><div class="muted small">${s.status === 'dead' ? 'Сайт недоступен' : s.status === 'unknown' ? 'Проверить не удалось' : s.status === 'bad' ? 'Плохой сайт: чем больше число, тем хуже' : 'Сайт в порядке'}${s.timeMs ? ` · ответ ${(s.timeMs / 1000).toFixed(1)} с` : ''}</div></div>${s.issues?.length ? `<ul class="issues">${s.issues.map((i) => `<li>${esc(i.t)}</li>`).join('')}</ul>` : ''}` : ''}</div></div>` : ''}
+${c.website ? mobileBlock(l) : ''}
+
+<div class="sect"><div class="sect-h"><h3>Товары, цены и фото</h3><span class="grow"></span><button class="btn sm" data-act="enrich" ${busy ? 'disabled' : ''}>${icon(busy ? 'refresh' : 'download', 14)}${busy ? 'Загружаю…' : 'Подтянуть товары и фото с карт'}</button></div>
+<div class="row muted small"><span>${icon('bag', 14)}</span><span>Товаров и услуг: <b class="mono">${goods.length}</b></span><span>${icon('image', 14)}</span><span>Фото: <b class="mono">${photos.length}</b></span></div>
+${photos.length ? `<div class="photos">${photos.slice(0, 8).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
+${goods.length ? `<ul class="goods">${goods.slice(0, 8).map((g) => `<li><span>${esc(g.name)}</span><span class="mono">${esc(g.price || '')}</span></li>`).join('')}${goods.length > 8 ? `<li class="muted">и ещё ${goods.length - 8}</li>` : ''}</ul>` : `<p class="muted small">Демо-сайт покажет реальные услуги и цены, если подтянуть их с карт.</p>`}</div>
+
+<div class="sect"><h3>О заведении</h3><dl class="kv">
+${l.address ? `<dt>Адрес</dt><dd>${esc(l.address)}</dd>` : ''}
+${l.hours ? `<dt>Часы</dt><dd>${esc(l.hours)}</dd>` : ''}
+${(l.rubrics || []).length ? `<dt>Рубрики</dt><dd>${esc(l.rubrics.join(', '))}</dd>` : ''}
+${l.rating ? `<dt>Рейтинг</dt><dd class="mono">${String(l.rating).replace('.', ',')} · ${l.reviews} ${plural(l.reviews, 'отзыв', 'отзыва', 'отзывов')}</dd>` : ''}
+${l.branchCount > 1 ? `<dt>Филиалов</dt><dd class="mono">${l.branchCount}</dd>` : ''}
+${l.description ? `<dt>Описание</dt><dd>${esc(l.description)}</dd>` : ''}
+${(l.features || []).length ? `<dt>Особенности</dt><dd>${esc(l.features.join(', '))}</dd>` : ''}
+<dt>Источник</dt><dd>${SRC[l.source] || esc(l.source)}</dd></dl></div>
+<div class="sect"><h3>Доводы для сообщения</h3>${insightsBlock(l)}</div>
+<div class="sect"><h3>Демо-сайт</h3>${demoBlock(l)}</div>
+<div class="sect"><h3>Заметки</h3><textarea class="txt" id="dr-notes" placeholder="О чём договорились, когда написать снова">${esc(l.notes || '')}</textarea></div>`;
+}
+
+function demoBlock(l) {
+  if (!l.demo?.slug)
+    return `<div class="box"><p class="sec" style="font-size:13px;line-height:20px">Демо ещё нет. Программа соберёт сайт из данных заведения: название, адрес, телефон, рейтинг, услуги. Дальше выберите дизайн и опубликуйте.</p><div><button class="btn pri" data-act="demo">${icon('play')}Сделать демо</button></div></div>`;
+  return `<div class="box"><div class="demo-card"><div class="thumb"><iframe src="${demoUrl(l)}" tabindex="-1" loading="lazy" title="Превью"></iframe></div>
+<div style="display:grid;gap:8px"><div class="row"><button class="btn sm" data-act="demo">${icon('pen', 14)}Редактировать</button><a class="btn sm" href="${demoUrl(l)}" target="_blank" rel="noopener">${icon('eye', 14)}Открыть</a></div>
+<div class="muted" style="font-size:12px;line-height:16px">${l.demo.publishedUrl ? 'Опубликовано, ссылкой можно делиться' : 'Пока только на этом компьютере. Опубликуйте, чтобы получить ссылку.'}</div></div></div>
+${l.demo.publishedUrl ? `<div class="link-line"><span>${esc(l.demo.publishedUrl)}</span><button class="ibtn" data-act="copy-url" title="Копировать ссылку">${icon('copy', 14)}</button><a class="ibtn" href="${esc(l.demo.publishedUrl)}#v-owner" target="_blank" rel="noopener" title="Открыть. Ваши открытия не считаются">${icon('ext', 14)}</a></div>${hubInfo(l)}` : `<div class="row"><button class="btn sm" data-act="publish" ${busy3 ? 'disabled' : ''} title="${state.settings.has.vercelToken ? 'Выложить на Vercel и получить ссылку' : 'Нужен бесплатный токен Vercel: Настройки, Публикация'}">${icon(busy3 === 'publish' ? 'refresh' : 'upload', 14)}${busy3 === 'publish' ? 'Публикую…' : 'Опубликовать и получить ссылку'}</button></div>`}
+<div class="phone-shot">${shots[l.id] || l.demo.shotAt ? `<a href="${esc(shots[l.id] || `/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" target="_blank" rel="noopener" class="ps-img"><img src="${esc(shots[l.id] || `/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" alt="Демо на телефоне"></a>` : ''}
+<div class="ps-t"><b>Картинка для мессенджера</b><p class="muted small">Сайт на экране телефона. Отправьте её вместе со ссылкой: так сообщение заметнее.</p><div class="row"><button class="btn sm" data-act="shot" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'shot' ? 'refresh' : 'phoneui', 14)}${busy3 === 'shot' ? 'Снимаю…' : shots[l.id] || l.demo.shotAt ? 'Снять заново' : 'Сделать картинку'}</button>${shots[l.id] || l.demo.shotAt ? `<button class="btn sm" data-act="copy-shot">${icon('copy', 14)}Копировать</button>` : ''}</div></div></div>
+${videoBlock(l)}</div>`;
+}
+
+// Видео-превью: прокрутка сайта на телефоне, 60 кадров в секунду
+function videoBlock(l) {
+  const v = l.demo.videoAt ? `/demo/${l.demo.slug}/preview.mp4?t=${l.demo.videoAt}` : '';
+  const info = l.demo.videoInfo || {};
+  const mb = info.size ? (info.size / 1048576).toFixed(1).replace('.', ',') + ' МБ' : '';
+  const rec = busy3 === 'video';
+  return `<div class="phone-shot vid">${v && !rec ? `<video class="ps-img" src="${esc(v)}" muted loop autoplay playsinline></video>` : rec ? '<div class="ps-img rec"><i></i></div>' : ''}
+<div class="ps-t"><b>Видео для мессенджера</b><p class="muted small">${rec ? 'Записываю прокрутку сайта на телефоне, 60 кадров в секунду. Это до минуты.' : v ? `Готово: ${Math.round(info.seconds || 0)} с, 60 fps${mb ? ', ' + mb : ''}. Скачайте и отправьте вместе со ссылкой.` : 'Сайт плавно прокручивается на экране телефона, 60 кадров в секунду. Видео в чате замечают чаще, чем ссылку.'}</p>
+<div class="row"><button class="btn sm" data-act="video" ${busy3 ? 'disabled' : ''}>${icon(rec ? 'refresh' : 'play', 14)}${rec ? 'Записываю…' : v ? 'Записать заново' : 'Записать видео'}</button>${v && !rec ? `<a class="btn sm" href="${esc(v)}" download="${esc((l.name || 'demo').replace(/[\\/:*?"<>|]+/g, ' ').trim())} - демо.mp4">${icon('download', 14)}Скачать</a><button class="btn sm ghost" data-act="reveal-video" title="Открыть папку с файлом, чтобы перетащить его в чат">${icon('file', 14)}В папке</button>` : ''}</div></div></div>`;
+}
+
+// Открытия и заявки с опубликованного демо (сборщик в Vercel)
+function hubInfo(l) {
+  const d = l.demo || {};
+  const inq = l.inquiries || [];
+  if (!state.settings.has?.hub) return `<p class="muted small">Хотите знать, открыли ли демо? Настройки, «Заявки и уведомления».</p>`;
+  if (!d.beacon) return `<p class="muted small">Опубликовано до подключения сборщика: откроют ли, не узнаем. Опубликуйте ещё раз, ссылка не изменится.</p>`;
+  const dt = (t) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const opens = d.opens ? `Открывали ${d.opens} раз: первый ${dt(d.openedAt)}, последний ${dt(d.lastOpenAt)}${d.openCity ? ', ' + esc(d.openCity) : ''}.` : 'Пока не открывали.';
+  const LAB = { name: 'Имя', phone: 'Телефон', svc: 'Услуга', extra: 'Пожелания', when: 'Когда' };
+  const list = inq
+    .slice(-5)
+    .reverse()
+    .map((x) => `<li><small class="muted">${dt(x.at)}</small><pre>${esc(x.text || Object.entries(x.f || {}).map(([k, v]) => (LAB[k] || k) + ': ' + v).join('\n'))}</pre></li>`)
+    .join('');
+  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
+}
+
+function contacts(l) {
+  const c = l.contacts || {};
+  const row = (k, lab, ph, val) => `<div class="field"><label for="c-${k}">${lab}</label><input class="inp" id="c-${k}" value="${esc(val || '')}" placeholder="${ph}"></div>`;
+  return `<div class="sect"><p class="sec" style="font-size:13px;line-height:20px">${l.contactsKnown === false ? 'Источник не отдал контакты. Попробуйте «Найти контакты» на вкладке «Обзор» или перенесите их сюда с карточки на карте.' : 'Правки сохраняются кнопкой ниже. Ссылки на VK, Telegram, таплинк сайтом не считаются, их программа разложит по полям сама.'}</p></div>
+<div class="grp" style="gap:12px">
+${row('phones', 'Телефоны', '+7 900 123-45-67, через запятую', (c.phones || []).map(fmtPhone).join(', '))}
+${row('website', 'Сайт', 'если есть, например example.ru', c.website)}
+<div class="row2">${row('telegram', 'Telegram', '@имя', c.telegram)}${row('whatsapp', 'WhatsApp', 'номер', c.whatsapp)}</div>
+<div class="row2">${row('vk', 'VK', 'ссылка', c.vk)}${row('max', 'MAX', 'ссылка', c.max)}</div>
+<div class="row2">${row('instagram', 'Instagram', 'ссылка', c.instagram)}${row('email', 'Почта', 'адрес', c.email)}</div>
+<div><button class="btn pri" data-act="save-contacts">Сохранить контакты</button></div></div>`;
+}
+
+// ───────── сообщение ─────────
+function message(l) {
+  const m = msg[l.id] || { text: '', ai: false, loading: true };
+  const c = l.contacts || {};
+  const hasLink = !!l.demo?.publishedUrl;
+  const wa = c.whatsapp, tg = c.telegram;
+  return `
+${touchesBlock(l)}
+<div class="sect"><div class="row"><div class="seg">${[...variantsFor(state.settings).map((v) => [v.id, `${v.label}${v.rate ? ` <span class="rate">${v.rate}%</span>` : ''}`, v.hint]), ...((l.touches || []).length ? [['followup', 'Напоминание <span class="rate">10%</span>', 'Писал на прошлой неделе, заметил ещё одну вещь, могу рассказать']] : [])].map(([k, n, t]) => `<button data-act="variant" data-v="${k}" class="${variant === k ? 'on' : ''}" title="${esc(t)}">${n}</button>`).join('')}</div><span class="grow"></span>
+<button class="btn sm ${state.settings.shortMsg ? 'on' : ''}" data-act="short" aria-pressed="${state.settings.shortMsg ? 'true' : 'false'}" title="Короткие сообщения и ответы: одна-две фразы вместо трёх-четырёх">${state.settings.shortMsg ? 'Коротко: вкл' : 'Коротко'}</button>
+${variant === 'followup' ? '' : `<button class="btn sm" data-act="regen" ${m.loading ? 'disabled' : ''}>${icon('pen', 14)}${state.settings.has.deepseekKey ? 'Написать через ИИ' : 'Обновить из шаблона'}</button>`}</div>
+${(variant === 'demo' || variant === 'mix') && !(state.settings.linkFirst && hasLink) ? `<div class="notice" style="margin:0">${icon('info')}<div>Ссылки в первом сообщении нет специально: сначала спрашиваем разрешения. Когда ответят «давайте», ниже в ответах выберите «Давайте, скидывайте»${hasLink ? '' : ', а демо пока сделайте и опубликуйте'}. Скрин сайта на телефоне есть в обзоре.</div></div>` : ''}
+<textarea class="txt msg-ta" id="msg-text" ${m.loading ? 'disabled' : ''}>${esc(m.loading ? 'Пишу текст…' : m.text)}</textarea>
+<div class="muted" style="font-size:12px;line-height:16px">${m.ai ? 'Текст написал DeepSeek, прочитайте и поправьте перед отправкой.' : 'Шаблонный текст. С ключом DeepSeek сообщение будет под конкретное заведение.'}</div></div>
+<div class="sect"><h3>Отправить</h3><div class="row">
+<button class="btn" data-act="copy-msg">${icon('copy')}Копировать</button>
+<button class="btn pri" data-act="touch" title="Записать, что сообщение отправлено: программа напомнит написать ещё раз, если не ответят">${icon('check')}${(l.touches || []).length ? 'Отправил напоминание' : 'Отправил'}</button>
+${wa ? `<button class="btn" data-act="open-wa"><i class="dot" style="background:var(--wa)"></i>WhatsApp</button>` : ''}
+${tg ? `<button class="btn" data-act="open-tg"><i class="dot" style="background:var(--tg)"></i>Telegram</button>` : ''}
+${c.max ? `<button class="btn" data-act="open-max"><i class="dot" style="background:var(--max)"></i>MAX</button>` : ''}
+${c.vk ? `<button class="btn" data-act="open-vk"><i class="dot" style="background:var(--vk)"></i>VK</button>` : ''}
+</div>${!wa && !tg && !c.max && !c.vk ? `<p class="sec" style="font-size:13px;line-height:20px">Мессенджеров нет. ${c.phones?.length ? `Можно позвонить: ${esc(fmtPhone(c.phones[0]))}.` : 'Добавьте контакты на соседней вкладке.'}</p>` : `<p class="muted" style="font-size:12px;line-height:16px">Отправляйте сами, по несколько штук в день. Массовая рассылка холодным контактам блокируется мессенджерами и нарушает закон о рекламе.</p>`}</div>
+${objectionsBlock(l)}`;
+}
+
+function rerenderObj(l) {
+  const box = document.querySelector('.drawer .sect.obj');
+  if (!box) return;
+  box.outerHTML = objectionsBlock(l);
+  document.querySelector('#obj-text')?.focus();
+}
+
+// Ответы на возражения: выбрали, поправили, скопировали или отправили в тот же чат
+function objectionsBlock(l) {
+  const c = l.contacts || {};
+  const text = objSel ? objectionText(objSel, l, state.settings, l.demo?.publishedUrl || '') : '';
+  return `<div class="sect obj"><div class="sect-h"><h3>Ответы на возражения</h3><span class="grow"></span><span class="muted small">Владелец ответил? Выберите, что он сказал</span></div>
+${[...new Set(OBJECTIONS.map((o) => o.group))].map((g) => `<div class="obj-g"><span class="muted small">${esc(g)}</span><div class="chips">${OBJECTIONS.filter((o) => o.group === g).map((o) => `<button class="chip ${objSel === o.id ? 'on' : ''}" data-act="obj" data-v="${o.id}">${esc(o.label)}</button>`).join('')}</div></div>`).join('')}
+${text ? `<textarea class="txt obj-ta" id="obj-text">${esc(text)}</textarea><div class="row"><button class="btn sm" data-act="obj-copy">${icon('copy', 14)}Копировать</button>${c.whatsapp ? `<button class="btn sm" data-act="obj-wa"><i class="dot" style="background:var(--wa)"></i>В WhatsApp</button>` : ''}${c.telegram ? `<button class="btn sm" data-act="obj-tg"><i class="dot" style="background:var(--tg)"></i>В Telegram</button>` : ''}</div>` : ''}</div>`;
+}
+
+// История касаний и когда писать снова
+function touchesBlock(l) {
+  const t = l.touches || [];
+  if (!t.length) return '';
+  const due = l.followupAt;
+  const late = due && due <= Date.now();
+  return `<div class="sect"><div class="touches ${late ? 'late' : ''}">
+<div class="tc-h">${icon('bell', 16)}<b>${due ? (late ? 'Пора написать ещё раз' : 'Следующее напоминание ' + dueText(due)) : l.status === 'sent' ? 'Напоминаний больше не будет' : 'Ответили, напоминания остановлены'}</b>${late && variant !== 'followup' ? `<button class="btn sm" data-act="variant" data-v="followup">Текст напоминания</button>` : ''}</div>
+<ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : 'Первое сообщение'}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
+}
+
+// ───────── сделка: цена, предоплата, документы, оплаты, абонплата ─────────
+const PAY_KIND = { prepay: 'Предоплата', final: 'Остаток', full: 'Полная оплата', support: 'Поддержка', other: 'Другое' };
+export function supportInfo(d) {
+  // поддержка оплачена до: первая оплата поддержки + число оплаченных месяцев
+  const pays = (d?.payments || []).filter((p) => p.kind === 'support').sort((a, b) => a.at - b.at);
+  if (!d?.support || !pays.length) return null;
+  const until = new Date(pays[0].at);
+  const months = pays.reduce((a, p) => a + Math.max(1, Math.round(p.amount / d.support)), 0);
+  until.setMonth(until.getMonth() + months);
+  return { until: until.getTime(), overdue: until.getTime() < Date.now(), months };
+}
+function deal(l) {
+  const s = state.settings;
+  const d = l.deal || {};
+  const price = d.price ?? s.priceFrom;
+  const pct = d.prepay ?? s.prepayPercent ?? 50;
+  const pays = d.payments || [];
+  const paid = pays.filter((p) => p.kind !== 'support').reduce((a, p) => a + p.amount, 0);
+  const left = Math.max(0, price - paid);
+  const sup = supportInfo(d);
+  const docs = (d.invoices || []).slice().reverse();
+  const f = (k, lab, val, suf, hint = '') => `<div class="field"><label for="d-${k}">${lab}</label><div class="inp-suf"><input class="inp mono" id="d-${k}" inputmode="numeric" value="${esc(val ?? '')}"><span>${suf}</span></div>${hint ? `<small class="muted">${hint}</small>` : ''}</div>`;
+  return `
+<div class="sect"><div class="deal-sum">
+<div><span class="muted small">Цена</span><b class="mono">${money(price)}</b></div>
+<div><span class="muted small">Оплачено</span><b class="mono ${paid >= price && price ? 'good' : ''}">${money(paid)}</b></div>
+<div><span class="muted small">Осталось</span><b class="mono">${money(left)}</b></div>
+<div><span class="muted small">Поддержка</span><b class="mono">${d.support ? money(d.support) + '/мес' : '–'}</b>${sup ? `<small class="${sup.overdue ? 'bad' : 'muted'}">${sup.overdue ? 'просрочена с ' : 'оплачена до '}${fmtDate(sup.until)}</small>` : ''}</div>
+</div></div>
+<div class="sect"><h3>Условия</h3><div class="grp" style="gap:12px">
+<div class="row2">${f('price', 'Цена сайта', price, '₽')}${f('prepay', 'Предоплата', pct, '%', pct > 0 && pct < 100 ? `${money(Math.round((price * pct) / 100))} до начала работ` : '')}</div>
+<div class="row2">${f('days', 'Срок', d.days ?? s.devDays ?? 7, 'дней')}${f('support', 'Абонплата за поддержку', d.support ?? 0, '₽/мес', '0, если без поддержки')}</div>
+<div><button class="btn" data-act="deal-save">Сохранить условия</button></div></div></div>
+<div class="sect"><div class="sect-h"><h3>Документы</h3><span class="grow"></span>${!s.bizName || !s.bizInn ? `<a class="btn sm ghost" href="#/settings" data-act="close">Заполнить реквизиты</a>` : ''}</div>
+<div class="row">
+${pct > 0 && pct < 100 ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="prepay" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на предоплату</button><button class="btn sm" data-act="doc" data-kind="invoice" data-part="final" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на остаток</button>` : `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="full" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт</button>`}
+${d.support ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="support" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт за поддержку</button>` : ''}
+<button class="btn sm" data-act="doc" data-kind="contract" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'doc' ? 'refresh' : 'file', 14)}Договор</button></div>
+${docs.length || d.contractNo ? `<ul class="docs">${d.contractNo ? `<li><span>Договор № ${d.contractNo}</span><span class="muted">${fmtDate(d.contractAt)}</span><a class="btn sm ghost" href="/demo/_docs/contract-${l.id}.pdf" target="_blank" rel="noopener">PDF</a></li>` : ''}${docs.map((x) => `<li><span>Счёт № ${x.no}, ${PAY_KIND[x.part] ? PAY_KIND[x.part].toLowerCase() : ''}</span><span class="mono">${money(x.amount)}</span><span class="muted">${fmtDate(x.at)}</span><a class="btn sm ghost" href="/demo/_docs/invoice-${l.id}-${x.no}.pdf" target="_blank" rel="noopener">PDF</a></li>`).join('')}</ul>` : '<p class="muted small">Счёт и договор собираются из условий выше и ваших реквизитов. Договор это шаблон: прочитайте перед отправкой.</p>'}</div>
+<div class="sect"><h3>Оплаты</h3>
+${pays.length ? `<ul class="docs">${pays.slice().sort((a, b) => b.at - a.at).map((p) => `<li><span>${PAY_KIND[p.kind]}${p.note ? `, ${esc(p.note)}` : ''}</span><span class="mono">${money(p.amount)}</span><span class="muted">${fmtDate(p.at)}</span><button class="ibtn" data-act="pay-del" data-v="${p.id}" title="Удалить оплату">${icon('x', 12)}</button></li>`).join('')}</ul>` : ''}
+<div class="pay-add"><input class="inp mono" id="pay-amount" inputmode="numeric" placeholder="Сумма" value="${left && !pays.length ? Math.round((price * pct) / 100) || '' : left || ''}"><select class="sel" id="pay-kind">${Object.entries(PAY_KIND).map(([k, n]) => `<option value="${k}" ${(!pays.length && pct > 0 && pct < 100 ? 'prepay' : left ? 'final' : 'support') === k ? 'selected' : ''}>${n}</option>`).join('')}</select><button class="btn" data-act="pay-add">${icon('plus', 14)}Записать оплату</button></div>
+<p class="muted small">Первая оплата переводит заведение в «Сделку». Оплаты поддержки продлевают её на месяц каждая.</p></div>`;
+}
+
+async function loadMessage(ai) {
+  const l = lead();
+  if (!l) return;
+  msg[l.id] = { ...(msg[l.id] || {}), loading: true };
+  if (tab === 'msg') render();
+  try {
+    const out = await api(`/api/leads/${l.id}/message`, { body: { variant, ai } });
+    msg[l.id] = { text: out.text, ai: out.ai, loading: false };
+    if (out.error) toast('ИИ не ответил, взят шаблон: ' + out.error, 'err');
+  } catch (e) {
+    msg[l.id] = { text: '', ai: false, loading: false };
+    toast(e.message, 'err');
+  }
+  if (id === l.id && tab === 'msg') render();
+}
+
+const curText = () => $('#msg-text')?.value || msg[id]?.text || '';
+
+// ───────── события ─────────
+async function onClick(e) {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const l = lead();
+  const act = b.dataset.act, v = b.dataset.v;
+  try {
+    switch (act) {
+      case 'close': return closeDrawer();
+      case 'tab':
+        tabAnim = tab !== v; tab = v;
+        if (v === 'msg' && l.followupAt && l.followupAt <= Date.now() && variant !== 'followup') { variant = 'followup'; msg[id] = null; }
+        render(); if (v === 'msg' && !msg[id]) loadMessage(false); return;
+      case 'to-work': await patch(id, { status: 'work' }); toast('В работе'); return;
+      case 'mark-sent': await patch(id, { status: 'sent' }); toast('Отмечено как отправленное'); return;
+      case 'demo': return openBuilder(id);
+      case 'enrich': return enrichLead(id);
+      case 'del':
+        if (!(await confirmModal({ title: `Удалить «${l.name}»?`, text: l.demo?.publishedUrl ? 'Заведение пропадёт из базы вместе с демо-сайтом: файлы на компьютере удалятся, ссылка на Vercel перестанет открываться. Отменить это нельзя.' : l.demo?.slug ? 'Заведение пропадёт из базы вместе с демо-сайтом. Отменить это нельзя.' : 'Заведение пропадёт из базы. Отменить это нельзя.' }))) return;
+        const del = await api(`/api/leads/${id}`, { method: 'DELETE' });
+        if (del.unpublished) toast('Удалено. Демо снимается с Vercel');
+        remove(id);
+        closeDrawer();
+        return;
+      case 'analyze': {
+        busy2 = true; render();
+        const upd = await api(`/api/leads/${id}/analyze`, { method: 'POST', body: {} });
+        busy2 = false; upsert(upd); return;
+      }
+      case 'copy-url': return copyText(l.demo.publishedUrl);
+      case 'block': {
+        if (!(await confirmModal({ title: `Добавить «${l.name}» в чёрный список?`, text: 'Заведение останется в базе, но в новых поисках больше не появится, даже если найдётся в другом источнике. Убрать из списка можно в настройках.', ok: 'В чёрный список', danger: false }))) return;
+        const out = await api('/api/blacklist', { body: { ids: [id], reason: 'вручную' } });
+        out.leads.forEach(upsert);
+        state.blacklist = out.total;
+        toast('В чёрном списке: в поиске больше не появится');
+        return;
+      }
+      case 'touch': {
+        const upd = await api(`/api/leads/${id}/touch`, { body: { variant } });
+        upsert(upd);
+        toast(upd.followupAt ? `Записано. Напомню ${dueText(upd.followupAt)}` : 'Записано');
+        if (variant === 'followup') msg[id] = null;
+        return;
+      }
+      case 'untouch': upsert(await api(`/api/leads/${id}/touch`, { method: 'DELETE' })); return;
+      case 'audit': {
+        busy3 = 'audit'; render();
+        toast('Готовлю аудит: проверка и снимки сайта, до минуты');
+        const out = await api(`/api/leads/${id}/audit`, { body: {} });
+        busy3 = ''; audits[id] = out.url; upsert(out.lead);
+        window.open(out.url, '_blank');
+        return;
+      }
+      case 'shot': {
+        busy3 = 'shot'; render();
+        const out = await api(`/api/leads/${id}/demo/shot`, { body: {} });
+        busy3 = ''; shots[id] = out.url; upsert(out.lead);
+        toast('Картинка готова');
+        return;
+      }
+      case 'video': {
+        busy3 = 'video'; render();
+        try {
+          const out = await api(`/api/leads/${id}/demo/video`, { body: {} });
+          upsert(out.lead);
+          toast('Видео готово');
+        } finally {
+          busy3 = ''; render();
+        }
+        return;
+      }
+      case 'reveal-video': {
+        const r = await api(`/api/leads/${id}/demo/reveal`, { body: { file: 'video' } });
+        if (!/Windows/i.test(navigator.userAgent)) toast('Файл: ' + r.path);
+        return;
+      }
+      case 'copy-shot': {
+        const src = shots[id] || `/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`;
+        try {
+          const blob = await (await fetch(src)).blob();
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          toast('Картинка скопирована, вставьте её в чат');
+        } catch {
+          window.open(src, '_blank');
+          toast('Скопировать не вышло, картинка открыта: сохраните её', 'err');
+        }
+        return;
+      }
+      case 'publish': {
+        busy3 = 'publish'; render();
+        const out = await api(`/api/leads/${id}/demo/publish`, { body: {} });
+        busy3 = ''; upsert(out.lead); msg[id] = null;
+        copyText(out.url);
+        return;
+      }
+      case 'deal-save': {
+        const g = (k) => $('#d-' + k).value.replace(/\s/g, '');
+        await patch(id, { deal: { ...(l.deal || {}), price: g('price'), prepay: g('prepay'), days: g('days'), support: g('support') } });
+        toast('Условия сохранены');
+        return;
+      }
+      case 'doc': {
+        await saveDealInputs(l);
+        busy3 = 'doc'; render();
+        const out = await api(`/api/leads/${id}/doc`, { body: { kind: b.dataset.kind, part: b.dataset.part } });
+        busy3 = ''; upsert(out.lead);
+        window.open(out.url, '_blank');
+        if (!out.pdf) toast('PDF не получился, открыта страница: сохраните её через Ctrl+P', 'err');
+        return;
+      }
+      case 'pay-add': {
+        const amount = Number($('#pay-amount').value.replace(/\s/g, ''));
+        if (!amount) return toast('Укажите сумму', 'err');
+        const d = l.deal || {};
+        const payments = [...(d.payments || []), { at: Date.now(), amount, kind: $('#pay-kind').value }];
+        await patch(id, { deal: { ...d, payments }, ...(['deal'].includes(l.status) ? {} : { status: 'deal' }) });
+        toast(`Оплата ${money(amount)} записана`);
+        return;
+      }
+      case 'pay-del': {
+        const d = l.deal || {};
+        await patch(id, { deal: { ...d, payments: (d.payments || []).filter((p) => p.id !== v) } });
+        return;
+      }
+      case 'variant': variant = v; return loadMessage(v !== 'followup' && state.settings.has.deepseekKey && msg[id]?.ai);
+      case 'regen': return loadMessage(!!state.settings.has.deepseekKey);
+      case 'short': {
+        const on = !state.settings.shortMsg;
+        try {
+          const out = await api('/api/settings', { method: 'PUT', body: { shortMsg: on } });
+          state.settings = { ...state.settings, ...out, shortMsg: on };
+        } catch (e) {
+          return toast(e.message, 'err');
+        }
+        rerenderObj(l);
+        return loadMessage(variant !== 'followup' && state.settings.has.deepseekKey && msg[id]?.ai);
+      }
+      case 'copy-msg': return copyText(curText());
+      case 'obj': objSel = objSel === v ? '' : v; return rerenderObj(l);
+      case 'obj-copy': return copyText($('#obj-text')?.value || '');
+      case 'obj-wa': window.open(`https://wa.me/${l.contacts.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent($('#obj-text')?.value || '')}`, '_blank'); return;
+      case 'obj-tg': { const t = $('#obj-text')?.value || ''; await copyText(t, { quiet: true }); window.open(`https://t.me/${l.contacts.telegram.replace(/^@/, '').replace(/^.*t\.me\//, '')}?text=${encodeURIComponent(t)}`, '_blank'); toast('Текст скопирован, вставьте в чат'); return; }
+      case 'open-wa': window.open(`https://wa.me/${l.contacts.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(curText())}`, '_blank'); return;
+      case 'open-tg': await copyText(curText(), { quiet: true }); window.open(`https://t.me/${l.contacts.telegram.replace(/^@/, '').replace(/^.*t\.me\//, '')}?text=${encodeURIComponent(curText())}`, '_blank'); toast('Текст скопирован, вставьте в чат'); return;
+      case 'open-max': await copyText(curText()); window.open(/^https?:/i.test(l.contacts.max) ? l.contacts.max : 'https://max.ru/' + l.contacts.max, '_blank'); return;
+      case 'open-vk': await copyText(curText()); window.open(/^https?:/i.test(l.contacts.vk) ? l.contacts.vk : 'https://vk.com/' + l.contacts.vk, '_blank'); return;
+      case 'save-contacts': {
+        const g = (k) => $('#c-' + k).value.trim();
+        const upd = await patch(id, {
+          contacts: {
+            phones: g('phones').split(/[,;]/).map((x) => x.trim()).filter(Boolean),
+            website: g('website'), telegram: g('telegram').replace(/^@/, '').replace(/^.*t\.me\//, ''), whatsapp: g('whatsapp').replace(/\D/g, ''),
+            vk: g('vk'), max: g('max'), instagram: g('instagram'), email: g('email'), other: l.contacts?.other || [],
+          },
+        });
+        msg[id] = null;
+        toast('Контакты сохранены');
+        tab = 'overview'; render();
+        return;
+      }
+    }
+  } catch (err) {
+    busy2 = false;
+    if (busy3) { busy3 = ''; render(); }
+    toast(err.message, 'err');
+  }
+}
+
+async function onChange(e) {
+  if (e.target.dataset.act === 'status') {
+    await patch(id, { status: e.target.value });
+    toast('Статус обновлён');
+  }
+}
+async function onBlur(e) {
+  if (e.target.id === 'dr-notes') {
+    const l = lead();
+    if (l && e.target.value !== (l.notes || '')) await patch(id, { notes: e.target.value });
+  }
+}
+
+// несохранённые поля условий не теряем, когда сразу жмут «Счёт»
+async function saveDealInputs(l) {
+  const el = $('#d-price');
+  if (!el) return;
+  const g = (k) => $('#d-' + k).value.replace(/\s/g, '');
+  const d = l.deal || {};
+  const next = { price: g('price'), prepay: g('prepay'), days: g('days'), support: g('support') };
+  if (Object.entries(next).some(([k, v]) => String(d[k] ?? '') !== v)) await patch(id, { deal: { ...d, ...next } });
+}
+
+// Глобальные действия карточек и таблиц
+export function bindGlobalActions() {
+  document.addEventListener('click', async (e) => {
+    const stop = e.target.closest('[data-stop]');
+    const b = e.target.closest('[data-act][data-id]');
+    if (!b || b.closest('#drawer')) return;
+    const act = b.dataset.act, lid = b.dataset.id;
+    if (stop && act === 'open') return;
+    if (act === 'open' && !e.target.closest('a,button,input,select')) openDrawer(lid);
+    else if (act === 'work') {
+      e.stopPropagation();
+      await patch(lid, { status: 'work' });
+      toast('Взято в работу');
+    } else if (act === 'demo') {
+      e.stopPropagation();
+      openBuilder(lid);
+    } else if (act === 'enrich') {
+      e.stopPropagation();
+      enrichLead(lid);
+    }
+  });
+}

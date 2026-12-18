@@ -1,0 +1,153 @@
+/* Живость интерфейса: появление, подсветка под курсором, переезды карточек, подсказки.
+   Одна кривая (--ease) и три длительности: 160 мс отклик, 240 мс всплывающее, 360–420 мс появление. */
+
+:root { --d-fast: .16s; --d-pop: .24s; --d-in: .4s; --lift: 0 10px 28px rgba(0,0,0,.32); }
+
+/* ── смена раздела ── */
+.view-in > .head { animation: rise var(--d-in) var(--ease) both; }
+.view-in > :not(.head) { animation: rise var(--d-in) var(--ease) 60ms both; }
+
+/* ── подсветка под курсором: нейтральное пятно, не цветное свечение ── */
+.lead, .mini, .radio, .stat, .steps3 li, .box { position: relative; isolation: isolate; }
+.lead::before, .mini::before, .radio::before, .stat::before, .steps3 li::before, .box::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1; pointer-events: none;
+  background: radial-gradient(280px circle at var(--mx, 50%) var(--my, 0%), rgba(237,237,237,.055), transparent 65%);
+  opacity: 0; transition: opacity var(--d-pop) var(--ease);
+}
+.lead:hover::before, .mini:hover::before, .radio:hover::before, .stat:hover::before, .steps3 li:hover::before, .box:hover::before { opacity: 1; }
+.box::before { background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 0%), rgba(237,237,237,.03), transparent 65%); }
+
+/* карточки чуть приподнимаются, без масштаба */
+.lead, .mini { transition: border-color var(--d-fast) var(--ease), background-color var(--d-fast) var(--ease), transform var(--d-pop) var(--ease), box-shadow var(--d-pop) var(--ease); }
+.lead:hover { transform: translateY(-2px); box-shadow: var(--lift); }
+.mini:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0,0,0,.28); }
+.lead:active, .mini:active { transform: translateY(0); transition-duration: .08s; }
+.steps3 li { transition: border-color var(--d-fast) var(--ease); }
+.steps3 li:hover { border-color: var(--line-2); }
+
+/* имя заведения проявляется ярче при наведении на карточку */
+.lead .lead-name { transition: color var(--d-fast) var(--ease); }
+.lead-foot .btn { transition: background-color var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease), color var(--d-fast) var(--ease), transform var(--d-fast) var(--ease); }
+
+/* ── появление, исчезновение, изменения ── */
+.mini.enter { animation: rise .36s var(--ease) both; animation-delay: calc(var(--i,0) * 40ms); }
+.ghost-out { animation: ghost-out .28s var(--ease) forwards; }
+@keyframes ghost-out { to { opacity: 0; transform: scale(.96); } }
+
+/* карточку обновили (статус, контакты, проверка сайта): короткая янтарная рамка, затем обычная */
+.lead.changed, .mini.changed { animation: flash 1.4s var(--ease); }
+.tbl tr.changed td { animation: flash-row 1.4s var(--ease); }
+.mini.dropped { animation: rise .36s var(--ease) both, flash 1.4s var(--ease); }
+@keyframes flash { 0%, 20% { border-color: rgba(232,163,61,.7); } 100% { border-color: var(--line); } }
+@keyframes flash-row { 0%, 20% { background-color: color-mix(in srgb, var(--accent) 9%, var(--bg)); } 100% { background-color: transparent; } }
+.lead.picked.changed { animation: none; }
+
+/* ── доска ── */
+.col { transition: border-color var(--d-fast) var(--ease), background-color var(--d-fast) var(--ease); }
+.col.over { background: color-mix(in srgb, var(--accent) 4%, var(--side)); }
+.col.over .col-b { background: transparent; }
+.col.is-empty .col-b::after {
+  content: "Перетащите карточку сюда"; display: grid; place-items: center; height: 72px; border-radius: 10px;
+  border: 1px dashed var(--line-2); color: var(--t3); font-size: 12px; line-height: 16px;
+  transition: border-color var(--d-fast) var(--ease), color var(--d-fast) var(--ease);
+}
+.col.is-empty.over .col-b::after { border-color: rgba(232,163,61,.6); color: var(--t2); }
+.mini.drag { opacity: .35; transform: scale(.98); box-shadow: none; }
+.mini[draggable=true] { cursor: grab; }
+.mini[draggable=true]:active { cursor: grabbing; }
+
+/* ── выделение ── */
+.pick[aria-checked=true] { animation: pick-pop .22s var(--ease); }
+@keyframes pick-pop { from { transform: scale(.8); } to { transform: scale(1); } }
+.lead { transition-property: border-color, background-color, transform, box-shadow; }
+.selbar.in { animation: bar-in .28s var(--ease); }
+@keyframes bar-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.selbar .hint { font-size: 12px; margin-right: 8px; }
+@media (max-width: 900px) { .selbar .hint { display: none; } }
+
+/* ── числа меняются плавно и коротко вспыхивают ── */
+.bump { animation: bump .6s var(--ease); }
+@keyframes bump { 0% { color: var(--accent); } 100% { } }
+
+/* ── боковая панель ── */
+.fun.on { background: var(--raised); color: var(--t1); box-shadow: inset 0 1px 0 rgba(255,255,255,.08); }
+.fun i { transition: transform var(--d-fast) var(--ease); }
+.fun:hover i { transform: scale(1.35); }
+.nav-i .ic { transition: color var(--d-fast) var(--ease), transform var(--d-fast) var(--ease); }
+.nav-i:hover .ic { color: var(--t2); }
+.nav-i.on:hover .ic { color: var(--accent); }
+
+/* ── поиск по базе: подсказка клавиши ── */
+.srch .kbd { position: absolute; right: 8px; pointer-events: auto; transition: opacity var(--d-fast) var(--ease); }
+.srch .inp { padding-right: 28px; }
+.srch .inp:focus + .kbd, .srch .inp:not(:placeholder-shown) + .kbd { opacity: 0; }
+
+/* ── ход поиска: живая точка и счётчик ── */
+.runline { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; column-gap: 10px; row-gap: 8px; }
+.runline .progress { grid-column: 1 / -1; }
+.runline .rl-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runline .rl-n { color: var(--t3); }
+.runline .rl-n b { color: var(--t1); font-weight: 500; }
+.live { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); position: relative; }
+.live::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1px solid var(--accent); animation: live 1.6s var(--ease) infinite; }
+@keyframes live { from { transform: scale(1); opacity: .8; } to { transform: scale(2.6); opacity: 0; } }
+
+/* заглушки карточек, пока ищем */
+.skel-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px,100%),1fr)); gap: 12px; padding: 0 24px 24px; width: 100%; }
+.skel { height: 168px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); padding: 16px; display: grid; align-content: start; gap: 10px; overflow: hidden; position: relative; }
+.skel i { display: block; height: 12px; border-radius: 4px; background: var(--raised); }
+.skel i:nth-child(1) { width: 55%; height: 16px; }
+.skel i:nth-child(2) { width: 35%; }
+.skel i:nth-child(3) { width: 70%; margin-top: 24px; }
+.skel::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(237,237,237,.035), transparent); transform: translateX(-100%); animation: skel 1.6s var(--ease) infinite; }
+.skel:nth-child(2)::after { animation-delay: .1s; } .skel:nth-child(3)::after { animation-delay: .2s; }
+.skel:nth-child(4)::after { animation-delay: .3s; } .skel:nth-child(5)::after { animation-delay: .4s; } .skel:nth-child(6)::after { animation-delay: .5s; }
+@keyframes skel { to { transform: translateX(100%); } }
+.lv-body > .empty + .skel-grid { margin-top: -8px; }
+
+/* ── подсказки ── */
+[data-tip]:hover::after { content: none !important; display: none !important; }
+.tt {
+  position: fixed; z-index: 100; max-width: 280px; padding: 6px 10px; border-radius: 8px;
+  background: var(--raised); border: 1px solid var(--line-2); color: var(--t1);
+  font: 400 12px/16px var(--sans); box-shadow: 0 8px 24px rgba(0,0,0,.45); pointer-events: none;
+  opacity: 0; transform: translateY(-4px); transition: opacity .14s var(--ease), transform .14s var(--ease);
+}
+.tt[data-side=t] { transform: translateY(4px); }
+.tt.long { color: var(--t2); padding: 8px 12px; }
+.tt.on { opacity: 1; transform: none; }
+
+/* ── окно подтверждения ── */
+.modal-w.on { animation: fade .2s var(--ease); }
+.modal { animation: modal-in .28s var(--ease); }
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+
+/* ── сообщения внизу ── */
+.toast { display: inline-flex; align-items: center; gap: 8px; animation: toast-in .28s var(--ease); transition: opacity .2s var(--ease), transform .2s var(--ease); }
+.toast .ic { color: #141415; flex: none; }
+.toast.err .ic { color: #fff; }
+.toast.out { opacity: 0; transform: translateY(6px); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+
+/* ── карточка заведения справа ── */
+.dr-tabs button { position: relative; border-bottom-color: transparent !important; }
+.dr-tabs button::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); transform: scaleX(0); transition: transform var(--d-pop) var(--ease); }
+.dr-tabs button.on::after { transform: scaleX(1); }
+.dr-tabs.anim button.on::after { animation: tab-in var(--d-pop) var(--ease); }
+@keyframes tab-in { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.dr-b.tab-in > * { animation: rise .32s var(--ease) both; }
+.dr-b.tab-in > *:nth-child(2) { animation-delay: 40ms; }
+.dr-b.tab-in > *:nth-child(3) { animation-delay: 80ms; }
+.dr-b.tab-in > *:nth-child(n+4) { animation-delay: 120ms; }
+.drawer.on .dr-h, .drawer.on .dr-tabs { animation: fade .3s var(--ease) both; }
+
+/* ── мелочи ── */
+.chip:active, .seg button:active, .ibtn:active { transform: scale(.96); }
+.chip, .seg button, .ibtn { transition-property: background-color, border-color, color, transform; }
+.radio > i { transition: border-color var(--d-fast) var(--ease), border-width var(--d-fast) var(--ease); }
+.btn:disabled { cursor: not-allowed; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .lead:hover, .mini:hover { transform: none; }
+}

@@ -1,0 +1,108 @@
+// Сборка программы на Tauri одной командой: npm run desktop
+//   npm run desktop                — Vitrina.exe и vitrina-server.exe в корень проекта (рядом с data/)
+//   npm run desktop:installer      — плюс установщик NSIS (путь напечатается в конце)
+// Промежуточные файлы Rust: %LOCALAPPDATA%\Vitrina-build (вне OneDrive), можно удалить в любой момент.
+//
+// Шаги:
+// 1. проверяем Rust (cargo, rustc) и узнаём платформу (x86_64-pc-windows-msvc);
+// 2. собираем сервер Витрины в один exe (Node SEA, build-exe.mjs) как sidecar для Tauri;
+// 3. ставим @tauri-apps/cli в desktop/, если ещё нет;
+// 4. tauri build: окно WebView2 + запуск сервера + выключение всего при закрытии окна;
+// 5. копируем Vitrina.exe и vitrina-server.exe в корень проекта.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const DESKTOP = path.join(ROOT, 'desktop');
+const TAURI = path.join(DESKTOP, 'src-tauri');
+const WIN = process.platform === 'win32';
+const EXE = WIN ? '.exe' : '';
+const INSTALLER = process.argv.includes('--installer');
+const t0 = Date.now();
+
+const step = (n, text) => console.log(`\n[${n}/5] ${text}`);
+function fail(text) {
+  console.error(`\nСборка остановлена: ${text}`);
+  process.exit(1);
+}
+
+// cargo после установки rustup часто ещё не в PATH текущей консоли: добавляем ~/.cargo/bin сами
+const cargoBin = path.join(os.homedir(), '.cargo', 'bin');
+const env = { ...process.env };
+const PATH_KEY = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH';
+if (fs.existsSync(cargoBin) && !String(env[PATH_KEY] || '').includes(cargoBin)) env[PATH_KEY] = `${cargoBin}${path.delimiter}${env[PATH_KEY] || ''}`;
+
+// Папка сборки Rust весит 1–2 ГБ: держим её вне OneDrive и вне проекта, чтобы облако её не синхронизировало
+const TARGET_DIR = process.env.CARGO_TARGET_DIR || (WIN && process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Vitrina-build', 'target') : path.join(TAURI, 'target'));
+env.CARGO_TARGET_DIR = TARGET_DIR;
+
+function run(cmd, args, opts = {}) {
+  // npm и npx на Windows это .cmd-файлы: их запускаем через оболочку
+  const r = spawnSync(cmd, args, { cwd: ROOT, env, stdio: 'inherit', shell: WIN, ...opts });
+  if (r.error) fail(`${cmd}: ${r.error.message}`);
+  return r.status ?? 1;
+}
+function read(cmd, args) {
+  const r = spawnSync(cmd, args, { env, encoding: 'utf8', shell: WIN });
+  return r.status === 0 ? String(r.stdout) : '';
+}
+
+// 1. Rust
+step(1, 'Проверяю Rust');
+const rustInfo = read('rustc', ['-vV']);
+const triple = (rustInfo.match(/^host:\s*(\S+)/m) || [])[1];
+if (!triple) fail('не найден Rust. Установите его с https://rustup.rs (вариант stable, msvc) и откройте новую консоль.');
+if (!read('cargo', ['--version'])) fail('не найден cargo. Переустановите Rust с https://rustup.rs.');
+const rv = (rustInfo.match(/^release:\s*(\d+)\.(\d+)/m) || []).slice(1).map(Number);
+if (rv.length && (rv[0] < 1 || (rv[0] === 1 && rv[1] < 92))) fail(`Rust ${rv.join('.')} устарел, нужен 1.92 или новее: выполните rustup update stable`);
+console.log(`Rust: ${triple}`);
+
+// 2. сервер-sidecar
+step(2, 'Собираю сервер Витрины (Node SEA)');
+if (!fs.existsSync(path.join(ROOT, 'node_modules', 'esbuild'))) {
+  console.log('Ставлю зависимости проекта (esbuild), один раз');
+  if (run('npm', ['install', '--no-audit', '--no-fund']) !== 0) fail('npm install в корне проекта не прошёл');
+}
+const [nodeMajor] = process.versions.node.split('.').map(Number);
+if (nodeMajor < 25) fail(`нужен Node.js 25 или новее (сейчас ${process.version}): https://nodejs.org`);
+const sidecar = path.join(TAURI, 'binaries', `vitrina-server-${triple}${EXE}`);
+if (run(process.execPath, [path.join(ROOT, 'build', 'build-exe.mjs'), '--console', `--out=${sidecar}`], { shell: false }) !== 0) fail('сервер не собрался (см. сообщения выше)');
+
+// 3. Tauri CLI
+step(3, 'Проверяю Tauri CLI');
+if (!fs.existsSync(path.join(DESKTOP, 'node_modules', '@tauri-apps', 'cli'))) {
+  console.log('Ставлю @tauri-apps/cli в desktop/ (один раз)');
+  if (run('npm', ['install', '--no-audit', '--no-fund'], { cwd: DESKTOP }) !== 0) fail('npm install в desktop/ не прошёл');
+}
+
+// 4. tauri build
+step(4, `Собираю окно на Tauri${INSTALLER ? ' и установщик' : ''}. Первый раз это 5–10 минут, дальше быстрее`);
+const args = ['tauri', 'build', ...(INSTALLER ? [] : ['--no-bundle'])];
+if (run('npx', args, { cwd: DESKTOP }) !== 0) fail('tauri build завершился с ошибкой (см. сообщения выше)');
+
+// 5. в корень проекта
+step(5, 'Кладу программу в корень проекта');
+const rel = path.join(TARGET_DIR, 'release');
+const builtApp = path.join(rel, `Vitrina${EXE}`);
+if (!fs.existsSync(builtApp)) fail(`не найден ${builtApp}`);
+const copies = [
+  [builtApp, path.join(ROOT, `Vitrina${EXE}`)],
+  [sidecar, path.join(ROOT, `vitrina-server${EXE}`)],
+];
+for (const [from, to] of copies) {
+  try {
+    fs.copyFileSync(from, to);
+  } catch (e) {
+    fail(e.code === 'EBUSY' || e.code === 'EPERM' ? `${path.basename(to)} сейчас запущен. Закройте окно Витрины и повторите npm run desktop` : e.message);
+  }
+}
+fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
+const mb = (f) => (fs.statSync(f).size / 1048576).toFixed(1);
+console.log(`\nГотово за ${Math.round((Date.now() - t0) / 1000)} с:`);
+console.log(`  Vitrina${EXE}         ${mb(copies[0][1])} МБ  окно программы`);
+console.log(`  vitrina-server${EXE}  ${mb(copies[1][1])} МБ  сервер (запускается сам, отдельно не открывать)`);
+console.log('  data\\                 ваши ключи и база, программа берёт их отсюда');
+if (INSTALLER) console.log(`  Установщик: ${path.join(rel, 'bundle', 'nsis')}`);
+console.log('\nЗапуск: двойной клик по Vitrina.exe или start.bat.');

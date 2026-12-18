@@ -1,0 +1,13 @@
+# в data лежат ключи API (db.json) и сгенерированные сайты
+data/
+graphify-out/
+node_modules/
+# сборка exe (npm run build:exe)
+build/out/
+build/sea-config.json
+*.exe
+# программа на Tauri (npm run desktop)
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/binaries/vitrina-server-*

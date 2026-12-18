@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина</title>
+<style>
+  :root { color-scheme: dark; --ease: cubic-bezier(.22,1,.36,1); }
+  html, body { margin: 0; height: 100%; background: #141415; color: #ededed; font: 400 14px/20px "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  body { display: grid; place-items: center; user-select: none; }
+  .box { display: grid; justify-items: center; gap: 16px; text-align: center; max-width: 440px; padding: 24px; animation: rise .5s var(--ease) both; }
+  .mark { width: 64px; height: 64px; }
+  .mark .bar { transform-origin: 50% 0; animation: awning .9s var(--ease) .1s both; }
+  h1 { margin: 0; font: 500 20px/24px inherit; font-family: inherit; }
+  p { margin: 0; color: #a1a1a6; }
+  .line { width: 160px; height: 2px; border-radius: 2px; background: #232325; overflow: hidden; }
+  .line i { display: block; height: 100%; width: 40%; background: #e8a33d; animation: slide 1.2s var(--ease) infinite; }
+  .err .line { display: none; }
+  .err p { color: #ededed; }
+  .err small { display: block; color: #85858b; font-size: 12px; line-height: 16px; margin-top: 8px; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes awning { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="box" id="box">
+  <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#232325"/><path class="bar" d="M6 10h20v4H6z" fill="#e8a33d"/><rect x="7" y="16" width="18" height="9" fill="none" stroke="#ededed" stroke-width="2"/></svg>
+  <h1>Витрина</h1>
+  <p id="msg">Запускаю сервер</p>
+  <div class="line"><i></i></div>
+</div>
+<script>
+  // Оболочка Tauri вызывает это, если сервер не поднялся
+  window.vitrinaStatus = function (kind, text) {
+    var box = document.getElementById('box');
+    document.getElementById('msg').innerHTML = '';
+    document.getElementById('msg').textContent = text;
+    if (kind === 'error') {
+      box.className = 'box err';
+      if (!document.getElementById('hint')) {
+        var s = document.createElement('small');
+        s.id = 'hint';
+        s.textContent = 'Закройте окно и запустите Витрину ещё раз. Если не помогло, пришлите файл data\\vitrina.log.';
+        document.getElementById('msg').appendChild(s);
+      }
+    }
+  };
+  // через 20 секунд подсказываем, что всё ещё ждём (первый запуск после сборки бывает долгим)
+  setTimeout(function () {
+    var m = document.getElementById('msg');
+    if (m && m.textContent === 'Запускаю сервер') m.textContent = 'Запуск занимает дольше обычного, подождите';
+  }, 20000);
+</script>
+</body>
+</html>

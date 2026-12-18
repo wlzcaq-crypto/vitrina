@@ -1,0 +1,19 @@
+{
+  "name": "vitrina",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Поиск клиентов без сайта, CRM и генератор демо-сайтов",
+  "scripts": {
+    "start": "node server.js",
+    "app": "node app.js",
+    "build:exe": "node build/build-exe.mjs",
+    "build:exe-console": "node build/build-exe.mjs --console",
+    "desktop": "node build/build-desktop.mjs",
+    "desktop:installer": "node build/build-desktop.mjs --installer"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "main": "app.js"
+}
