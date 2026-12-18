@@ -4,14 +4,25 @@ import { createLeadsView } from './leadsview.js';
 import { setNum } from './fx.js';
 import { suggestCities } from './cities.js';
 
-let root, running = false, abortCtl = null;
-let run$ = { line: '', status: '', captcha: '', notice: '', last: null, found: 0 };
-
 const SITE_HINT = {
   none: 'Только заведения, у которых в карточке нет сайта. Соцсети, таплинк и страницы на картах сайтом не считаются',
   none_or_bad: 'Плюс те, у кого сайт не открывается или устарел. Сайты проверяются, поиск идёт дольше',
   all: 'Все подходящие заведения, включая тех, у кого нормальный сайт',
 };
+// Фильтры онлайн-записи: можно включить несколько, должны выполняться все сразу
+const BOOKING = [
+  ['online', 'Без любой онлайн-записи', 'Нет ни кнопки записи на картах, ни ссылок на YCLIENTS, DIKIDI и похожие сервисы'],
+  ['yclients', 'Без YCLIENTS', 'Нет ссылки на запись через YCLIENTS'],
+  ['dikidi', 'Без DIKIDI', 'Нет ссылки на запись через DIKIDI'],
+  ['maps', 'Без записи в Картах', 'Нет кнопки «Записаться» прямо в карточке на картах'],
+];
+const noBooking = (p) => {
+  if (!Array.isArray(p.noBooking)) p.noBooking = [p.noYclients && 'yclients', p.noMaps && 'maps'].filter(Boolean);
+  return p.noBooking;
+};
+
+let root, running = false, abortCtl = null;
+let run$ = { line: '', status: '', captcha: '', notice: '', last: null, found: 0 };
 
 const view = createLeadsView({
   name: 'search',
@@ -84,8 +95,10 @@ export function renderParams() {
 <input class="inp" id="q-in" placeholder="Свой запрос, например «груминг кошек»" autocomplete="off" aria-label="Свой запрос">
 ${custom.length ? `<div class="chips">${custom.map((q) => `<span class="chip on">${esc(q)}<button class="x" data-act="p-q" data-v="${esc(q)}" aria-label="Убрать">${icon('x', 12)}</button></span>`).join('')}</div>` : ''}</div>
 
-<div class="step"><div class="step-h"><span class="step-n">3</span><b>Кого оставить</b></div>
-<div class="radios" role="radiogroup" aria-label="Сайт">${state.siteFilters.map((x) => `<button role="radio" aria-checked="${p.siteFilter === x.id}" class="radio ${p.siteFilter === x.id ? 'on' : ''}" data-act="p-site" data-v="${x.id}"><i></i><span><b>${esc(x.name)}</b><small>${esc(SITE_HINT[x.id] || '')}</small></span></button>`).join('')}</div>
+<div class="step"><div class="step-h"><span class="step-n">3</span><b>Кого оставить</b>${noBooking(p).length || p.needMessenger ? `<button class="btn ghost sm" data-act="p-f-reset">Сбросить</button>` : ''}</div>
+<div class="field"><span class="lbl">Сайт</span><div class="radios" role="radiogroup" aria-label="Сайт">${state.siteFilters.map((x) => `<button role="radio" aria-checked="${p.siteFilter === x.id}" class="radio ${p.siteFilter === x.id ? 'on' : ''}" data-act="p-site" data-v="${x.id}"><i></i><span><b>${esc(x.name)}</b><small>${esc(SITE_HINT[x.id] || '')}</small></span></button>`).join('')}</div></div>
+<div class="field"><span class="lbl">Онлайн-запись</span><div class="chips" role="group" aria-label="Онлайн-запись">${BOOKING.map(([k, name, hint]) => `<button class="chip ${noBooking(p).includes(k) ? 'on' : ''}" aria-pressed="${noBooking(p).includes(k)}" data-act="p-book" data-v="${k}" title="${esc(hint)}">${noBooking(p).includes(k) ? icon('check', 12) : ''}${name}</button>`).join('')}</div><small class="muted">Можно выбрать несколько: останутся заведения, у которых нет ничего из выбранного. Им особенно нужен сайт с записью.</small></div>
+<div class="field"><span class="lbl">Связь</span><div class="chips"><button class="chip ${p.needMessenger ? 'on' : ''}" aria-pressed="${!!p.needMessenger}" data-act="p-msg" title="Есть Telegram, WhatsApp, MAX или VK: можно сразу написать">${p.needMessenger ? icon('check', 12) : ''}Есть мессенджер</button></div></div>
 <div class="field"><span class="lbl">Сколько найти всего</span><div class="seg">${[0, 10, 25, 50, 100].map((n) => `<button data-act="p-target" data-v="${n}" class="${(p.target || 0) === n ? 'on' : ''}">${n || 'Без предела'}</button>`).join('')}</div><small class="muted">Поиск остановится, когда наберётся столько подходящих заведений</small></div>
 <div class="field"><span class="lbl">Сколько оставить на каждый запрос</span><div class="seg">${[20, 50, 100, 200].map((n) => `<button data-act="p-limit" data-v="${n}" class="${p.limit === n ? 'on' : ''}">${n}</button>`).join('')}</div></div>
 <div class="row2"><div class="field"><label for="f-rat">Рейтинг от</label><select class="sel" id="f-rat">${[0, 4, 4.2, 4.5, 4.7].map((v) => `<option value="${v}" ${p.minRating === v ? 'selected' : ''}>${v ? String(v).replace('.', ',') : 'любой'}</option>`).join('')}</select></div>
@@ -115,6 +128,10 @@ function summary(d) {
     [sb.site, 'с сайтом'],
     [sb.site_ok, 'с нормальным сайтом'],
     [sb.site_unk, 'сайт не удалось проверить'],
+    [sb.hidden, 'контакты скрыты'],
+    [sb.booking, 'есть запись'],
+    [sb.bookingUnknown, 'запись не проверена'],
+    [sb.nomsg, 'без мессенджеров'],
     [sb.chain, 'сети'],
     [sb.rating, 'низкий рейтинг'],
     [sb.reviews, 'мало отзывов'],
@@ -154,6 +171,8 @@ function paintAc() {
   const open = !!(v.trim() && ac.items.length && document.activeElement === inp);
   box.hidden = !open;
   inp.setAttribute('aria-expanded', open);
+  if (open) inp.setAttribute('aria-activedescendant', 'city-opt-' + ac.i);
+  else inp.removeAttribute('aria-activedescendant');
   // серая подсказка прямо в поле: «санкт» → «санкт-петербург», Tab или → дописывает
   const top = ac.items[ac.i] || '';
   const fits = open && top.toLowerCase().replace(/ё/g, 'е').startsWith(v.toLowerCase().replace(/ё/g, 'е'));
@@ -164,7 +183,7 @@ function paintAc() {
     .map((c, i) => {
       const k = c.toLowerCase().replace(/ё/g, 'е').indexOf(q.replace(/ё/g, 'е'));
       const label = k >= 0 ? `${esc(c.slice(0, k))}<b>${esc(c.slice(k, k + q.length))}</b>${esc(c.slice(k + q.length))}` : esc(c);
-      return `<button type="button" role="option" class="${i === ac.i ? 'on' : ''}" aria-selected="${i === ac.i}" data-city="${esc(c)}">${label}</button>`;
+      return `<button type="button" role="option" tabindex="-1" id="city-opt-${i}" class="${i === ac.i ? 'on' : ''}" aria-selected="${i === ac.i}" data-city="${esc(c)}">${label}</button>`;
     })
     .join('');
 }
@@ -188,7 +207,7 @@ function onKey(e) {
       ac.i = (ac.i + (e.key === 'ArrowDown' ? 1 : -1) + ac.items.length) % ac.items.length;
       return paintAc();
     }
-    if (open && (e.key === 'Tab' || (e.key === 'ArrowRight' && e.target.selectionStart === e.target.value.length)) && ac.items[ac.i]) {
+    if (open && ((e.key === 'Tab' && !e.shiftKey && e.target.value !== ac.items[ac.i]) || (e.key === 'ArrowRight' && e.target.selectionStart === e.target.value.length)) && ac.items[ac.i]) {
       e.preventDefault();
       e.target.value = ac.items[ac.i];
       return paintAc();
@@ -196,6 +215,8 @@ function onKey(e) {
     if (e.key === 'Escape' && open) {
       e.stopPropagation();
       $('#city-ac', root).hidden = true;
+      e.target.setAttribute('aria-expanded', 'false');
+      e.target.removeAttribute('aria-activedescendant');
       $('.ac-ghost', root).innerHTML = '';
       return;
     }
@@ -232,6 +253,10 @@ async function onClick(e) {
   if (!b || !root.contains(b) || !b.dataset.act.startsWith('p-')) return;
   const act = b.dataset.act.slice(2), v = b.dataset.v, p = state.prefs;
   switch (act) {
+    case 'site': p.siteFilter = v; break;
+    case 'book': { const nb = noBooking(p); p.noBooking = nb.includes(v) ? nb.filter((k) => k !== v) : [...nb, v]; break; }
+    case 'msg': p.needMessenger = !p.needMessenger; break;
+    case 'f-reset': p.noBooking = []; p.needMessenger = false; break;
     case 'city-del': p.cities = p.cities.filter((c) => c !== v); break;
     case 'prov': {
       const x = providerInfo(v);
@@ -248,7 +273,6 @@ async function onClick(e) {
       break;
     }
     case 'q': p.queries = p.queries.includes(v) ? p.queries.filter((q) => q !== v) : [...p.queries, v]; break;
-    case 'site': p.siteFilter = v; break;
     case 'limit': p.limit = Number(v); break;
     case 'target': p.target = Number(v) || 0; break;
     case 'run': return run();
@@ -289,7 +313,7 @@ async function run() {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       signal: abortCtl.signal,
-      body: JSON.stringify({ cities: p.cities, queries: p.queries, limit: p.limit, minRating: p.minRating, minReviews: p.minReviews, excludeChains: p.excludeChains, checkSites: p.checkSites, provider: providersOf(prov)[0], providers: providersOf(prov), target: p.target || 0, siteFilter: p.siteFilter }),
+      body: JSON.stringify({ cities: p.cities, queries: p.queries, limit: p.limit, minRating: p.minRating, minReviews: p.minReviews, excludeChains: p.excludeChains, checkSites: p.checkSites, provider: providersOf(prov)[0], providers: providersOf(prov), target: p.target || 0, siteFilter: p.siteFilter, noBooking: noBooking(p), needMessenger: !!p.needMessenger }),
     });
     const reader = res.body.getReader();
     const dec = new TextDecoder();

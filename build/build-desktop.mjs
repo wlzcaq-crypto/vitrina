@@ -83,13 +83,15 @@ const args = ['tauri', 'build', ...(INSTALLER ? [] : ['--no-bundle'])];
 if (run('npx', args, { cwd: DESKTOP }) !== 0) fail('tauri build завершился с ошибкой (см. сообщения выше)');
 
 // 5. в корень проекта
-step(5, 'Кладу программу в корень проекта');
+const dest = process.argv.includes('--stage') ? path.join(ROOT, 'build', 'portable') : ROOT;
+fs.mkdirSync(dest, { recursive: true });
+step(5, 'Кладу программу в ' + dest);
 const rel = path.join(TARGET_DIR, 'release');
 const builtApp = path.join(rel, `Vitrina${EXE}`);
 if (!fs.existsSync(builtApp)) fail(`не найден ${builtApp}`);
 const copies = [
-  [builtApp, path.join(ROOT, `Vitrina${EXE}`)],
-  [sidecar, path.join(ROOT, `vitrina-server${EXE}`)],
+  [builtApp, path.join(dest, `Vitrina${EXE}`)],
+  [sidecar, path.join(dest, `vitrina-server${EXE}`)],
 ];
 for (const [from, to] of copies) {
   try {
@@ -98,7 +100,7 @@ for (const [from, to] of copies) {
     fail(e.code === 'EBUSY' || e.code === 'EPERM' ? `${path.basename(to)} сейчас запущен. Закройте окно Витрины и повторите npm run desktop` : e.message);
   }
 }
-fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
+// Сервер создаёт каталог с данными только при первом запуске приложения.
 const mb = (f) => (fs.statSync(f).size / 1048576).toFixed(1);
 console.log(`\nГотово за ${Math.round((Date.now() - t0) / 1000)} с:`);
 console.log(`  Vitrina${EXE}         ${mb(copies[0][1])} МБ  окно программы`);

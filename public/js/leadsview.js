@@ -6,6 +6,9 @@ import { state, savePrefs, on, patch, upsert, bulkDelete, bulkStatus, hasMesseng
 import { leadCard, leadRow, miniCard, leadSig } from './cards.js';
 import { confirmModal, pickModal } from './modals.js';
 
+const BOOKING_CHIPS = [['online','Без любой онлайн-записи'],['yclients','Без YCLIENTS'],['dikidi','Без DIKIDI'],['maps','Без записи в Картах']];
+const BOOKING_KEYS = BOOKING_CHIPS.map(([k]) => k);
+
 export const PRES = [
   ['', 'Все', () => true],
   ['nosite', 'Нет сайта', (l) => ['nothing', 'phone', 'socials'].includes(l.presence)],
@@ -37,7 +40,7 @@ const n = (x, a, b, c) => `${x} ${plural(x, a, b, c)}`;
  *         tools: () => html (доп. кнопки слева в панели), empty: (kind) => html, initial: { status } }
  */
 export function createLeadsView(opts) {
-  const f = (filtersByView[opts.name] ||= { q: '', pres: '', msg: false, due: false, kind: '', status: '', minRating: 0 });
+  const f = (filtersByView[opts.name] ||= { online: false, yclients: false, dikidi: false, maps: false, q: '', pres: '', msg: false, due: false, kind: '', status: '', minRating: 0 });
   const sel = new Set();
   let root = null, vis = [], lastPick = null, raf = 0, firstPaint = true, dragId = null, animateNext = false;
   const narrow = () => window.matchMedia('(max-width: 640px)').matches;
@@ -53,6 +56,7 @@ export function createLeadsView(opts) {
     return opts.pool().filter(
       (l) =>
         (ignorePres || presFn(f.pres)(l)) &&
+        BOOKING_KEYS.every((k) => !f[k] || l.availability?.[k] === false) &&
         (!f.msg || hasMessenger(l)) &&
         (!f.due || isDue(l)) &&
         (!f.kind || l.kind === f.kind) &&
@@ -95,6 +99,10 @@ ${opts.tools ? opts.tools() : ''}
 ${opts.name === 'crm' ? `<button class="chip due ${f.due ? 'on' : ''}" data-act="f-due" title="Не ответили на сообщение: пора написать ещё раз">${icon('bell', 12)}Пора напомнить<span class="cnt" data-cnt="due"></span></button>` : ''}</div>
 <button class="btn sm fb-more" data-act="f-more" aria-expanded="${fbOpen}">${icon('filter', 14)}Ещё фильтры</button>
 </div>
+<div class="fb-row" role="group" aria-label="Онлайн-запись">
+<span class="muted small">Запись:</span>
+${BOOKING_CHIPS.map(([k,label]) => `<button type="button" class="chip ${f[k] ? 'on' : ''}" aria-pressed="${f[k]}" data-act="f-absent" data-v="${k}">${label}</button>`).join('')}
+</div>
 <div class="fb-row r2">
 <select class="sel sm" data-f="kind" aria-label="Ниша"><option value="">Все ниши</option>${kinds.map(([k, v]) => `<option value="${k}" ${f.kind === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
 ${m === 'board' ? '' : `<select class="sel sm" data-f="status" aria-label="Статус"><option value="">Все статусы</option>${state.statuses.map((s) => `<option value="${s.id}" ${f.status === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}</select>`}
@@ -109,7 +117,7 @@ ${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Ви�
 <div class="menu-w"><button class="btn sm" data-act="clean-menu" aria-haspopup="menu" title="Удалить пачкой: по статусу, по нише, демо-данные или всё">${icon('trash', 14)}Очистить</button></div>
 </div>`;
   }
-  const hasFilters = () => !!(f.q || f.pres || f.msg || f.due || f.kind || (f.status && mode() !== 'board') || f.minRating);
+  const hasFilters = () => !!(BOOKING_KEYS.some((k) => f[k]) || f.q || f.pres || f.msg || f.due || f.kind || (f.status && mode() !== 'board') || f.minRating);
 
   function updateCounts() {
     const base = filtered(true);
@@ -149,7 +157,7 @@ ${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Ви�
     }
     const animate = true;
     // перестраиваем только при смене вида: при фильтрах карточки переезжают, появляются и тают на месте
-    if (body.dataset.mode !== m || !body.querySelector('[data-list],.board')) {
+    if (body.dataset.mode !== m || !body.querySelector('[data-list],.board,[data-map]')) {
       body.dataset.mode = m;
       if (m === 'cards') body.innerHTML = '<div class="scroll"><div class="cards" data-list></div></div>';
       else if (m === 'map') body.innerHTML = '<div class="map-wrap"><div class="lmap" data-map></div><div class="map-legend"><span><i style="background:#e8a33d"></i>80+</span><span><i style="background:#b98a45"></i>65–79</span><span><i style="background:#85858b"></i>50–64</span><span><i style="background:#5b5b60"></i>ниже</span><span class="muted" data-map-note></span></div></div>';
@@ -279,21 +287,21 @@ ${demo ? `<button role="menuitem" data-act="m-demo">Удалить демо-да
       const name = state.statuses.find((s) => s.id === v).name;
       const ok = await confirmModal({ title: `Удалить ${n(c[v], 'заведение', 'заведения', 'заведений')} в статусе «${name}»?`, text: 'Вместе с их демо-сайтами. Отменить это нельзя.', ok: `Удалить ${c[v]}`, check: ['sent', 'replied', 'rejected', 'deal'].includes(v) ? 'И больше не показывать их в поиске' : '' });
       if (!ok) return;
-      toast(`Удалено: ${await bulkDelete({ status: v, block: ok === 'checked' })}`);
+      toast(`Удалено: ${await bulkDelete({ ids: all.filter(l => l.status === v).map(l => l.id), block: ok === 'checked' })}`);
     } else if (act === 'm-kind') {
       const c = countBy('kind');
       const v = await pickModal({ title: 'Удалить все в нише', text: 'Выберите нишу. Удалятся все заведения этой ниши по всей базе.', options: Object.entries(state.kinds).map(([k, name]) => ({ value: k, label: name, count: c[k] || 0, disabled: !c[k] })) });
       if (!v) return;
       if (!(await confirmModal({ title: `Удалить ${n(c[v], 'заведение', 'заведения', 'заведений')} в нише «${state.kinds[v]}»?`, text: 'Вместе с их демо-сайтами. Отменить это нельзя.', ok: `Удалить ${c[v]}` }))) return;
-      toast(`Удалено: ${await bulkDelete({ kind: v })}`);
+      toast(`Удалено: ${await bulkDelete({ ids: all.filter(l => l.kind === v).map(l => l.id) })}`);
     } else if (act === 'm-demo') {
       const k = all.filter((l) => l.source === 'demo').length;
       if (!(await confirmModal({ title: `Удалить ${n(k, 'вымышленное заведение', 'вымышленных заведения', 'вымышленных заведений')}?`, text: 'Это демо-данные, писать по ним некому.', ok: `Удалить ${k}` }))) return;
-      toast(`Удалено: ${await bulkDelete({ source: 'demo' })}`);
+      toast(`Удалено: ${await bulkDelete({ ids: all.filter(l => l.source === 'demo').map(l => l.id) })}`);
     } else if (act === 'm-all') {
       if (!all.length) return toast('База уже пустая');
       if (!(await confirmModal({ title: `Удалить всю базу: ${n(all.length, 'заведение', 'заведения', 'заведений')}?`, text: 'Все заведения, заметки, статусы и демо-сайты. Ключи и настройки останутся. Отменить это нельзя.', ok: `Удалить всё (${all.length})` }))) return;
-      toast(`Удалено: ${await bulkDelete({ all: true })}`);
+      toast(`Удалено: ${await bulkDelete({ ids: all.map(l => l.id) })}`);
     }
     sel.clear();
   }
@@ -314,11 +322,18 @@ ${demo ? `<button role="menuitem" data-act="m-demo">Удалить демо-да
           vis.forEach((l) => (allOn ? sel.delete(l.id) : sel.add(l.id)));
           return paintSel();
         }
+        case 'f-absent':
+          f[v] = !f[v];
+          sel.clear();
+          renderBar();
+          render(true);
+          root.querySelector('[data-act="f-absent"][data-v="' + v + '"]')?.focus();
+          return;
         case 'f-pres': f.pres = f.pres === v ? '' : v; break;
         case 'f-msg': f.msg = !f.msg; break;
         case 'f-due': f.due = !f.due; break;
         case 'f-more': fbOpen = !fbOpen; return renderBar();
-        case 'f-reset': Object.assign(f, { q: '', pres: '', msg: false, due: false, kind: '', status: '', minRating: 0 }); break;
+        case 'f-reset': Object.assign(f, { online: false, yclients: false, dikidi: false, maps: false, q: '', pres: '', msg: false, due: false, kind: '', status: '', minRating: 0 }); break;
         case 'mode': state.prefs[opts.modeKey] = v; savePrefs(); animateNext = true; break;
         case 'clean-menu': return cleanMenu(b);
         case 'b-xlsx': {
