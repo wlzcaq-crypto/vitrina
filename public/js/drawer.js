@@ -72,6 +72,8 @@ document.addEventListener('keydown', (e) => e.key === 'Escape' && id && !$('#mod
 on('lead', (l) => id === l.id && tab !== 'contacts' && document.activeElement?.tagName !== 'TEXTAREA' && render());
 
 export const invalidateMessage = (leadId) => { msg[leadId] = null; };
+// какое заведение сейчас открыто (для чата-помощника)
+export const openLeadId = () => id;
 const lead = () => state.leads.get(id);
 const demoUrl = (l) => (l.demo?.slug ? `/demo/${l.demo.slug}/` : '');
 
