@@ -34,7 +34,22 @@ export const OBJECTIONS = [
 const dayWord = (d) => (d % 10 === 1 && d % 100 !== 11 ? 'день' : d % 10 >= 2 && d % 10 <= 4 && (d % 100 < 10 || d % 100 >= 20) ? 'дня' : 'дней');
 const visitWord = (v) => (v % 10 === 1 && v % 100 !== 11 ? 'клиент' : v % 10 >= 2 && v % 10 <= 4 && (v % 100 < 10 || v % 100 >= 20) ? 'клиента' : 'клиентов');
 
+import { hasDemo, explainDemo } from './pitch.js';
+
 export function objectionText(id, l, s, link = '') {
+  const demo = hasDemo(l, link);
+  if (!demo) {
+    if (id === 'yes') return 'Хорошо, подготовлю пример сайта и пришлю вам.';
+    if (id === 'portfolio') return s.caseUrl?.trim() ? `Вот моя прошлая работа: ${s.caseUrl.trim()}` : 'Могу подготовить пример для вас. Показать?';
+    if (id === 'who') return `${s.senderName ? 'Я ' + s.senderName + ', ' : 'Я '}делаю сайты для местного бизнеса, работаю по договору.`;
+    if (id === 'when') return `Обычно на запуск нужно ${l.deal?.days ?? s.devDays ?? 7} дн. Точный срок согласуем после обсуждения задачи.`;
+    if (id === 'busy' || id === 'think') return 'Понимаю. Могу подготовить пример, чтобы вам было проще решить. Написать через несколько дней?';
+  }
+  const text = reply(id, l, s, link);
+  return (link && text.includes(link)) || (demo && id === 'yes') ? explainDemo(text) : text;
+}
+
+function reply(id, l, s, link) {
   const price = Number(l.deal?.price) || Number(s.priceFrom) || 0;
   const prepay = l.deal?.prepay ?? s.prepayPercent ?? 50;
   const days = l.deal?.days ?? s.devDays ?? 7;
@@ -86,7 +101,7 @@ export function objectionText(id, l, s, link = '') {
     case 'broken':
       return `Давайте заранее согласуем срок исправления ошибок и пропишем его в договоре: что сломалось по моей вине, чиню бесплатно. Новые функции обсудим отдельно.${sup ? ` Дальше можно подключить поддержку за ${money(sup)} в месяц: хостинг, домен и мелкие правки.` : ''}`;
     case 'who':
-      return `Справедливый вопрос. ${s.senderName ? `Я ${s.senderName}, ` : 'Я '}делаю сайты для местного бизнеса. Лучшее портфолио тут ваш же сайт, он уже собран:${ex || ' пришлю ссылку.'}\nРаботаю по договору${prepay > 0 && prepay < 100 ? `, предоплата ${prepay}%, остальное после запуска` : ''}.${sup ? ` Дальше поддержка ${money(sup)} в месяц, можно отказаться в любой момент.` : ''}`;
+      return `Справедливый вопрос. ${s.senderName ? `Я ${s.senderName}, ` : 'Я '}делаю сайты для местного бизнеса. Подготовил для вас пример сайта:${ex || ' пришлю ссылку.'}\nРаботаю по договору${prepay > 0 && prepay < 100 ? `, предоплата ${prepay}%, остальное после запуска` : ''}.${sup ? ` Дальше поддержка ${money(sup)} в месяц, можно отказаться в любой момент.` : ''}`;
     default:
       return '';
   }

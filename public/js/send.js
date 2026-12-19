@@ -8,15 +8,17 @@ const texts = new Map(); // id -> Promise<{text, variant, link}>
 const NAMES = { wa: 'WhatsApp', tg: 'Telegram', max: 'MAX', vk: 'VK' };
 
 function ready(id) {
-  if (!texts.has(id)) {
+  const lead = state.leads.get(id);
+  const key = JSON.stringify([lead?.demo?.slug, lead?.demo?.publishedUrl, lead?.lastVariant, lead?.touches?.length, state.settings?.linkFirst, state.settings?.shortMsg]);
+  if (texts.get(id)?.key !== key) {
     const p = api(`/api/leads/${id}/ready-message`).catch((e) => {
-      texts.delete(id);
+      if (texts.get(id)?.p === p) texts.delete(id);
       throw e;
     });
-    texts.set(id, p);
-    setTimeout(() => texts.delete(id), 9 * 60000);
+    texts.set(id, { key, p });
+    setTimeout(() => { if (texts.get(id)?.p === p) texts.delete(id); }, 9 * 60000);
   }
-  return texts.get(id);
+  return texts.get(id).p;
 }
 
 export function initSend() {

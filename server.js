@@ -590,6 +590,18 @@ async function runSearch(req, res, body) {
     return false;
   };
 
+  // Быстрые фильтры (запись, мессенджер) по самой карточке: до проверки сайта и поиска филиалов, чтобы не тратить на них время
+  const prefilter = (draft) => {
+    if (!noBooking.length && !needMessenger) return '';
+    const dup = store.findDuplicate(draft);
+    const merged = dup ? { ...dup, ...mergeDraft(dup, draft) } : draft;
+    const checked = availability(merged);
+    if (noBooking.some((key) => checked[key] === true)) return 'booking';
+    if (noBooking.some((key) => checked[key] !== false)) return 'bookingUnknown';
+    if (needMessenger && !hasMessenger(sanitizeContacts(merged.contacts))) return 'nomsg';
+    return '';
+  };
+
   let perQuery = 0;
   const keep = async (draft, pid) => {
     // чёрный список: таким уже писали или они отказали
@@ -651,22 +663,36 @@ async function runSearch(req, res, body) {
 
   send({ type: 'start', provider: pid, providers: provs.map(([id]) => id), siteFilter, target });
   let lastErr = '';
-  outer: for (const city of cities) {
+  // Запросов много (например, 18 рубрик): сначала по каждому смотрим понемногу, чтобы один запрос с плохим
+  // выходом (барбершопы в Москве почти все с записью) не съел всё время. Не набралось — второй круг, уже глубже.
+  const nq = cities.length * queries.length * provs.length;
+  const firstBudget = target > 0 && nq > 1 ? Math.max(80, Math.min(600, Math.ceil((target * 10) / nq))) : Infinity;
+  const runSeen = new Set();
+  let why = '';
+  outer: for (const pass of [1, 2]) {
+  if (pass === 2 && (firstBudget === Infinity || full())) break;
+  if (pass === 2) send({ type: 'status', message: `Набралось ${stats.kept}, смотрю запросы глубже` });
+  for (const city of cities) {
     for (const query of queries) {
      for (const [pid, prov] of provs) {
       if (signal.aborted || full()) break outer;
+      const budget = pass === 1 ? firstBudget : Infinity;
+      let scanned = 0;
       const group = GROUPS.find((g) => g.queries.includes(query))?.id || 'home';
       if (provs.length > 1) send({ type: 'status', message: `${providerName(pid)}: «${query}», ${city}` });
       send({ type: 'progress', city, query, ...stats, skippedBy });
       perQuery = 0;
       // в режиме «с плохим сайтом» большинство сайтов оказываются нормальными, поэтому просматриваем больше
-      const maxItems = siteFilter === 'all' ? limit : Math.min(limit * (siteFilter === 'none_or_bad' ? 12 : 4), 600);
+      const maxItems = Math.min(siteFilter === 'all' ? limit : Math.min(limit * (siteFilter === 'none_or_bad' ? 12 : 4), 600), budget);
       // Яндекс и 2ГИС через сайт умеют сами отбрасывать заведения с сайтом и листать дальше
       const webAccept =
         siteFilter === 'none' && pid !== '2gis' && pid !== 'demo'
           ? (d) => {
+              const k = d.extId || `${d.name}|${d.address}`;
+              if (runSeen.has(k)) return false;
               try { marketRecord({ ...d, kind: d.kind || detectKind(d.rubrics, d.name), group: d.group || group, city: d.city || city }); } catch {}
               if (!sanitizeContacts(d.contacts).website) return true;
+              runSeen.add(k);
               stats.seen++;
               skip('site');
               return false;
@@ -676,9 +702,13 @@ async function runSearch(req, res, body) {
         const gen =
           pid === '2gis'
             ? prov.mod.search({ key: s.dgisKey, tier: s.dgisTier, city, query, group, maxItems, state, signal })
-            : prov.mod.search({ city, query, group, maxItems: webAccept ? limit : maxItems, signal, onStatus, accept: webAccept, maxScan: webAccept ? Math.min(500, limit * 10) : undefined });
+            : prov.mod.search({ city, query, group, maxItems: webAccept ? limit : maxItems, signal, onStatus, accept: webAccept, maxScan: webAccept ? Math.min(500, limit * 10, budget) : undefined });
         for await (const raw of gen) {
           if (signal.aborted) break outer;
+          scanned++;
+          const rk = raw.extId || `${raw.name}|${raw.address}`;
+          if (runSeen.has(rk)) continue; // второй круг: это заведение уже разобрали
+          runSeen.add(rk);
           stats.seen++;
           const draft = { ...raw, contacts: sanitizeContacts(raw.contacts), city: raw.city || city, group: raw.group || group };
           draft.kind ||= detectKind(draft.rubrics, draft.name);
@@ -689,6 +719,7 @@ async function runSearch(req, res, body) {
           else if (draft.rating && draft.rating < minRating) skip('rating');
           else if (excludeChains && (draft.chain || (draft.branchCount || 1) >= 2)) skip('chain');
           else if (draft.contacts.website && siteFilter === 'none') skip('site');
+          else if ((why = prefilter(draft))) skip(why);
           else if (draft.contacts.website && siteFilter === 'none_or_bad') {
             if (draft.site?.status) {
               if (siteSkip(draft.site.status)) skip(siteSkip(draft.site.status));
@@ -710,7 +741,7 @@ async function runSearch(req, res, body) {
             }
           } else await keep(draft, pid);
           if (stats.seen % 10 === 0) send({ type: 'progress', city, query, ...stats, skippedBy });
-          if (perQuery >= limit || full()) break;
+          if (perQuery >= limit || full() || scanned >= budget) break;
         }
       } catch (e) {
         if (signal.aborted) break outer;
@@ -722,6 +753,7 @@ async function runSearch(req, res, body) {
      }
     }
   }
+  }
   if (pids.includes('2gis') && state.contacts === false)
     send({ type: 'notice', code: 'no-contacts', message: 'Ключ 2ГИС не отдаёт контакты. Сайт и мессенджеры можно подтянуть кнопкой «Найти контакты» или выбрать источник «Яндекс Карты».' });
 
@@ -732,7 +764,7 @@ async function runSearch(req, res, body) {
     if (!signal.aborted) await finder.wait(60000);
   }
   store.logSearch({ cities, queries, ...stats, skippedBy, provider: provs.map(([id]) => id).join('+'), siteFilter, noBooking, target });
-  send({ type: 'done', ...stats, skippedBy, aborted: signal.aborted });
+  send({ type: 'done', ...stats, skippedBy, target, aborted: signal.aborted });
   res.end();
 }
 
@@ -779,7 +811,7 @@ function readyMessage(lead) {
   // уже писали и срок напоминания подошёл: шлём напоминание; уже писали, но рано: всё равно напоминание, а не первое сообщение
   const due = !!dueAt && (lead.touches || []).length > 0;
   const variant = due ? 'followup' : lead.lastVariant && lead.lastVariant !== 'followup' ? normVariant(lead.lastVariant) : 'demo';
-  const key = `${lead.id}|${variant}|${link}|${s.shortMsg ? 's' : ''}`;
+  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}|${s.shortMsg ? 's' : ''}`;
   const hit = readyCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
   const d = msgInfo(lead);
