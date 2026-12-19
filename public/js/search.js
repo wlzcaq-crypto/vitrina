@@ -194,7 +194,8 @@ function summary(d) {
   const top = skipped[0];
   // фильтр, который отсеял больше всех: подсказываем, что ослабить
   const tip = d.kept < Math.max(5, (d.target || 0) / 2) && top && d.seen > 30 ? TIPS[top[1]] : '';
-  return `<span>${d.aborted ? 'Остановлено' : 'Готово'}: просмотрено <b class="mono">${d.seen}</b>, подошло <b class="mono">${d.kept}</b>, новых в базе <b class="mono">${d.added}</b>.</span>${skipped.length ? `<span class="muted">Пропущено: ${skipped.map(([v, t]) => `${t} ${v}`).join(', ')}.</span>` : ''}${tip ? `<span class="muted">${esc(tip)}</span>` : ''}`;
+  const cities = d.byCity ? Object.entries(d.byCity) : [];
+  return `<span>${d.aborted ? 'Остановлено' : 'Готово'}: просмотрено <b class="mono">${d.seen}</b>, подошло <b class="mono">${d.kept}</b>, новых в базе <b class="mono">${d.added}</b>.</span>${cities.length > 1 ? `<span class="muted">По городам: ${cities.map(([c, x]) => `${esc(c)} ${x.kept}`).join(', ')}.</span>` : ''}${skipped.length ? `<span class="muted">Пропущено: ${skipped.map(([v, t]) => `${t} ${v}`).join(', ')}.</span>` : ''}${tip ? `<span class="muted">${esc(tip)}</span>` : ''}`;
 }
 
 const TIPS = {
@@ -439,7 +440,9 @@ async function run() {
     } else if (m.type === 'update') upsert(m.lead);
     else if (m.type === 'progress') {
       const top = skippedList(m.skippedBy).slice(0, 3).map(([v, t]) => `${t} ${v}`).join(', ');
-      setLine(`${m.query} · ${m.city}: просмотрено ${m.seen}, подошло ${m.kept}${top ? `. Отсеяно: ${top}` : ''}`);
+      const bc = m.byCity ? Object.entries(m.byCity) : [];
+      const per = bc.length > 1 ? `. По городам: ${bc.map(([c, x]) => `${c} ${x.kept}`).join(', ')}` : '';
+      setLine(`${m.query} · ${m.city}: просмотрено ${m.seen}, подошло ${m.kept}${per}${top ? `. Отсеяно: ${top}` : ''}`);
     } else if (m.type === 'status') {
       run$.status = m.message;
       renderBanner();

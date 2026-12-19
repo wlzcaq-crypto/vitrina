@@ -128,6 +128,7 @@ function statusSelect(l) {
 
 function footer(l) {
   return `${statusSelect(l)}<span class="grow"></span>
+<button class="btn ghost${l.pinned ? ' on' : ''}" data-act="pin" aria-pressed="${l.pinned ? 'true' : 'false'}" title="${l.pinned ? 'Открепить' : 'Закрепить сверху списка'}">${icon('tack')}</button>
 <button class="btn ghost" data-act="block" title="${l.blocked ? 'Уже в чёрном списке: в поиске не появится' : 'В чёрный список: больше не показывать в поиске'}" ${l.blocked ? 'disabled' : ''}>${icon('ban')}</button>
 <button class="btn ghost danger" data-act="del" title="Удалить из базы">${icon('trash')}</button>
 ${l.status === 'new' ? `<button class="btn" data-act="to-work">В работу</button>` : ''}
@@ -379,6 +380,7 @@ async function onClick(e) {
         if (v === 'msg' && l.followupAt && l.followupAt <= Date.now() && variant !== 'followup') { variant = 'followup'; msg[id] = null; }
         render(); if (v === 'msg' && !msg[id]) loadMessage(false); return;
       case 'to-work': await patch(id, { status: 'work' }); toast('В работе'); return;
+      case 'pin': await patch(id, { pinned: !l.pinned }); toast(l.pinned ? 'Откреплено' : 'Закреплено сверху'); return;
       case 'mark-sent': await patch(id, { status: 'sent' }); toast('Отмечено как отправленное'); return;
       case 'demo': return openBuilder(id);
       case 'enrich': return enrichLead(id);
@@ -585,6 +587,15 @@ export function bindGlobalActions() {
     } else if (act === 'enrich') {
       e.stopPropagation();
       enrichLead(lid);
+    } else if (act === 'pin') {
+      e.stopPropagation();
+      const pinned = !state.leads.get(lid)?.pinned;
+      try {
+        await patch(lid, { pinned });
+        toast(pinned ? 'Закреплено сверху' : 'Откреплено');
+      } catch (err) {
+        toast(err.message, 'err');
+      }
     }
   });
 }
