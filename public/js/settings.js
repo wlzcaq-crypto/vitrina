@@ -1,6 +1,7 @@
 import { $, $$, esc, icon, api, toast } from './util.js';
 import { state, emit, bulkDelete } from './state.js';
 import { openAddLead, openImport, confirmModal } from './modals.js';
+import { botCardHtml, mountBotCard } from './tgbot.js';
 
 let root;
 
@@ -31,6 +32,8 @@ ${keyField('dgisKey', 'Ключ API', s.has.dgisKey, s.masked.dgisKey, 'Вста
 <p class="hint">Для публикации нужен <a href="https://vercel.com/account/tokens" target="_blank" rel="noopener">токен Vercel</a>. Перед публикацией проверьте содержимое сайта и условия своего тарифа. Удаление из базы не снимает опубликованный сайт.</p>
 ${keyField('vercelToken', 'Токен Vercel', s.has.vercelToken, s.masked.vercelToken, 'Вставьте токен')}
 <label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish === true ? 'checked' : ''}><span class="sw"></span>Публиковать демо при нажатии «Сохранить»: ссылка сама попадёт в сообщение</label></section>
+
+${botCardHtml()}
 
 ${hubCard(s)}
 
@@ -83,6 +86,7 @@ ${hubCard(s)}
   loadBlacklist();
   loadBackups();
   loadDiscord();
+  mountBotCard(root, s);
   root.addEventListener('change', async (e) => {
     if (e.target.id === 'aiProvider') return void ($('#ai-card', root).innerHTML = aiCard(state.settings, e.target.value));
     if (e.target.id === 'aiFormat') return void ($('#aiUrl', root).placeholder = e.target.value === 'anthropic' ? 'https://api.example.com' : 'https://api.example.com/v1');
@@ -349,9 +353,9 @@ function hubCard(s) {
 <ol class="hub-steps">
 ${step(has.hub, 1, 'Сборщик в Vercel', has.hub ? `<small class="muted">${esc(s.hubUrl || '')}</small>` : `<small class="muted">${has.vercelToken ? 'Программа сама создаст проект vitrina-hub в вашем аккаунте.' : 'Сначала добавьте токен Vercel в «Публикация демо».'}</small>`)}
 ${step(st.redis, 2, 'База для событий', st.redis ? '<small class="muted">Upstash Redis подключена</small>' : `<small class="muted">На <a href="https://vercel.com/dashboard" target="_blank" rel="noopener">vercel.com</a> откройте проект vitrina-hub, вкладка Storage, Create Database, Upstash for Redis, тариф Free, Connect. Потом нажмите «Проверить».</small>`)}
-${step(st.tg, 3, 'Бот в Telegram', st.tg ? `<small class="muted">Пишет вам${st.bot ? ' от @' + esc(st.bot) : ''}</small>` : '<small class="muted">В Telegram откройте @BotFather, отправьте /newbot, придумайте имя и вставьте сюда токен. Затем откройте своего бота и нажмите «Старт».</small>')}
+${step(st.tg, 3, 'Бот в Telegram', st.tg ? `<small class="muted">Пишет вам${st.bot ? ' от @' + esc(st.bot) : ''}</small>` : '<small class="muted">Подключите бота в блоке «Пульт в Telegram» и нажмите «Проверить».</small>')}
 </ol>
-<div class="field"><label for="tgToken">Токен бота</label><input class="inp" id="tgToken" type="password" autocomplete="off" placeholder="${has.tgToken ? esc(s.masked.tgToken) + ' (сохранён)' : '123456789:AA…'}"></div>
+<p class="hint">Токен бота вставляется в блоке «Пульт в Telegram» выше. Один бот и пульт, и уведомления.</p>
 <div class="row">${has.hub ? `<button class="btn pri" data-act="hub-check">Проверить</button>` : `<button class="btn pri" data-act="hub-setup" ${has.vercelToken ? '' : 'disabled'}>Создать сборщик</button>`}
 ${st.tg ? '<button class="btn" data-act="hub-test">Тестовое сообщение</button>' : ''}${st.redis ? '<button class="btn ghost" data-act="hub-pull">Забрать сейчас</button>' : ''}${has.hub ? '<button class="btn ghost" data-act="hub-setup" title="Выложить сборщик заново">Пересоздать</button>' : ''}</div>
 <div class="res" id="hub-res">${st.redis && when ? 'Последняя проверка в ' + when + '. Программа сама забирает события раз в 3 минуты.' : ''}</div>
