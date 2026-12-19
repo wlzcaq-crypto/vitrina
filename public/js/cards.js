@@ -128,11 +128,15 @@ const pick = (l) => `<button class="pick" role="checkbox" aria-checked="false" a
 const mapLinks = (l) =>
   `${l.links?.yandex ? `<a class="maplink" href="${esc(l.links.yandex)}" target="_blank" rel="noopener" data-stop title="${/[?&]text=/.test(l.links.yandex) ? 'Найти в Яндекс Картах' : 'Открыть в Яндекс Картах'}">Яндекс</a>` : ''}${l.links?.dgis ? `<a class="maplink" href="${esc(l.links.dgis)}" target="_blank" rel="noopener" data-stop title="Открыть в 2ГИС">2ГИС</a>` : ''}`;
 
+// закреп: кнопка на карточке, закреплённые стоят сверху списка
+export const pinBtn = (l, s = 14) =>
+  `<button class="pinb${l.pinned ? ' on' : ''}" data-act="pin" data-id="${l.id}" data-stop aria-pressed="${l.pinned ? 'true' : 'false'}" title="${l.pinned ? 'Открепить' : 'Закрепить сверху списка'}">${icon('tack', s)}</button>`;
+
 export function leadCard(l, { i = 0, enter = false } = {}) {
   const hasDemo = !!l.demo?.slug;
   const info = [l.address, l.hours].filter(Boolean);
-  return `<article class="lead ${enter ? 'enter' : ''}" data-act="open" data-id="${l.id}" style="--i:${i}">
-<div class="lead-top">${pick(l)}<div class="lead-h"><div class="lead-name">${esc(l.name)}</div><div class="lead-meta"><span>${esc(rubric(l))}</span>${ratingHtml(l)}</div></div>${meter(l.potential)}</div>
+  return `<article class="lead ${enter ? 'enter' : ''}${l.pinned ? ' pinned' : ''}" data-act="open" data-id="${l.id}" style="--i:${i}">
+<div class="lead-top">${pick(l)}<div class="lead-h"><div class="lead-name">${esc(l.name)}</div><div class="lead-meta"><span>${esc(rubric(l))}</span>${ratingHtml(l)}</div></div>${pinBtn(l)}${meter(l.potential)}</div>
 ${info.length ? `<div class="lead-info">${l.address ? `<span>${icon('pin', 14)}${esc(l.address)}</span>` : ''}${l.hours ? `<span>${icon('clock', 14)}${esc(l.hours)}</span>` : ''}</div>` : ''}
 ${siteBadge(l)}${pulseTags(l)}${channels(l)}
 <div class="lead-foot"><div class="links">${mapLinks(l)}</div>
@@ -144,22 +148,22 @@ ${l.status !== 'new' ? stBadge(l) : `<button class="btn sm" data-act="work" data
 export function miniCard(l, { i = 0, enter = false } = {}) {
   const c = l.contacts || {};
   const ch = CHANNELS.filter(([k]) => ['telegram', 'whatsapp', 'max', 'vk'].includes(k) && c[k]);
-  return `<article class="mini ${enter ? 'enter' : ''}" draggable="true" data-act="open" data-id="${l.id}" style="--i:${i}">
-<div class="lead-top"><div class="lead-name">${esc(l.name)}</div>${meter(l.potential, { tip: false })}</div>
+  return `<article class="mini ${enter ? 'enter' : ''}${l.pinned ? ' pinned' : ''}" draggable="true" data-act="open" data-id="${l.id}" style="--i:${i}">
+<div class="lead-top"><div class="lead-name">${esc(l.name)}</div>${pinBtn(l, 13)}${meter(l.potential, { tip: false })}</div>
 <div class="lead-meta"><span>${esc(rubric(l))}</span>${l.rating ? `<span class="r">${icon('star', 12)}<span class="mono">${fmtRating(l.rating)}</span></span>` : ''}</div>
 ${siteBadge(l, { reasons: 0 })}${pulseTags(l)}
 <div class="mini-ch">${phoneButtons(c, 'table')}${ch.length ? ch.map(([, n, ic]) => `<span title="${n}">${icon(ic, 14)}</span>`).join('') : c.phones?.length ? '' : '<span class="muted">нет мессенджеров</span>'}</div></article>`;
 }
 
 export function leadRow(l, { i = 0, enter = false } = {}) {
-  return `<tr class="${enter ? 'enter' : ''}" data-act="open" data-id="${l.id}" style="--i:${i}">
+  return `<tr class="${enter ? 'enter' : ''}${l.pinned ? ' pinned' : ''}" data-act="open" data-id="${l.id}" style="--i:${i}">
 <td class="c-pick">${pick(l)}</td>
 <td>${meter(l.potential)}</td>
 <td><div class="nm">${esc(l.name)}</div><div class="muted sub">${esc([l.city, l.address].filter(Boolean).join(', '))}</div></td>
 <td class="sec c-rub">${esc(rubric(l))}</td>
 <td class="num">${l.rating ? `${fmtRating(l.rating)}<div class="muted sub">${l.reviews} ${plural(l.reviews, 'отзыв', 'отзыва', 'отзывов')}</div>` : '–'}</td>
 <td>${siteBadge(l, { reasons: 0 })}</td><td>${channelIcons(l)}</td><td>${stBadge(l)}</td>
-<td class="c-act"><button class="btn sm ${l.demo?.slug ? '' : 'pri'}" data-act="demo" data-id="${l.id}" data-stop>${icon('play', 12)}Демо</button></td></tr>`;
+<td class="c-act">${pinBtn(l)}<button class="btn sm ${l.demo?.slug ? '' : 'pri'}" data-act="demo" data-id="${l.id}" data-stop>${icon('play', 12)}Демо</button></td></tr>`;
 }
 
-export const leadSig = (l) => `${l.updatedAt}|${l.status}|${l.site?.checkedAt || ''}|${l.potential}|${state.enriching.has(l.id) ? 1 : 0}`;
+export const leadSig = (l) => `${l.updatedAt}|${l.pinned || 0}|${l.status}|${l.site?.checkedAt || ''}|${l.potential}|${state.enriching.has(l.id) ? 1 : 0}`;
