@@ -25,6 +25,7 @@ import { createExtApi } from './lib/extapi.js';
 import { updateApi, startUpdateLoop } from './lib/updater.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
 import { startBot, stopBot, restartBot, tgbotApi, event as botEvent } from './lib/tgbot.js';
+import { assistantApi } from './lib/assistant.js';
 // Для локальных тестов исполняемой сборки. Не разрешаем внешние запросы
 // даже если в тестовую карточку случайно внесён интернет-адрес.
 if (process.env.VITRINA_OFFLINE === '1') {
@@ -940,6 +941,8 @@ async function api(req, res, url) {
   if (p === '/api/update' || p.startsWith('/api/update/')) return updateApi(req, res, url, { json, shutdown });
   // Telegram-бот: пульт программы (lib/tgbot.js)
   if (p === '/api/tgbot' || p.startsWith('/api/tgbot/')) return tgbotApi(req, res, url, { json, readBody });
+  // чат-помощник в углу программы (lib/assistant.js)
+  if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {

@@ -8,6 +8,7 @@ import { initFx, setNum, enterView } from './fx.js';
 import { initSend } from './send.js';
 import { initHubPoll } from './hubpoll.js';
 import { initUpdate } from './update.js';
+import { initAssistant } from './assistant.js';
 const closeBuilder = () => import('./builder.js').then((m) => m.closeBuilder()).catch(() => {});
 
 const ROUTES = { search: 'Поиск', crm: 'Воронка', stats: 'Статистика', phone: 'Сайты на телефоне', settings: 'Настройки' };
@@ -86,6 +87,7 @@ function route() {
   initSend();
   initUpdate();
   initHubPoll();
+  initAssistant();
   bindGlobalActions();
   on('lead', counts);
   on('leads', counts);
