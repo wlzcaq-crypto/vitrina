@@ -139,8 +139,15 @@ jobs:
           [ -n "$SRV" ] || SRV=$(ls desktop/src-tauri/binaries/vitrina-server-* | head -1)
           D=$(mktemp -d)
           (VITRINA_DATA_DIR="$D" VITRINA_NO_UPDATES=1 NO_OPEN=1 "$SRV" --no-window --port=4399 > "$D/out.txt" 2>&1 &)
-          for i in $(seq 1 30); do curl -fs http://127.0.0.1:4399/api/state > /dev/null && break; sleep 1; done
-          curl -fs http://127.0.0.1:4399/api/state | head -c 200; echo
+          # первый запуск нового файла на Mac долго проверяет система (особенно на Intel): ждём до 3 минут
+          for i in $(seq 1 180); do curl -fs http://127.0.0.1:4399/api/state > /dev/null && break; sleep 1; done
+          echo "ответил через ~$i с"
+          if ! curl -fs http://127.0.0.1:4399/api/state | head -c 200; then
+            echo "Сервер не ответил. Вывод:"; cat "$D/out.txt" || true; cat "$D/vitrina.log" || true
+            ps aux | grep -i vitrina-server | grep -v grep || true
+            exit 1
+          fi
+          echo
           curl -fs http://127.0.0.1:4399/ | grep -qi '<html' && echo "интерфейс отдаётся"
           pkill -f 'vitrina-server' || true
 
