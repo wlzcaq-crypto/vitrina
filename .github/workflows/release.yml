@@ -140,7 +140,18 @@ jobs:
           SRV=$(ls target/release/vitrina-server* 2>/dev/null | head -1)
           [ -n "$SRV" ] || SRV=$(ls desktop/src-tauri/binaries/vitrina-server-* | head -1)
           file "$SRV" || true
-          if [ "$RUNNER_OS" = macOS ]; then codesign -dvv "$SRV" 2>&1 | head -12 || true; codesign --verify --verbose "$SRV" 2>&1 || true; fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            codesign -dvv "$SRV" 2>&1 | head -12 || true
+            # диагностика: что ломает запуск — переподпись node или вставка кода
+            set +e
+            T=$(mktemp -d); cp "$(command -v node)" "$T/n1"; "$T/n1" -e "console.log('node как есть: ok')"
+            cp "$T/n1" "$T/n2"; codesign --remove-signature "$T/n2"; "$T/n2" -e "console.log('без подписи: ok')"
+            codesign --force --sign - "$T/n2"; "$T/n2" -e "console.log('ad-hoc: ok')"
+            B=$(ls desktop/src-tauri/binaries/vitrina-server-* | head -1)
+            (VITRINA_DATA_DIR="$T" NO_OPEN=1 VITRINA_NO_UPDATES=1 "$B" --no-window --port=4398 > "$T/o.txt" 2>&1 & P=$!; sleep 4; kill -0 $P 2>/dev/null && echo "сервер до Tauri: запускается" || { echo "сервер до Tauri: падает"; head -3 "$T/o.txt"; }; kill $P 2>/dev/null)
+            otool -l "$B" | grep -A3 "segname NODE_SEA\|sectname __thread" | head -30
+            set -e
+          fi
           D=$(mktemp -d)
           VITRINA_DATA_DIR="$D" VITRINA_NO_UPDATES=1 NO_OPEN=1 "$SRV" --no-window --port=4399 > "$D/out.txt" 2>&1 &
           PID=$!
