@@ -24,6 +24,7 @@ import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { updateApi, startUpdateLoop } from './lib/updater.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
+import { startBot, stopBot, restartBot, tgbotApi, event as botEvent } from './lib/tgbot.js';
 // Для локальных тестов исполняемой сборки. Не разрешаем внешние запросы
 // даже если в тестовую карточку случайно внесён интернет-адрес.
 if (process.env.VITRINA_OFFLINE === '1') {
@@ -778,6 +779,7 @@ async function runSearch(req, res, body) {
   }
   store.logSearch({ cities, queries, ...stats, skippedBy, provider: provs.map(([id]) => id).join('+'), siteFilter, noBooking, target });
   send({ type: 'done', ...stats, skippedBy, target, aborted: signal.aborted });
+  if (!signal.aborted) botEvent('search', { ...stats, cities, queries, fromBot: body.fromBot === true }).catch(() => {});
   res.end();
 }
 
@@ -936,6 +938,8 @@ async function api(req, res, url) {
   if (p.startsWith('/api/ext/')) return (extApi ||= createExtApi({ json, readBody, withDemoInfo, enrichLead }))(req, res, url);
   // обновления программы из GitHub Releases (lib/updater.js)
   if (p === '/api/update' || p.startsWith('/api/update/')) return updateApi(req, res, url, { json, shutdown });
+  // Telegram-бот: пульт программы (lib/tgbot.js)
+  if (p === '/api/tgbot' || p.startsWith('/api/tgbot/')) return tgbotApi(req, res, url, { json, readBody });
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -953,6 +957,7 @@ async function api(req, res, url) {
   if (p === '/api/settings' && m === 'PUT') {
     const b = await readBody(req);
     const patch = { ...b };
+    const prevTok = store.settings().tgToken;
     const KEYS = ['dgisKey', ...AI_KEY_FIELDS, 'vercelToken', 'tgToken'];
     for (const k of KEYS) if (!patch[k]) delete patch[k]; // пустое поле не затирает ключ
     for (const k of AI_KEY_FIELDS) if (patch[k]) patch[k] = String(patch[k]).trim();
@@ -965,7 +970,7 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
@@ -980,6 +985,10 @@ async function api(req, res, url) {
     if ('browser' in patch) applyBrowserPref();
     if (patch.vercelToken) scheduleVercelTrash(1000);
     if (['discordRpc', 'discordStats', 'discordAppId'].some((k) => k in patch)) refreshDiscord();
+    if (patch.tgToken || (Array.isArray(b.clear) && b.clear.includes('tgToken'))) {
+      if (patch.tgToken !== undefined && patch.tgToken !== prevTok) store.updateSettings({ tgOwner: '', tgOwnerName: '', tgProfileFor: '' });
+      restartBot().catch(() => {});
+    }
     return json(res, 200, { ...publicSettings(), browserRestart: 'browser' in patch && modCache.has('lib/browser/cdp.js') });
   }
 
@@ -1618,6 +1627,7 @@ export const ready = new Promise((resolve, reject) => {
     const url = `http://localhost:${PORT}`;
     console.log(`Витрина запущена: ${url}`);
     if (process.env.NO_OPEN !== '1' && process.platform === 'win32') exec(`start "" ${url}`);
+    startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
     resolve(url);
   });
 });
@@ -1632,6 +1642,7 @@ export async function shutdown() {
   if (quitting) return;
   quitting = true;
   stopDiscord();
+  stopBot();
   const br = (await loadBrowser()).mod;
   try {
     if (br?.closeBrowser) await withTimeout(Promise.resolve(br.closeBrowser()), 3000);
