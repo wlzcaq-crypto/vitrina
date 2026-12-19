@@ -25,9 +25,7 @@ export function mountSettings(el) {
 ${keyField('dgisKey', 'Ключ API', s.has.dgisKey, s.masked.dgisKey, 'Вставьте ключ')}
 <div class="field"><label for="dgisTier">Тариф ключа</label><select class="sel" id="dgisTier"><option value="demo" ${s.dgisTier === 'demo' ? 'selected' : ''}>Демо: по 10 на страницу, до 5 страниц</option><option value="full" ${s.dgisTier === 'full' ? 'selected' : ''}>Платный: по 50 на страницу</option></select></div></section>
 
-<section class="set-card"><h2>DeepSeek: сообщения и тексты сайта</h2>
-<p class="hint">Ключ создаётся на <a href="https://platform.deepseek.com/" target="_blank" rel="noopener">platform.deepseek.com</a>. Без него работают шаблонные тексты. ИИ пишет сообщение под конкретное заведение и тексты для демо-сайта.</p>
-${keyField('deepseekKey', 'Ключ API', s.has.deepseekKey, s.masked.deepseekKey, 'sk-…')}</section>
+<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>
 
 <section class="set-card"><h2>Публикация демо</h2>
 <p class="hint">Для публикации нужен <a href="https://vercel.com/account/tokens" target="_blank" rel="noopener">токен Vercel</a>. Перед публикацией проверьте содержимое сайта и условия своего тарифа. Удаление из базы не снимает опубликованный сайт.</p>
@@ -73,7 +71,7 @@ ${hubCard(s)}
 <section class="set-card"><h2>Excel и резервная копия</h2>
 <p class="hint">Таблица Excel со всеми заведениями: контакты, статусы, касания, оплаты. Копия базы сама сохраняется раз в сутки в папку data\\backups рядом с программой, там лежат последние 20.</p>
 <div class="row"><a class="btn" href="/api/export.xlsx" download>${icon('download')}Скачать Excel</a><a class="btn" id="bk-dl" href="/api/backup" download>${icon('download')}Скачать копию базы</a><button class="btn" data-act="bk-now">${icon('check')}Сделать копию сейчас</button></div>
-<label class="tog"><input type="checkbox" id="bk-keys"><span class="sw"></span>Вместе с ключами DeepSeek, 2ГИС и Vercel (храните такой файл только у себя)</label>
+<label class="tog"><input type="checkbox" id="bk-keys"><span class="sw"></span>Вместе с ключами нейросетей, 2ГИС и Vercel (храните такой файл только у себя)</label>
 <div id="bk-list" class="bl-list"><p class="muted small">Загружаю…</p></div>
 <div class="row"><label class="btn ghost">${icon('upload')}Восстановить из файла<input type="file" id="bk-file" accept=".json,application/json" hidden></label></div></section>
 
@@ -86,6 +84,8 @@ ${hubCard(s)}
   loadBackups();
   loadDiscord();
   root.addEventListener('change', async (e) => {
+    if (e.target.id === 'aiProvider') return void ($('#ai-card', root).innerHTML = aiCard(state.settings, e.target.value));
+    if (e.target.id === 'aiFormat') return void ($('#aiUrl', root).placeholder = e.target.value === 'anthropic' ? 'https://api.example.com' : 'https://api.example.com/v1');
     if (e.target.id === 'bk-keys') return void ($('#bk-dl', root).href = '/api/backup' + (e.target.checked ? '?keys=1' : ''));
     if (e.target.id === 'bk-file') return restoreFromFile(e.target);
     if (e.target.id === 'discordRpc' || e.target.id === 'discordStats') return saveDiscord();
@@ -100,11 +100,71 @@ ${hubCard(s)}
   });
 }
 
+// ───────── нейросеть ─────────
+// Провайдер из списка (DeepSeek, ChatGPT, Claude, Gemini) или свой: адрес, формат (OpenAI или Anthropic), ключ и любая модель.
+function aiCard(s, pid) {
+  const ai = s.ai || {}, list = ai.providers || [];
+  const p = list.find((x) => x.id === pid) || list[0] || { id: 'deepseek', name: 'DeepSeek', keyField: 'deepseekKey', model: 'deepseek-chat', ph: 'sk-…' };
+  const custom = p.id === 'custom', set = s.has[p.keyField], active = (s.aiProvider || 'deepseek') === p.id;
+  const model = (s.aiModels || {})[p.id] || '';
+  const fmt = s.aiFormat === 'anthropic' ? 'anthropic' : 'openai';
+  return `<h2>Нейросеть: сообщения и тексты сайта</h2>
+<p class="hint">ИИ пишет сообщение под конкретное заведение и тексты для демо-сайта. Без нейросети работают шаблонные тексты. Можно выбрать DeepSeek, ChatGPT, Claude, Gemini или подключить любой свой сервис: вставьте его адрес, ключ и название модели.</p>
+<div class="field"><label for="aiProvider">Нейросеть</label><select class="sel" id="aiProvider">${list.map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}${x.id === (s.aiProvider || 'deepseek') ? ' (сейчас работает)' : s.has[x.keyField] ? ' (ключ есть)' : ''}</option>`).join('')}</select></div>
+${custom ? `<div class="row2"><div class="field"><label for="aiUrl">Адрес (base_url)</label><input class="inp mono" id="aiUrl" autocomplete="off" value="${esc(s.aiUrl || '')}" placeholder="${fmt === 'anthropic' ? 'https://api.example.com' : 'https://api.example.com/v1'}"></div>
+<div class="field"><label for="aiFormat">Формат запросов</label><select class="sel" id="aiFormat"><option value="openai" ${fmt === 'openai' ? 'selected' : ''}>OpenAI-совместимый (/v1/chat/completions)</option><option value="anthropic" ${fmt === 'anthropic' ? 'selected' : ''}>Anthropic-совместимый (/v1/messages)</option></select></div></div>
+<p class="hint">Адрес копируйте из кабинета сервиса: для OpenAI-формата обычно с /v1 на конце, для Anthropic-формата без него. Подойдёт и локальная модель (Ollama, LM Studio): там ключ можно не вводить.</p>` : ''}
+<div class="field"><label for="aiKey">Ключ API${p.keyUrl ? ` · <a href="${p.keyUrl}" target="_blank" rel="noopener">где взять ключ</a>` : ''}</label><div class="key-row"><input class="inp" id="aiKey" type="password" autocomplete="off" placeholder="${set ? s.masked[p.keyField] + ' (сохранён)' : esc(p.ph || 'Вставьте ключ')}">${set ? `<button class="btn ghost danger" data-act="clear" data-k="${p.keyField}" title="Удалить ключ">${icon('trash')}</button>` : ''}</div></div>
+<div class="field"><label for="aiModel">Модель</label><div class="key-row"><input class="inp mono" id="aiModel" list="aiModelList" autocomplete="off" value="${esc(model)}" placeholder="${custom ? 'например gpt-4o-mini или claude-sonnet-5-5' : 'по умолчанию ' + esc(p.model)}"><button class="btn" data-act="ai-models" title="Спросить у сервиса, какие модели есть">Список моделей</button></div><datalist id="aiModelList"></datalist>
+<p class="hint">Впишите любое название модели, как оно указано у сервиса.${custom ? '' : ' Пусто: ' + esc(p.model) + '.'}</p></div>
+<div class="row"><button class="btn" data-act="ai-test">Проверить</button><button class="btn pri" data-act="ai-save">${active ? 'Сохранить' : 'Сохранить и включить'}</button></div>
+<div class="res" id="ai-res"></div>`;
+}
+
+function aiForm() {
+  const v = (id) => $('#' + id, root)?.value.trim() ?? '';
+  const provider = v('aiProvider');
+  const f = { provider, model: v('aiModel'), key: v('aiKey') };
+  if (provider === 'custom') { f.url = v('aiUrl'); f.format = v('aiFormat'); }
+  return f;
+}
+
+async function aiAction(act, btn) {
+  const f = aiForm(), out = $('#ai-res', root);
+  const p = (state.settings.ai?.providers || []).find((x) => x.id === f.provider);
+  if (f.provider === 'custom' && !f.url) { out.className = 'res err'; out.textContent = 'Вставьте адрес сервиса'; return; }
+  if (act === 'ai-models') {
+    out.className = 'res'; out.textContent = 'Спрашиваю список моделей…';
+    const r = await api('/api/ai/models', { body: f });
+    if (!r.ok) { out.className = 'res err'; out.textContent = 'Список не получен: ' + r.message + '. Название модели можно вписать вручную.'; return; }
+    $('#aiModelList', root).innerHTML = r.models.map((m) => `<option value="${esc(m)}">`).join('');
+    out.className = 'res ok';
+    out.textContent = r.models.length ? `Моделей: ${r.models.length}. Нажмите на поле «Модель», чтобы выбрать: ${r.models.slice(0, 6).join(', ')}${r.models.length > 6 ? '…' : ''}` : 'Сервис не вернул ни одной модели, впишите название вручную';
+    $('#aiModel', root).focus();
+    return;
+  }
+  if (act === 'ai-test') {
+    out.className = 'res'; out.textContent = 'Проверяю…';
+    btn.disabled = true;
+    const r = await api('/api/test/ai', { body: f }).finally(() => (btn.disabled = false));
+    out.className = 'res ' + (r.ok ? 'ok' : 'err');
+    out.textContent = r.ok ? `Работает: ${r.name}, модель ${r.model}, ответ «${r.reply}»` : r.message;
+    return;
+  }
+  const body = { aiProvider: f.provider, aiModels: { [f.provider]: f.model } };
+  if (f.provider === 'custom') { body.aiUrl = f.url; body.aiFormat = f.format; if (!f.model) { out.className = 'res err'; out.textContent = 'Впишите название модели'; return; } }
+  if (f.key && p) body[p.keyField] = f.key;
+  await api('/api/settings', { method: 'PUT', body });
+  toast(`Сохранено: тексты пишет ${p?.name || 'нейросеть'}`);
+  await refresh();
+}
+
 async function onClick(e) {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const act = b.dataset.act, k = b.dataset.k;
   try {
+    if (act === 'ai-test' || act === 'ai-save' || act === 'ai-models') return await aiAction(act, b);
     if (act === 'test') {
       const out = $('#' + k + '-res', root);
       out.className = 'res';
@@ -127,9 +187,8 @@ async function onClick(e) {
       const body = { browser: v('browser'), senderName: v('senderName').trim(), senderContact: v('senderContact').trim(), priceFrom: v('priceFrom'), priceSupport: v('priceSupport'), showRibbon: $('#showRibbon', root).checked, linkFirst: $('#linkFirst', root).checked, shortMsg: $('#shortMsg', root).checked, caseWork: v('caseWork').trim().slice(0, 200), caseUrl: v('caseUrl').trim().slice(0, 300), dgisTier: v('dgisTier'),
         autoPublish: $('#autoPublish', root).checked, followupDays: v('followupDays'), followupMax: v('followupMax'),
         bizName: v('bizName').trim(), bizStatus: v('bizStatus'), bizInn: v('bizInn').trim(), bizCity: v('bizCity').trim(), bizBank: v('bizBank').trim(), prepayPercent: v('prepayPercent'), devDays: v('devDays') };
-      const key = $('#dgisKey', root).value.trim(), ds = $('#deepseekKey', root).value.trim(), vt = $('#vercelToken', root).value.trim();
+      const key = $('#dgisKey', root).value.trim(), vt = $('#vercelToken', root).value.trim();
       if (key) body.dgisKey = key;
-      if (ds) body.deepseekKey = ds;
       if (vt) body.vercelToken = vt;
       await api('/api/settings', { method: 'PUT', body });
       toast('Сохранено');

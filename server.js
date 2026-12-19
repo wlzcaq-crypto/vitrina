@@ -6,7 +6,8 @@ import { pathToFileURL } from 'node:url';
 import * as store from './lib/store.js';
 import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts } from './lib/analyze.js';
 import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, detectKind, groupOfKind } from './lib/taxonomy.js';
-import { writeMessage, writeSiteContent, pingDeepseek, templateMessage } from './lib/ai.js';
+import { writeMessage, writeSiteContent, templateMessage } from './lib/ai.js';
+import { AI_PROVIDERS, AI_KEY_FIELDS, aiConfig, hasAi, pingAi, listModels } from './lib/aiprov.js';
 import { publishToVercel, unpublishFromVercel, pingVercel, slugify } from './lib/publish.js';
 import { buildConfig } from './lib/sitegen/content.js';
 import { renderSite } from './lib/sitegen/render.js';
@@ -85,18 +86,30 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const chainCache = new Map();
 const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg || 'Превышено время ожидания')), ms))]);
 
+// Несохранённые поля формы нейросети: проверить и загрузить модели до сохранения
+const aiOver = (b = {}) => {
+  const o = {};
+  if (b.provider) o.provider = String(b.provider);
+  if (typeof b.url === 'string' && b.url.trim()) o.url = b.url.trim();
+  if (b.format) o.format = b.format === 'anthropic' ? 'anthropic' : 'openai';
+  if (typeof b.model === 'string' && b.model.trim()) o.model = b.model.trim();
+  if (typeof b.key === 'string' && b.key.trim()) o.key = b.key.trim();
+  return o;
+};
+
 function publicSettings() {
   const s = store.settings();
   const mask = (v) => (v ? '•••• ' + v.slice(-4) : '');
   return {
     ...s,
     dgisKey: '',
-    deepseekKey: '',
+    ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, ''])),
     vercelToken: '',
     tgToken: '',
     hubSecret: '',
-    has: { dgisKey: !!s.dgisKey, deepseekKey: !!s.deepseekKey, vercelToken: !!s.vercelToken, tgToken: !!s.tgToken, hub: !!(s.hubUrl && s.hubSecret) },
-    masked: { dgisKey: mask(s.dgisKey), deepseekKey: mask(s.deepseekKey), vercelToken: mask(s.vercelToken), tgToken: mask(s.tgToken) },
+    has: { dgisKey: !!s.dgisKey, ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, !!s[k]])), ai: hasAi(s), vercelToken: !!s.vercelToken, tgToken: !!s.tgToken, hub: !!(s.hubUrl && s.hubSecret) },
+    masked: { dgisKey: mask(s.dgisKey), ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, mask(s[k])])), vercelToken: mask(s.vercelToken), tgToken: mask(s.tgToken) },
+    ai: { ...(({ key, ...c }) => c)(aiConfig(s)), providers: AI_PROVIDERS.map(({ id, name, keyField, format, url, model, keyUrl, ph }) => ({ id, name, keyField, format, url, model, keyUrl, ph })) },
   };
 }
 
@@ -880,7 +893,7 @@ async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
   const s = store.settings();
   const cfg = buildConfig(decorate(lead), s);
   let aiError = null;
-  if (ai && s.deepseekKey) {
+  if (ai && hasAi(s)) {
     try {
       const extra = await writeSiteContent(decorate(lead), s, cfg);
       if (extra) {
@@ -940,8 +953,18 @@ async function api(req, res, url) {
   if (p === '/api/settings' && m === 'PUT') {
     const b = await readBody(req);
     const patch = { ...b };
-    for (const k of ['dgisKey', 'deepseekKey', 'vercelToken', 'tgToken']) if (!patch[k]) delete patch[k]; // пустое поле не затирает ключ
-    if (Array.isArray(b.clear)) for (const k of b.clear) if (['dgisKey', 'deepseekKey', 'vercelToken', 'tgToken'].includes(k)) patch[k] = '';
+    const KEYS = ['dgisKey', ...AI_KEY_FIELDS, 'vercelToken', 'tgToken'];
+    for (const k of KEYS) if (!patch[k]) delete patch[k]; // пустое поле не затирает ключ
+    for (const k of AI_KEY_FIELDS) if (patch[k]) patch[k] = String(patch[k]).trim();
+    if (Array.isArray(b.clear)) for (const k of b.clear) if (KEYS.includes(k)) patch[k] = '';
+    if ('aiProvider' in patch && !AI_PROVIDERS.some((x) => x.id === patch.aiProvider)) delete patch.aiProvider;
+    if ('aiFormat' in patch) patch.aiFormat = patch.aiFormat === 'anthropic' ? 'anthropic' : 'openai';
+    if ('aiUrl' in patch) patch.aiUrl = String(patch.aiUrl || '').trim().slice(0, 300);
+    if ('aiModels' in patch) {
+      const cur = { ...(store.settings().aiModels || {}) };
+      for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
+      patch.aiModels = cur;
+    }
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
@@ -989,14 +1012,22 @@ async function api(req, res, url) {
       return json(res, 200, { ok: false, message: e.message });
     }
   }
-  if (p === '/api/test/deepseek' && m === 'POST') {
+  // Проверка нейросети. Можно передать несохранённые provider/url/format/model/key: проверится то, что введено в форме
+  if ((p === '/api/test/ai' || p === '/api/test/deepseek') && m === 'POST') {
     try {
       const b = await readBody(req);
-      const key = b.key || store.settings().deepseekKey;
-      if (!key) throw new Error('Ключ не указан');
-      return json(res, 200, await pingDeepseek(key));
+      const over = p === '/api/test/deepseek' ? { provider: 'deepseek', key: b.key } : aiOver(b);
+      return json(res, 200, await pingAi(store.settings(), over));
     } catch (e) {
       return json(res, 200, { ok: false, message: e.message });
+    }
+  }
+  if (p === '/api/ai/models' && m === 'POST') {
+    try {
+      const b = await readBody(req);
+      return json(res, 200, { ok: true, models: await listModels(store.settings(), aiOver(b)) });
+    } catch (e) {
+      return json(res, 200, { ok: false, message: e.message, models: [] });
     }
   }
   // Сборщик заявок и Telegram-бот в вашем Vercel

@@ -45,7 +45,7 @@
 - 61 сочетание палитр и шрифтов, стиль подбирается под характер заведения.
 - Нарисованный предмет ниши, блоки разного размера, анимации и свечение.
 - Форма записи в WhatsApp или Telegram (раздел → услуга → мастер), корзина для кафе и пекарен.
-- Тексты от лица владельца с конкретными цифрами (через DeepSeek, без ключа работают шаблоны).
+- Тексты от лица владельца с конкретными цифрами (через нейросеть: DeepSeek, ChatGPT, Claude, Gemini или любой свой сервис по адресу и ключу; без ключа работают шаблоны).
 - Публикация в один клик на бесплатный Vercel, видео-превью сайта 60 fps.
 
 <div align="center"><img src="docs/screens/sites.jpg" alt="Варианты оформления демо-сайтов под разные ниши" width="900"></div>
@@ -87,7 +87,7 @@
 
 | Что | Зачем | Где взять |
 |---|---|---|
-| DeepSeek | ИИ пишет сообщения и тексты сайта под заведение | [platform.deepseek.com](https://platform.deepseek.com/) |
+| Нейросеть: DeepSeek, ChatGPT, Claude, Gemini или свой провайдер (адрес OpenAI- или Anthropic-формата, ключ, любая модель) | ИИ пишет сообщения и тексты сайта под заведение | [platform.deepseek.com](https://platform.deepseek.com/), [platform.openai.com](https://platform.openai.com/api-keys), [platform.claude.com](https://platform.claude.com/), [aistudio.google.com](https://aistudio.google.com/apikey) |
 | Vercel | публикация демо-сайтов по ссылке | [vercel.com/account/tokens](https://vercel.com/account/tokens), бесплатный план Hobby |
 | 2ГИС API | поиск через официальный API 2ГИС | [platform.2gis.ru](https://platform.2gis.ru/) |
 | Telegram-бот | уведомления о заявках с демо-сайтов | [@BotFather](https://t.me/BotFather) |
