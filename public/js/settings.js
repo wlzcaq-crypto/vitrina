@@ -71,6 +71,10 @@ ${hubCard(s)}
 <label class="tog"><input type="checkbox" id="discordRpc" ${s.discordRpc !== false ? 'checked' : ''}><span class="sw"></span>Показывать статус в Discord</label>
 <label class="tog"><input type="checkbox" id="discordStats" ${s.discordStats !== false ? 'checked' : ''}><span class="sw"></span>Показывать цифры: сколько заведений в воронке, демо, ответов и сделок (без названий)</label></section>
 
+<section class="set-card"><h2>Режим для TikTok</h2>
+<p class="hint">В «Статистике» появится кнопка «TikTok». В этом режиме вы сами вписываете цифры: заведения, сообщения, ответы, сделки, деньги, ниши, и страница красиво показывает их для записи видео, с «набегающими» числами и кадром без лишних кнопок. Настоящая база не меняется, Discord и Telegram продолжают показывать настоящие цифры.</p>
+<label class="tog"><input type="checkbox" id="tiktokMode" ${s.tiktokMode ? 'checked' : ''}><span class="sw"></span>Показывать кнопку «TikTok» в статистике</label></section>
+
 <section class="set-card"><h2>Excel и резервная копия</h2>
 <p class="hint">Таблица Excel со всеми заведениями: контакты, статусы, касания, оплаты. Копия базы сама сохраняется раз в сутки в папку data\\backups рядом с программой, там лежат последние 20.</p>
 <div class="row"><a class="btn" href="/api/export.xlsx" download>${icon('download')}Скачать Excel</a><a class="btn" id="bk-dl" href="/api/backup" download>${icon('download')}Скачать копию базы</a><button class="btn" data-act="bk-now">${icon('check')}Сделать копию сейчас</button></div>
@@ -94,6 +98,16 @@ ${hubCard(s)}
     if (e.target.id === 'bk-keys') return void ($('#bk-dl', root).href = '/api/backup' + (e.target.checked ? '?keys=1' : ''));
     if (e.target.id === 'bk-file') return restoreFromFile(e.target);
     if (e.target.id === 'discordRpc' || e.target.id === 'discordStats') return saveDiscord();
+    if (e.target.id === 'tiktokMode') {
+      try {
+        await api('/api/settings', { method: 'PUT', body: { tiktokMode: e.target.checked } });
+        state.settings.tiktokMode = e.target.checked;
+        toast(e.target.checked ? 'Кнопка «TikTok» появилась в статистике' : 'Кнопка «TikTok» скрыта');
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+      return;
+    }
     if (e.target.id !== 'browser') return;
     try {
       const r = await api('/api/settings', { method: 'PUT', body: { browser: e.target.value } });
