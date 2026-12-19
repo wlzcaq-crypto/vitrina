@@ -85,12 +85,49 @@ function render() {
   d.innerHTML = `
 <div class="dr-h"><div class="top"><h2>${esc(l.name)}</h2>${meter(l.potential)}<button class="ibtn" data-act="close" aria-label="Закрыть">${icon('x', 18)}</button></div>
 <div class="lead-meta"><span>${esc((l.rubrics || [])[0] || state.kinds[l.kind] || '')}</span>${l.rating ? `<span class="r">${icon('star', 12)}<span class="mono">${String(l.rating).replace('.', ',')}</span></span><span class="mono">${l.reviews} ${plural(l.reviews, 'отзыв', 'отзыва', 'отзывов')}</span>` : ''}${l.city ? `<span>${esc(l.city)}</span>` : ''}</div></div>
-<div class="dr-tabs ${tabAnim ? 'anim' : ''}" role="tablist">${[['overview', 'Обзор'], ['contacts', 'Контакты'], ['msg', 'Сообщение'], ['deal', 'Сделка']].map(([k, n]) => `<button data-act="tab" data-v="${k}" class="${tab === k ? 'on' : ''}">${n}${k === 'msg' && l.followupAt && l.followupAt <= Date.now() ? '<i class="tab-dot" title="Пора напомнить"></i>' : ''}</button>`).join('')}</div>
-<div class="dr-b ${tabAnim ? 'tab-in' : ''}">${tab === 'overview' ? overview(l) : tab === 'contacts' ? contacts(l) : tab === 'deal' ? deal(l) : message(l)}</div>
+<div class="dr-tabs ${tabAnim ? 'anim' : ''}" role="tablist">${[['overview', 'Обзор'], ['contacts', 'Контакты'], ['msg', 'Сообщение'], ['call', 'Звонок'], ['deal', 'Сделка']].map(([k, n]) => `<button data-act="tab" data-v="${k}" class="${tab === k ? 'on' : ''}">${n}${k === 'msg' && l.followupAt && l.followupAt <= Date.now() ? '<i class="tab-dot" title="Пора напомнить"></i>' : ''}</button>`).join('')}</div>
+<div class="dr-b ${tabAnim ? 'tab-in' : ''}">${tab === 'overview' ? overview(l) : tab === 'contacts' ? contacts(l) : tab === 'deal' ? deal(l) : tab === 'call' ? callTab(l) : message(l)}</div>
 <div class="dr-f">${footer(l)}</div>`;
+  d.querySelectorAll('.msg-ta, .obj-ta').forEach(fitText);
   $('.dr-b', d).scrollTop = tabAnim ? 0 : keepScroll;
   tabAnim = false;
   if (tab === 'overview' && !insights.has(insKey(l))) loadInsights(l);
+  if (tab === 'call' && !calls.has(callKey(l))) loadCall(l);
+}
+
+// Поле с текстом растёт под сообщение: абзацы видно целиком, без прокрутки внутри
+function fitText(ta) {
+  if (!ta || ta.disabled) return;
+  ta.style.height = 'auto';
+  ta.style.height = Math.min(ta.scrollHeight + 4, 900) + 'px';
+}
+document.addEventListener('input', (e) => e.target.matches?.('.drawer .msg-ta, .drawer .obj-ta') && fitText(e.target));
+
+// ───────── скрипт звонка (lib/callscript.js): собирается на сервере под это заведение ─────────
+const calls = new Map();
+const callKey = (l) => [l.id, l.site?.checkedAt || 0, l.mobileAt || l.site?.mobileAt || 0, l.demo?.slug || '', l.demo?.publishedUrl || '', (l.goods || []).length, l.reviewsReadAt || 0, l.contacts?.whatsapp || '', state.settings.senderName || ''].join(':');
+async function loadCall(l) {
+  const k = callKey(l), lid = l.id;
+  calls.set(k, null);
+  try {
+    calls.set(k, await api(`/api/leads/${lid}/call`));
+  } catch (e) {
+    calls.set(k, { error: e.message || 'Не получилось собрать скрипт' });
+  }
+  if (id === lid && tab === 'call') render();
+}
+function callTab(l) {
+  const c = calls.get(callKey(l));
+  if (!c) return '<div class="sect"><p class="muted small">Собираю скрипт под это заведение…</p></div>';
+  if (c.error) return `<div class="sect"><p class="bad small">${esc(c.error)}</p><div><button class="btn sm" data-act="call-reload">${icon('refresh', 14)}Ещё раз</button></div></div>`;
+  const fact = (f) => `<dt>${esc(f.k)}</dt><dd>${f.items ? `<ul class="issues">${f.items.map((x) => `<li class="${x.kind ? 'k-' + x.kind : ''}"><span>${esc(x.t)}</span></li>`).join('')}</ul>` : f.tel ? `<a href="tel:+${esc(String(f.tel).replace(/\D/g, ''))}">${esc(f.v)}</a>` : /^https?:/.test(f.v) ? `<a href="${esc(f.v)}" target="_blank" rel="noopener">${esc(f.v)}</a>` : esc(f.v)}</dd>`;
+  return `
+<div class="sect"><div class="call-goal">${icon('phone', 16)}<div><b>Цель звонка</b><p>${esc(c.goal)}</p></div></div>
+<div class="row"><button class="btn sm" data-act="call-copy">${icon('copy', 14)}Копировать скрипт</button><button class="btn sm ghost" data-act="call-reload" title="Собрать заново, например после проверки сайта">${icon('refresh', 14)}Обновить</button></div></div>
+<div class="sect"><h3>Перед звонком</h3><dl class="kv">${c.facts.map(fact).join('')}</dl></div>
+${c.sections.map((x, i) => `<div class="sect call-s"><div class="call-h"><span class="call-n mono">${i + 1}</span><h3>${esc(x.title)}</h3></div>
+<div class="call-say">${x.say.map((t) => `<p>${esc(t)}</p>`).join('')}</div>${x.tips.map((t) => `<p class="call-tip">${icon('info', 14)}<span>${esc(t)}</span></p>`).join('')}</div>`).join('')}
+<div class="sect"><h3>Если возражают</h3><div class="call-obj">${c.objections.map((o) => `<details><summary>«${esc(o.q)}»</summary><p>${esc(o.a)}</p></details>`).join('')}</div></div>`;
 }
 
 // Слабые места из отзывов и конкуренты рядом: оба попадают в текст сообщения
@@ -177,7 +214,7 @@ ${linksMaps ? `<div class="row">${linksMaps}</div>` : ''}</div>
 ${c.website ? `<div class="sect"><div class="sect-h"><h3>Сайт</h3><span class="grow"></span><button class="btn sm" data-act="audit" ${busy3 ? 'disabled' : ''} title="PDF «что не так с вашим сайтом» со скриншотами: можно приложить к сообщению">${icon(busy3 === 'audit' ? 'refresh' : 'file', 14)}${busy3 === 'audit' ? 'Готовлю аудит…' : 'Аудит в PDF'}</button><button class="btn sm" data-act="analyze" ${busy2 ? 'disabled' : ''}>${icon('refresh', 14)}${s ? 'Проверить заново' : 'Проверить сайт'}</button></div>
 ${audits[l.id] || l.auditAt ? `<div class="link-line"><span>${icon('file', 14)} Аудит от ${fmtDate(l.auditAt || Date.now())}</span><a class="btn sm ghost" href="${esc(audits[l.id] || `/demo/_docs/audit-${l.id}.pdf`)}" target="_blank" rel="noopener">Открыть PDF</a></div>` : ''}<div class="box">
 <a href="${esc(channelHref('website', c))}" target="_blank" rel="noopener" class="row link">${esc(hostOf(c.website))}${icon('ext', 14)}</a>
-${s ? `<div class="score"><div class="big ${s.status === 'ok' ? 'good' : s.status === 'unknown' ? '' : 'bad'}">${s.status === 'unknown' ? '?' : s.score}</div><div class="muted small">${s.status === 'dead' ? 'Сайт недоступен' : s.status === 'unknown' ? 'Проверить не удалось' : s.status === 'bad' ? 'Плохой сайт: чем больше число, тем хуже' : 'Сайт в порядке'}${s.timeMs ? ` · ответ ${(s.timeMs / 1000).toFixed(1)} с` : ''}</div></div>${s.issues?.length ? `<ul class="issues">${s.issues.map((i) => `<li>${esc(i.t)}</li>`).join('')}</ul>` : ''}` : ''}</div></div>` : ''}
+${s ? `<div class="score"><div class="big ${s.status === 'ok' ? 'good' : s.status === 'unknown' ? '' : 'bad'}">${s.status === 'unknown' ? '?' : s.score}</div><div class="muted small">${s.status === 'dead' ? 'Сайт недоступен' : s.status === 'unknown' ? 'Проверить не удалось' : s.status === 'bad' ? 'Плохой сайт: чем больше число, тем хуже' : 'Сайт в порядке'}${s.timeMs ? ` · ответ ${(s.timeMs / 1000).toFixed(1)} с` : ''}</div></div>${issuesList(s.issues)}` : ''}</div></div>` : ''}
 ${c.website ? mobileBlock(l) : ''}
 
 <div class="sect"><div class="sect-h"><h3>Товары, цены и фото</h3><span class="grow"></span><button class="btn sm" data-act="enrich" ${busy ? 'disabled' : ''}>${icon(busy ? 'refresh' : 'download', 14)}${busy ? 'Загружаю…' : 'Подтянуть товары и фото с карт'}</button></div>
@@ -197,6 +234,19 @@ ${(l.features || []).length ? `<dt>Особенности</dt><dd>${esc(l.featur
 <div class="sect"><h3>Доводы для сообщения</h3>${insightsBlock(l)}</div>
 <div class="sect"><h3>Демо-сайт</h3>${demoBlock(l)}</div>
 <div class="sect"><h3>Заметки</h3><textarea class="txt" id="dr-notes" placeholder="О чём договорились, когда написать снова">${esc(l.notes || '')}</textarea></div>`;
+}
+
+// Проблемы сайта по группам: что ломает работу, уязвимости, остальное
+const ISSUE_GROUPS = [['err', 'Ошибки, которые мешают работе'], ['sec', 'Уязвимости и безопасность'], ['', 'Что ещё не так']];
+function issuesList(list = []) {
+  const items = (list || []).filter((i) => i?.t);
+  if (!items.length) return '';
+  const li = (i) => `<li class="${i.k ? 'k-' + i.k : ''}"><span>${esc(i.t)}${i.why ? `<small class="muted">${esc(i.why)}</small>` : ''}</span></li>`;
+  if (!items.some((i) => i.k)) return `<ul class="issues">${items.map(li).join('')}</ul>`;
+  return ISSUE_GROUPS.map(([k, n]) => {
+    const g = items.filter((i) => (i.k || '') === k);
+    return g.length ? `<div class="iss-g"><span class="ins-h">${n}</span><ul class="issues">${g.map(li).join('')}</ul></div>` : '';
+  }).join('');
 }
 
 function demoBlock(l) {
@@ -282,6 +332,7 @@ function rerenderObj(l) {
   const box = document.querySelector('.drawer .sect.obj');
   if (!box) return;
   box.outerHTML = objectionsBlock(l);
+  fitText(document.querySelector('#obj-text'));
   document.querySelector('#obj-text')?.focus();
 }
 
@@ -509,6 +560,8 @@ async function onClick(e) {
         return loadMessage(variant !== 'followup' && state.settings.has.ai && msg[id]?.ai);
       }
       case 'copy-msg': return copyText(curText());
+      case 'call-copy': return copyText(calls.get(callKey(l))?.text || '');
+      case 'call-reload': calls.delete(callKey(l)); return render();
       case 'obj': objSel = objSel === v ? '' : v; return rerenderObj(l);
       case 'obj-copy': return copyText($('#obj-text')?.value || '');
       case 'obj-wa': window.open(`https://wa.me/${l.contacts.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent($('#obj-text')?.value || '')}`, '_blank'); return;
