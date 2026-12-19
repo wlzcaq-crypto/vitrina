@@ -171,9 +171,12 @@ body.tt-rec .side, body.tt-rec .tt-panel, body.tt-rec .tt-hide-rec, body.tt-rec 
 .inq pre { margin: 4px 0 0; white-space: pre-wrap; font: 400 13px/20px var(--sans); color: var(--t1); }
 .ev svg { flex: none; width: 12px; height: 12px; }
 /* видео-превью демо */
-.phone-shot.vid { padding-top: 12px; border-top: 1px solid var(--line); margin-top: 4px; }
+.phone-shot.vid { flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--line); margin-top: 4px; }
 video.ps-img { display: block; aspect-ratio: 390 / 844; object-fit: cover; background: #000; }
 .ps-img.rec { aspect-ratio: 390 / 844; display: grid; place-items: center; background: var(--raised); }
+.vids { display: flex; gap: 8px; align-items: center; flex: none; }
+.vids:empty { display: none; }
+video.ps-img.v-desk, .ps-img.rec.v-desk { width: 132px; aspect-ratio: 16 / 9; }
 .ps-img.rec i { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 12px var(--bad); animation: evpulse 1s var(--ease) infinite; }
 /* доводы: жалобы из отзывов и конкуренты рядом */
 .ins-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -195,3 +198,22 @@ button.phone-copy:focus-visible { outline: 2px solid currentColor; outline-offse
 .chlist button.phone-copy { display: block; margin-left: auto; white-space: nowrap; }
 .chlist button.phone-copy:hover { text-decoration: underline; }
 
+/* «Демо всем»: окно настроек и плашка с ходом работы */
+.bd-opts { display: grid; gap: 10px; margin: 4px 0 8px; }
+.bd-box { position: fixed; right: 20px; bottom: 20px; z-index: 85; width: 340px; max-width: calc(100vw - 40px); display: grid; gap: 8px; padding: 14px 16px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line-2); box-shadow: 0 12px 32px rgba(0,0,0,.45); animation: rise .25s var(--ease); }
+.bd-box .bd-h { display: flex; align-items: center; gap: 8px; }
+.bd-box .bd-h b { font-weight: 500; }
+.bd-box p { margin: 0; line-height: 18px; overflow-wrap: anywhere; }
+.bd-bar { height: 4px; border-radius: 4px; background: var(--line-2); overflow: hidden; }
+.bd-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s var(--ease); }
+.bd-box summary { cursor: pointer; color: var(--t3); }
+.bd-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; max-height: 220px; overflow: auto; }
+.bd-list li { display: grid; grid-template-columns: 14px 1fr; column-gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 16px; }
+.bd-list li:hover { background: var(--line); }
+.bd-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-list li small { grid-column: 2; color: var(--t3); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-list .bd-ok svg { color: var(--good); }
+.bd-list .bd-err svg { color: var(--bad); }
+.bd-list .bd-skip svg, .bd-list .bd-wait svg { color: var(--t3); }
+.bd-list .bd-work svg { color: var(--accent); animation: bdspin 1s linear infinite; }
+@keyframes bdspin { to { transform: rotate(360deg); } }

@@ -211,15 +211,20 @@ ${l.demo.publishedUrl ? `<div class="link-line"><span>${esc(l.demo.publishedUrl)
 ${videoBlock(l)}</div>`;
 }
 
-// Видео-превью: прокрутка сайта на телефоне, 60 кадров в секунду
+// Видео демо: прокрутка сайта на телефоне и на компьютере, 60 кадров в секунду, с остановками на каждом блоке
+const fileName = (l, tail) => `${(l.name || 'demo').replace(/[\\/:*?"<>|]+/g, ' ').trim()} - ${tail}.mp4`;
+const mbOf = (i) => (i?.size ? (i.size / 1048576).toFixed(1).replace('.', ',') + ' МБ' : '');
 function videoBlock(l) {
-  const v = l.demo.videoAt ? `/demo/${l.demo.slug}/preview.mp4?t=${l.demo.videoAt}` : '';
-  const info = l.demo.videoInfo || {};
-  const mb = info.size ? (info.size / 1048576).toFixed(1).replace('.', ',') + ' МБ' : '';
+  const vp = l.demo.videoAt ? `/demo/${l.demo.slug}/preview.mp4?t=${l.demo.videoAt}` : '';
+  const vd = l.demo.videoDeskAt ? `/demo/${l.demo.slug}/preview-desktop.mp4?t=${l.demo.videoDeskAt}` : '';
+  const ip = l.demo.videoInfo || {}, id = l.demo.videoDeskInfo || {};
   const rec = busy3 === 'video';
-  return `<div class="phone-shot vid">${v && !rec ? `<video class="ps-img" src="${esc(v)}" muted loop autoplay playsinline></video>` : rec ? '<div class="ps-img rec"><i></i></div>' : ''}
-<div class="ps-t"><b>Видео для мессенджера</b><p class="muted small">${rec ? 'Записываю прокрутку сайта на телефоне, 60 кадров в секунду. Это до минуты.' : v ? `Готово: ${Math.round(info.seconds || 0)} с, 60 fps${mb ? ', ' + mb : ''}. Скачайте и отправьте вместе со ссылкой.` : 'Сайт плавно прокручивается на экране телефона, 60 кадров в секунду. Видео в чате замечают чаще, чем ссылку.'}</p>
-<div class="row"><button class="btn sm" data-act="video" ${busy3 ? 'disabled' : ''}>${icon(rec ? 'refresh' : 'play', 14)}${rec ? 'Записываю…' : v ? 'Записать заново' : 'Записать видео'}</button>${v && !rec ? `<a class="btn sm" href="${esc(v)}" download="${esc((l.name || 'demo').replace(/[\\/:*?"<>|]+/g, ' ').trim())} - демо.mp4">${icon('download', 14)}Скачать</a><button class="btn sm ghost" data-act="reveal-video" title="Открыть папку с файлом, чтобы перетащить его в чат">${icon('file', 14)}В папке</button>` : ''}</div></div></div>`;
+  const any = vp || vd;
+  const done = [vp && `телефон ${Math.round(ip.seconds || 0)} с${mbOf(ip) ? ', ' + mbOf(ip) : ''}`, vd && `компьютер ${Math.round(id.seconds || 0)} с${mbOf(id) ? ', ' + mbOf(id) : ''}`].filter(Boolean).join('; ');
+  const thumb = (src, cls) => (rec ? `<div class="ps-img rec ${cls}"><i></i></div>` : src ? `<video class="ps-img ${cls}" src="${esc(src)}" muted loop autoplay playsinline></video>` : '');
+  return `<div class="phone-shot vid"><div class="vids">${thumb(vp, 'v-phone')}${thumb(vd, 'v-desk')}</div>
+<div class="ps-t"><b>Видео сайта: телефон и компьютер</b><p class="muted small" id="vid-prog">${rec ? 'Записываю: сначала телефон, потом компьютер. Сайт листается не спеша и стоит на каждом блоке, пока доиграют анимации. Это несколько минут.' : any ? `Готово: ${done}. 60 fps. Скачайте и отправьте вместе со ссылкой.` : 'Сразу два видео: вертикальное с телефона и широкое с компьютера. Сайт листается не спеша, на каждом блоке пауза, чтобы были видны анимации и услуги.'}</p>
+<div class="row"><button class="btn sm" data-act="video" ${busy3 ? 'disabled' : ''}>${icon(rec ? 'refresh' : 'play', 14)}${rec ? 'Записываю…' : any ? 'Записать заново' : 'Записать видео'}</button>${!rec && vp ? `<a class="btn sm" href="${esc(vp)}" download="${esc(fileName(l, 'демо телефон'))}">${icon('download', 14)}Телефон</a>` : ''}${!rec && vd ? `<a class="btn sm" href="${esc(vd)}" download="${esc(fileName(l, 'демо компьютер'))}">${icon('download', 14)}Компьютер</a>` : ''}${!rec && any ? `<button class="btn sm ghost" data-act="reveal-video" title="Открыть папку с файлами, чтобы перетащить их в чат">${icon('file', 14)}В папке</button>` : ''}</div></div></div>`;
 }
 
 // Открытия и заявки с опубликованного демо (сборщик в Vercel)
@@ -433,17 +438,27 @@ async function onClick(e) {
       }
       case 'video': {
         busy3 = 'video'; render();
+        // ход записи: какой экран и сколько процентов
+        const names = { phone: 'телефон', desktop: 'компьютер' };
+        const tick = setInterval(async () => {
+          try {
+            const st = await api(`/api/leads/${id}/demo/video`);
+            const el = document.getElementById('vid-prog');
+            if (el && st.mode) el.textContent = `Записываю ${names[st.mode] || st.mode}${st.mode === 'phone' ? ' (1 из 2)' : ' (2 из 2)'}: ${st.p || 0}%. Сайт листается не спеша, с паузой на каждом блоке.`;
+          } catch {}
+        }, 1500);
         try {
-          const out = await api(`/api/leads/${id}/demo/video`, { body: {} });
+          const out = await api(`/api/leads/${id}/demo/video`, { body: { mode: 'both' } });
           upsert(out.lead);
-          toast('Видео готово');
+          toast('Видео готовы: телефон и компьютер');
         } finally {
+          clearInterval(tick);
           busy3 = ''; render();
         }
         return;
       }
       case 'reveal-video': {
-        const r = await api(`/api/leads/${id}/demo/reveal`, { body: { file: 'video' } });
+        const r = await api(`/api/leads/${id}/demo/reveal`, { body: { file: l.demo?.videoAt ? 'video' : 'video-desktop' } });
         if (!/Windows/i.test(navigator.userAgent)) toast('Файл: ' + r.path);
         return;
       }

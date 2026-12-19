@@ -220,7 +220,7 @@ function paneDesign() {
   const pal = (p) => `<button class="pal ${t.palette === p.id ? 'on' : ''}" data-act="set" data-k="palette" data-v="${p.id}" title="${esc(p.name)}"><i style="background:${p.bg};--ac:${p.accent};--sf:${p.surface};--ink:${p.ink}"></i><span>${esc(p.name)}</span></button>`;
   const fit = templateFor(kind).id;
   return `
-<div class="b-auto"><div><b>Подобрать автоматически</b><span>Шаблон, палитра и шрифт под нишу «${esc(B.cfg.kindLabel || '')}». Нажмите ещё раз для другого сочетания.</span></div><button class="btn acc" data-act="auto">${icon('shuffle', 14)}Подобрать</button></div>
+<div class="b-auto"><div><b>Подобрать автоматически</b><span>${B.autoWhy ? esc(B.autoWhy) : `Шаблон, палитра, шрифт и цвет под это заведение: название, рубрики, описание, прайс и цены. Варианты идут от самого подходящего, нажмите ещё раз для следующего.`}</span></div><button class="btn acc" data-act="auto" ${B.autoBusy ? 'disabled' : ''}>${icon('shuffle', 14)}Подобрать</button></div>
 <div class="grp"><h3>Шаблон</h3><div class="b-tpls">${TEMPLATES.map((x) => `<button data-act="tpl" data-v="${x.id}" class="${t.layout === x.id ? 'on' : ''}" title="${esc(x.desc)}">${TPL_SVG[x.id]}<b>${esc(x.name)}</b><small>${x.id === fit ? 'для этой ниши' : esc(nicheName(x.kind))}</small></button>`).join('')}</div>
 <p class="b-hint">${esc(TEMPLATES.find((x) => x.id === t.layout)?.desc || '')}</p></div>
 <div class="grp"><h3>Палитра</h3>${own.length ? `<div class="lbl">Подходят нише</div><div class="pals">${own.map(pal).join('')}</div><div class="lbl">Другие</div>` : ''}<div class="pals">${rest.map(pal).join('')}</div>
@@ -356,8 +356,9 @@ async function onClick(e) {
       Object.assign(t, { layout, palette, font, radius: tpl.radius, button: tpl.button, accent: '' });
       return touch(true);
     }
-    case 'set': t[b.dataset.k] = v; return touch(true);
+    case 'set': t[b.dataset.k] = v; B.autoWhy = ''; return touch(true);
     case 'tpl': {
+      B.autoWhy = '';
       const tpl = TEMPLATES.find((x) => x.id === v);
       // своя палитра и шрифт шаблона, если текущие ему не подходят
       const pal = PALETTES.find((p) => p.id === t.palette);
@@ -366,7 +367,22 @@ async function onClick(e) {
       B.cfg.order = null;
       return touch(true);
     }
-    case 'auto': Object.assign(t, autoDesign(B.cfg.kind, t)); B.cfg.order = null; return touch(true);
+    case 'auto': {
+      // подбор на сервере: там все данные заведения (рубрики, прайс, описание), варианты от лучшего к худшему
+      B.autoBusy = true;
+      try {
+        const o = await api(`/api/leads/${B.id}/demo/design`, { body: { kind: B.cfg.kind, current: { layout: t.layout, palette: t.palette, font: t.font } } });
+        const { reason, index, total, score, paletteName, fontName, ...theme } = o;
+        Object.assign(t, theme);
+        B.autoWhy = `Вариант ${index + 1} из ${total}: ${paletteName}, ${fontName}.${reason ? ' ' + reason + '.' : ''}`;
+      } catch {
+        Object.assign(t, autoDesign(B.cfg.kind, t));
+        B.autoWhy = '';
+      }
+      B.autoBusy = false;
+      B.cfg.order = null;
+      return touch(true);
+    }
     case 'accent-reset': t.accent = ''; return touch(true);
     case 'list-mode': B.listMode = v === '1'; drawPane(); return;
     case 'svc-clear': if (confirm('Удалить все позиции прайса?')) { B.cfg.services = []; touch(true); } return;

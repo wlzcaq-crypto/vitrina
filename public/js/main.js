@@ -7,6 +7,7 @@ import { bindGlobalActions, closeDrawer, openDrawer } from './drawer.js';
 import { initFx, setNum, enterView } from './fx.js';
 import { initSend } from './send.js';
 import { initHubPoll } from './hubpoll.js';
+import { initBulkDemo } from './bulkdemo.js';
 import { initUpdate } from './update.js';
 import { initAssistant } from './assistant.js';
 const closeBuilder = () => import('./builder.js').then((m) => m.closeBuilder()).catch(() => {});
@@ -88,6 +89,7 @@ function route() {
   initUpdate();
   initHubPoll();
   initAssistant();
+  initBulkDemo();
   bindGlobalActions();
   on('lead', counts);
   on('leads', counts);
