@@ -3,7 +3,7 @@ import { state, upsert, emit } from './state.js';
 import { openDrawer } from './drawer.js';
 
 let onClose = null;
-function show(html, wire) {
+export function show(html, wire) {
   const r = $('#modal-root');
   if (onClose) {
     const f = onClose;

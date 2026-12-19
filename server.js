@@ -22,6 +22,7 @@ import { withBeacon } from './lib/hubsrc.js';
 import { weakPoints } from './lib/weak.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
+import { createOutreachApi, markSource, manualSource } from './lib/outreach.js';
 import { updateApi, startUpdateLoop } from './lib/updater.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
 import { startBot, stopBot, restartBot, tgbotApi, event as botEvent } from './lib/tgbot.js';
@@ -579,7 +580,8 @@ async function runSearch(req, res, body) {
         if (!cur) return;
         const extra = await withTimeout(Promise.resolve(findMessengers(sanitizeContacts(cur.contacts))), 30000).catch(() => ({}));
         const contacts = mergeContacts(cur.contacts, extra || {});
-        const upd = store.patchLead(lead.id, { contacts, messengersCheckedAt: Date.now() });
+        const contactSrc = markSource(cur, sanitizeContacts(cur.contacts), contacts, 'site');
+        const upd = store.patchLead(lead.id, { contacts, messengersCheckedAt: Date.now(), ...(contactSrc ? { contactSrc } : {}) });
         send({ type: 'update', lead: withDemoInfo(upd) });
       });
     }
@@ -904,6 +906,8 @@ async function enrichLead(lead) {
       if (contacts.phones.length > before.phones.length) report.found.push('телефон');
       report.messengers = 'ok';
       const patch = { contacts, messengersCheckedAt: Date.now() };
+      const contactSrc = markSource(cur, before, contacts, 'site');
+      if (contactSrc) patch.contactSrc = contactSrc;
       if (before.website !== contacts.website) patch.site = null;
       cur = store.patchLead(lead.id, patch);
     } catch (e) {
@@ -956,6 +960,7 @@ function writeSiteFiles(lead, config) {
 // ───────── роутер ─────────
 
 let extApi = null;
+let outreachApi = null;
 async function api(req, res, url) {
   const m = req.method;
   const p = url.pathname;
@@ -968,6 +973,8 @@ async function api(req, res, url) {
   if (p === '/api/tgbot' || p.startsWith('/api/tgbot/')) return tgbotApi(req, res, url, { json, readBody });
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
+  // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -998,7 +1005,7 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
@@ -1317,6 +1324,8 @@ async function api(req, res, url) {
       if (b.contacts) {
         const c = sanitizeContacts({ ...emptyContacts(), ...b.contacts });
         patch.contacts = c;
+        const contactSrc = manualSource(lead, sanitizeContacts(lead.contacts), c);
+        if (contactSrc) patch.contactSrc = contactSrc;
         // контакты поправил человек: теперь они известны
         patch.contactsKnown = true;
         if (c.website) patch.verification = { ...(patch.verification || lead.verification), website: null };
@@ -1450,7 +1459,7 @@ async function api(req, res, url) {
       const url =
         ch === 'wa' && c.whatsapp ? `https://wa.me/${String(c.whatsapp).replace(/\D/g, '')}?text=${t}`
         : ch === 'tg' && tgUser ? (/^\+?\d{10,}$/.test(tgUser) ? `https://t.me/+${tgUser.replace(/\D/g, '')}` : `https://t.me/${tgUser}?text=${t}`)
-        : ch === 'max' && c.max ? (/^https?:/i.test(c.max) ? c.max : 'https://max.ru/' + c.max)
+        : ch === 'max' && c.max ? (/^https?:/i.test(c.max) ? c.max : /^\+?\d{10,13}$/.test(c.max) ? 'https://web.max.ru/' : 'https://max.ru/' + c.max)
         : ch === 'vk' && c.vk ? (/^https?:/i.test(c.vk) ? c.vk : 'https://vk.com/' + c.vk)
         : '';
       if (!url) {
@@ -1660,6 +1669,7 @@ export const ready = new Promise((resolve, reject) => {
     console.log(`Витрина запущена: ${url}`);
     if (process.env.NO_OPEN !== '1' && process.platform === 'win32') exec(`start "" ${url}`);
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo }); // фоновая проверка мессенджеров по номеру
     resolve(url);
   });
 });

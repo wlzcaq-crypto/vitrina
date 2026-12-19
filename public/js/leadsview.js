@@ -222,6 +222,8 @@ ${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Ви�
     bar.innerHTML = `<b>Выбрано ${sel.size}</b><span class="sep"></span>
 <button class="btn sm" data-act="b-work">В работу</button>
 <select class="sel sm" data-f="b-status" aria-label="Сменить статус"><option value="">Сменить статус…</option>${state.statuses.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}</select>
+<button class="btn sm" data-act="b-msgr" title="Найти WhatsApp, Telegram, MAX и VK по номерам телефонов">${icon('search', 14)}Мессенджеры по номеру</button>
+<button class="btn sm" data-act="b-autosend" title="Программа сама отправит сообщения через Telegram, MAX или WhatsApp, с паузами и лимитом в день">${icon('send', 14)}Автоотправка</button>
 <button class="btn sm" data-act="b-xlsx" title="Скачать выбранные таблицей Excel">${icon('download', 14)}В Excel</button>
 <button class="btn sm" data-act="b-block" title="Больше не показывать в поиске. Заведения останутся в базе">${icon('ban', 14)}В чёрный список</button>
 <button class="btn sm danger" data-act="b-del">${icon('trash', 14)}Удалить</button>
@@ -356,6 +358,8 @@ ${demo ? `<button role="menuitem" data-act="m-demo">Удалить демо-да
           return paintSel();
         }
         case 'b-del': return deleteIds([...sel]);
+        case 'b-msgr': return (await import('./outreach.js')).bulkCheck([...sel]);
+        case 'b-autosend': return (await import('./outreach.js')).bulkSend([...sel]);
         case 'b-block': {
           const ids = [...sel];
           if (!(await confirmModal({ title: `В чёрный список: ${n(ids.length, 'заведение', 'заведения', 'заведений')}?`, text: 'В новых поисках они больше не появятся. Новые без статуса уйдут в «Отказ». Убрать из списка можно в настройках.', ok: 'В чёрный список', danger: false }))) return;
