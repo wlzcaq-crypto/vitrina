@@ -139,8 +139,11 @@ jobs:
           [ -n "$SRV" ] || SRV=$(ls desktop/src-tauri/binaries/vitrina-server-* | head -1)
           ARGS=()
           if [ "$RUNNER_OS" = macOS ]; then
-            # проверяем ровно то, что лежит в программе
-            APPB=target/release/bundle/macos/Vitrina.app
+            # проверяем ровно то, что лежит в готовом .dmg (Tauri удаляет промежуточный .app)
+            MNT=$(mktemp -d)
+            hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$(ls dist/*.dmg | head -1)" > /dev/null
+            APPB="$MNT/Vitrina.app"
+            ls "$APPB/Contents/MacOS" "$APPB/Contents/Resources" || true
             SRV="$APPB/Contents/MacOS/vitrina-server"
             RES="$APPB/Contents/Resources/server"
             if [ -f "$RES/vitrina.cjs" ]; then ARGS=("$RES/vitrina.cjs"); export VITRINA_APP_DIR="$RES" VITRINA_PACKAGED=1; echo "сервер без SEA: node + vitrina.cjs"; fi
