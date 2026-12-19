@@ -278,6 +278,11 @@ button.chip:hover{border-color:var(--line-2);color:var(--t1)}
 .set-card .hint a{color:var(--accent)}
 .key-row{display:flex;gap:8px}
 .key-row .inp{flex:1}
+.model-pick{margin-top:8px;display:grid;gap:8px}
+.model-list{display:flex;flex-wrap:wrap;gap:6px;max-height:220px;overflow:auto;padding:2px}
+.model-opt{font:12px/1.2 'IBM Plex Mono',monospace;padding:6px 10px;border-radius:8px;border:1px solid var(--line-2);background:transparent;color:inherit;cursor:pointer}
+.model-opt:hover{border-color:var(--accent,#e8a33d)}
+.model-opt.on{border-color:var(--accent,#e8a33d);color:var(--accent,#e8a33d)}
 .res{font-size:13px;line-height:20px}
 .res.ok{color:var(--good)} .res.err{color:var(--bad)}
 
