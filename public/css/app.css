@@ -216,7 +216,7 @@ button.chip:hover{border-color:var(--line-2);color:var(--t1)}
 .demo-card{display:grid;grid-template-columns:168px 1fr;gap:16px;align-items:center}
 .thumb{width:168px;height:112px;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:var(--raised);position:relative}
 .thumb iframe{position:absolute;left:0;top:0;width:1280px;height:853px;border:0;transform:scale(.13125);transform-origin:0 0;pointer-events:none;background:#fff}
-.msg-ta{min-height:224px;font-size:14px;line-height:22px}
+.msg-ta{min-height:320px;font-size:14px;line-height:22px}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .grow{flex:1;min-width:0}
 
@@ -278,6 +278,11 @@ button.chip:hover{border-color:var(--line-2);color:var(--t1)}
 .set-card .hint a{color:var(--accent)}
 .key-row{display:flex;gap:8px}
 .key-row .inp{flex:1}
+.model-pick{margin-top:8px;display:grid;gap:8px}
+.model-list{display:flex;flex-wrap:wrap;gap:6px;max-height:220px;overflow:auto;padding:2px}
+.model-opt{font:12px/1.2 'IBM Plex Mono',monospace;padding:6px 10px;border-radius:8px;border:1px solid var(--line-2);background:transparent;color:inherit;cursor:pointer}
+.model-opt:hover{border-color:var(--accent,#e8a33d)}
+.model-opt.on{border-color:var(--accent,#e8a33d);color:var(--accent,#e8a33d)}
 .res{font-size:13px;line-height:20px}
 .res.ok{color:var(--good)} .res.err{color:var(--bad)}
 
@@ -490,3 +495,40 @@ button.chip:hover{border-color:var(--line-2);color:var(--t1)}
   .empty{margin:32px auto;padding:0 16px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* закреп */
+.pinb{flex:none;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:7px;border:0;background:transparent;color:var(--t3);cursor:pointer;opacity:.55;transition:opacity .15s var(--ease),color .15s var(--ease),background-color .15s var(--ease)}
+.pinb:hover{opacity:1;color:var(--t1);background:var(--raised)}
+.pinb.on{opacity:1;color:var(--accent)}
+.pinb.on .ic{fill:currentColor;fill-opacity:.25}
+.mini .pinb{width:24px;height:24px;margin-left:auto}
+.mini .pinb + .meter{margin-left:0}
+.lead.pinned,.mini.pinned{border-color:rgba(232,163,61,.45)}
+.tbl tr.pinned td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
+.tbl .c-act .pinb{vertical-align:middle;margin-right:4px}
+.drawer .btn.ghost.on{color:var(--accent)}
+/* Проблемы сайта по группам (ошибки, уязвимости) */
+.iss-g{display:grid;gap:6px}
+.iss-g+.iss-g{margin-top:6px}
+.issues li>span{display:grid;gap:2px}
+.issues li small{font-size:12px;line-height:16px}
+.issues li.k-sec::before{background:var(--accent)}
+
+/* Скрипт звонка */
+.call-goal{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border:1px solid rgba(232,163,61,.35);border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,var(--bg));font-size:13px;line-height:20px;color:var(--t2)}
+.call-goal .ic{color:var(--accent);margin-top:2px;flex:none}
+.call-goal b{color:var(--t1)}
+.call-goal p{margin:2px 0 0}
+.call-h{display:flex;gap:10px;align-items:center}
+.call-n{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;background:var(--raised);border:1px solid var(--line-2);color:var(--t2);flex:none}
+.call-say{display:grid;gap:8px;margin-top:4px}
+.call-say p{margin:0;padding:10px 14px;border-radius:4px 12px 12px 12px;background:var(--raised);border:1px solid var(--line);font-size:14px;line-height:21px;color:var(--t1)}
+.call-tip{display:flex;gap:8px;align-items:flex-start;margin:6px 0 0;font-size:12.5px;line-height:18px;color:var(--t3)}
+.call-tip .ic{flex:none;margin-top:2px}
+.call-obj{display:grid;gap:6px}
+.call-obj details{border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.call-obj summary{cursor:pointer;padding:10px 14px;font-size:14px;color:var(--t1);list-style:none}
+.call-obj summary::-webkit-details-marker{display:none}
+.call-obj summary::after{content:"+";float:right;color:var(--t3)}
+.call-obj details[open] summary::after{content:"−"}
+.call-obj details p{margin:0;padding:0 14px 12px;font-size:13.5px;line-height:20px;color:var(--t2)}

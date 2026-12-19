@@ -16,6 +16,20 @@ const CSS = `
 .upd-ver{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--t3);background:none;border:0;padding:2px 8px;cursor:pointer;text-align:left;border-radius:6px}
 .upd-ver:hover{color:var(--t1);background:rgba(237,237,237,.04)}
 .upd-card a{color:var(--accent);font-size:12px}
+
+.hist{width:min(640px,calc(100vw - 32px))}
+.hist-h{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hist-list{display:grid;gap:14px;max-height:calc(100vh - 220px);overflow:auto;padding-right:4px}
+.hist-v{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--card);display:grid;gap:8px}
+.hist-v.cur{border-color:rgba(232,163,61,.45)}
+.hist-v.new{border-color:rgba(232,163,61,.7);background:linear-gradient(180deg,rgba(232,163,61,.10),rgba(232,163,61,.02))}
+.hist-top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.hist-top b{font:600 15px/20px var(--sans);color:var(--t1)}
+.hist-top time{font:400 12px/16px var(--mono,monospace);color:var(--t3)}
+.hist-tag{font-size:11px;line-height:16px;padding:1px 8px;border-radius:20px;background:rgba(232,163,61,.15);color:var(--accent)}
+.hist-v p{color:var(--t1);font-size:13px;line-height:19px;margin:0}
+.hist-v ul{margin:0;padding-left:18px;display:grid;gap:4px}
+.hist-v li{color:var(--t2);font-size:13px;line-height:19px}
 @keyframes updIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @media (max-width:900px){.upd{display:none}}`;
 
@@ -59,10 +73,10 @@ function render() {
       const direct = l.asset?.url ? `<a href="${esc(l.asset.url)}" target="_blank" rel="noopener">Скачать установщик через браузер</a>` : '';
       body = `${d.state === 'error' ? `<small>${esc(d.error)}</small>` : ''}<button class="btn acc sm" data-u="download">${d.state === 'error' ? 'Скачать ещё раз' : 'Скачать обновление'}</button>${d.state === 'error' ? direct : ''}`;
     }
-    card = `<div class="upd-card"><b>Вышла версия ${esc(l.version)}</b>${notes ? `<small>${notes}</small>` : ''}${body}<a href="${esc(l.url)}" target="_blank" rel="noopener">Что нового</a></div>`;
+    card = `<div class="upd-card"><b>Вышла версия ${esc(l.version)}</b>${notes ? `<small>${notes}</small>` : ''}${body}<a href="#" data-u="history">Что нового</a></div>`;
   }
   const title = st.checking ? 'Проверяю…' : st.error ? st.error : st.checkedAt ? `Проверено в ${new Date(st.checkedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}. Нажмите, чтобы проверить ещё раз` : 'Проверить обновления';
-  el.innerHTML = `${card}<button class="upd-ver" data-u="check" title="${esc(title)}">Версия ${esc(st.current)}${st.checking ? ' · проверяю…' : !st.available && st.checkedAt && !st.error ? ' · последняя' : ''}</button>`;
+  el.innerHTML = `${card}<button class="upd-ver" data-u="history" title="${esc(title)}. История обновлений">Версия ${esc(st.current)}${st.checking ? ' · проверяю…' : !st.available && st.checkedAt && !st.error ? ' · последняя' : ''} · история</button>`;
 }
 
 async function refresh() {
@@ -79,6 +93,10 @@ async function onClick(e) {
   const b = e.target.closest('[data-u]');
   if (!b) return;
   const act = b.dataset.u;
+  if (act === 'history') {
+    e.preventDefault();
+    return openHistory();
+  }
   b.disabled = true;
   try {
     if (act === 'check') {
@@ -97,6 +115,92 @@ async function onClick(e) {
   }
   render();
   refresh();
+}
+
+// ───────── история обновлений: public/changelog.md (лежит внутри программы) + новый релиз с GitHub ─────────
+
+function parseChangelog(md) {
+  const out = [];
+  let cur = null;
+  for (const raw of String(md || '').split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    const h = line.match(/^##\s+v?(\d+\.\d+\.\d+)\s*(?:[·—-]\s*(.+))?$/);
+    if (h) {
+      cur = { version: h[1], date: (h[2] || '').trim(), lines: [] };
+      out.push(cur);
+    } else if (cur && line.trim()) cur.lines.push(line.trim());
+  }
+  return out;
+}
+
+function notesHtml(lines) {
+  let html = '';
+  let inList = false;
+  for (const l of lines) {
+    const li = l.match(/^[-*•]\s+(.*)$/);
+    if (li && !inList) (html += '<ul>'), (inList = true);
+    if (!li && inList) (html += '</ul>'), (inList = false);
+    html += li ? `<li>${esc(li[1])}</li>` : `<p>${esc(l.replace(/^#+\s*/, ''))}</p>`;
+  }
+  return html + (inList ? '</ul>' : '');
+}
+
+const cmpV = (a, b) => {
+  const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+};
+const fmtDate = (d) => {
+  const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : esc(d || '');
+};
+
+async function openHistory() {
+  const root = document.getElementById('modal-root');
+  if (!root) return;
+  root.innerHTML = `<div class="modal-w on"><div class="modal hist" role="dialog" aria-modal="true" aria-label="История обновлений"><div class="hist-h"><h2>История обновлений</h2><button class="btn ghost sm" data-hclose>Закрыть</button></div><div class="hist-list"><p class="muted small">Загружаю…</p></div><div class="row"><button class="btn sm" data-hcheck>Проверить обновления</button><a class="small" href="https://github.com/wlzcaq-crypto/vitrina/releases" target="_blank" rel="noopener">Все релизы на GitHub</a></div></div></div>`;
+  const w = root.firstElementChild;
+  const close = () => (root.innerHTML = '');
+  w.addEventListener('mousedown', (e) => e.target === w && close());
+  w.querySelector('[data-hclose]').addEventListener('click', close);
+  w.querySelector('[data-hcheck]').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      st = await api('/api/update/check', { method: 'POST' });
+      render();
+      toast(st.available ? `Вышла версия ${st.latest.version}` : st.error || `У вас последняя версия ${st.current}`, st.error ? 'err' : '');
+      if (st.available) fill();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+    e.target.disabled = false;
+  });
+  let list = [];
+  try {
+    const r = await fetch('/changelog.md', { cache: 'no-store' });
+    if (r.ok) list = parseChangelog(await r.text());
+  } catch {}
+  const fill = () => {
+    const items = [...list];
+    const l = st?.latest;
+    if (l?.version && !items.some((x) => x.version === l.version)) items.unshift({ version: l.version, date: l.published, lines: String(l.notes || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean) });
+    items.sort((a, b) => cmpV(b.version, a.version));
+    const cur = st?.current || '';
+    const box = w.querySelector('.hist-list');
+    if (!items.length) {
+      box.innerHTML = '<p class="muted small">Историю не удалось загрузить. Все версии есть на странице релизов GitHub.</p>';
+      return;
+    }
+    box.innerHTML = items
+      .map((x) => {
+        const isCur = x.version === cur;
+        const isNew = cur && cmpV(x.version, cur) > 0;
+        const tag = isCur ? '<span class="hist-tag">у вас</span>' : isNew ? '<span class="hist-tag">новая</span>' : '';
+        return `<article class="hist-v ${isCur ? 'cur' : ''} ${isNew ? 'new' : ''}"><div class="hist-top"><b>Версия ${esc(x.version)}</b>${x.date ? `<time>${fmtDate(x.date)}</time>` : ''}${tag}</div>${notesHtml(x.lines)}</article>`;
+      })
+      .join('');
+  };
+  fill();
 }
 
 export function initUpdate() {

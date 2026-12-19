@@ -31,6 +31,8 @@ const SORT_FN = {
   new: (a, b) => b.createdAt - a.createdAt,
   name: (a, b) => a.name.localeCompare(b.name, 'ru'),
 };
+// закреплённые всегда сверху (последний закреплённый выше), дальше выбранная сортировка
+const byPin = (fn) => (a, b) => (b.pinned || 0) - (a.pinned || 0) || fn(a, b);
 const MODE_META = { board: ['board', 'Доска'], cards: ['grid', 'Карточки'], table: ['table', 'Таблица'], map: ['map', 'Карта'] };
 const filtersByView = {};
 const n = (x, a, b, c) => `${x} ${plural(x, a, b, c)}`;
@@ -143,7 +145,7 @@ ${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Ви�
   function render(reset) {
     if (!root?.isConnected) return;
     const m = mode();
-    vis = filtered().sort(SORT_FN[sortKey()] || SORT_FN.potential);
+    vis = filtered().sort(byPin(SORT_FN[sortKey()] || SORT_FN.potential));
     for (const id of [...sel]) if (!state.leads.has(id)) sel.delete(id);
     updateCounts();
     const body = $('[data-body]', root);

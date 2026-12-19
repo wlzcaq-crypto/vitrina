@@ -14,6 +14,7 @@ import { renderSite } from './lib/sitegen/render.js';
 import { templateFor } from './lib/sitegen/themes.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
+import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { auditHtml, invoiceHtml, contractHtml, phoneCardHtml } from './lib/docs.js';
 import { buildXlsx } from './lib/xlsx.js';
@@ -25,6 +26,7 @@ import { createExtApi } from './lib/extapi.js';
 import { updateApi, startUpdateLoop } from './lib/updater.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
 import { startBot, stopBot, restartBot, tgbotApi, event as botEvent } from './lib/tgbot.js';
+import { assistantApi } from './lib/assistant.js';
 // Для локальных тестов исполняемой сборки. Не разрешаем внешние запросы
 // даже если в тестовую карточку случайно внесён интернет-адрес.
 if (process.env.VITRINA_OFFLINE === '1') {
@@ -49,6 +51,7 @@ const MIME = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.mp4': 'video/mp4',
@@ -375,6 +378,18 @@ function applyDetails(lead, d) {
   return patch;
 }
 
+// Свои цифры для режима TikTok в статистике: только числа и короткие подписи, в базу заведений не попадают.
+function cleanTiktok(t) {
+  if (!t || typeof t !== 'object') return null;
+  const n = (v) => Math.min(1e10, Math.max(0, Math.round(Number(v) || 0)));
+  const rows = (a) => (Array.isArray(a) ? a : []).slice(0, 12).map((r) => ({ label: String(r?.label || '').trim().slice(0, 40), sent: n(r?.sent), replied: n(r?.replied), won: n(r?.won), money: n(r?.money) })).filter((r) => r.label);
+  const out = {};
+  for (const k of ['found', 'work', 'demo', 'sent', 'replied', 'won', 'waiting', 'due', 'money', 'mrr']) out[k] = n(t[k]);
+  out.kinds = rows(t.kinds);
+  out.tones = rows(t.tones);
+  return out;
+}
+
 // Сделка: цена, предоплата в %, срок, абонплата и оплаты. Числа чистим, лишнее не храним.
 function cleanDeal(d = {}, prev = {}) {
   const s = store.settings();
@@ -538,6 +553,16 @@ async function runSearch(req, res, body) {
   const skippedBy = { booking: 0, bookingUnknown: 0, nomsg: 0, hidden: 0, site: 0, site_ok: 0, site_unk: 0, excluded: 0, rating: 0, reviews: 0, chain: 0, blocked: 0, contacted: 0, dup: 0 };
   const runKept = new Set(); // заведения, уже показанные в этом поиске: второй источник их не повторяет
   const full = () => target > 0 && stats.kept >= target;
+  // Несколько городов: общий предел делим поровну, чтобы первый город не забирал всё.
+  // В первом круге каждый город набирает свою долю, во втором недобор одного города добирают другие.
+  const byCity = Object.fromEntries(cities.map((c) => [c, { seen: 0, kept: 0 }]));
+  const quota = target > 0 && cities.length > 1 ? Math.ceil(target / cities.length) : 0;
+  let pass = 1;
+  const cityFull = (c) => pass === 1 && quota > 0 && (byCity[c]?.kept || 0) >= quota;
+  const seenIn = (c) => {
+    stats.seen++;
+    if (byCity[c]) byCity[c].seen++;
+  };
   // хороший или непроверяемый сайт (защита от роботов, сеть не пускает) в режиме «без сайта или с плохим» не берём
   const siteSkip = (st) => (st === 'ok' ? 'site_ok' : st === 'unknown' ? 'site_unk' : '');
   const skip = (why) => {
@@ -628,10 +653,10 @@ async function runSearch(req, res, body) {
   };
 
   let perQuery = 0;
-  const keep = async (draft, pid) => {
+  const keep = async (draft, pid, city) => {
     // чёрный список: таким уже писали или они отказали
     if (store.isBlocked(draft)) return skip('blocked');
-    if (full()) return;
+    if (full() || cityFull(city)) return;
     if (excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
     if (signal.aborted || full()) return;
     let lead = store.findDuplicate(draft);
@@ -681,12 +706,14 @@ async function runSearch(req, res, body) {
       }
     }
     runKept.add(lead.id);
+    if (byCity[city]) byCity[city].kept++;
     send({ type: 'lead', lead: withDemoInfo(lead), fresh });
     afterKeep(lead);
     if (full()) send({ type: 'status', message: `Набралось ${stats.kept}, как вы просили. Останавливаю поиск.` });
   };
 
-  send({ type: 'start', provider: pid, providers: provs.map(([id]) => id), siteFilter, target });
+  send({ type: 'start', provider: pid, providers: provs.map(([id]) => id), siteFilter, target, cities, quota });
+  if (cities.length > 1) send({ type: 'status', message: `Ищу в ${cities.length} городах: ${cities.join(', ')}${quota ? `, примерно по ${quota} в каждом` : ''}` });
   let lastErr = '';
   // Запросов много (например, 18 рубрик): сначала по каждому смотрим понемногу, чтобы один запрос с плохим
   // выходом (барбершопы в Москве почти все с записью) не съел всё время. Не набралось — второй круг, уже глубже.
@@ -694,18 +721,19 @@ async function runSearch(req, res, body) {
   const firstBudget = target > 0 && nq > 1 ? Math.max(80, Math.min(600, Math.ceil((target * 10) / nq))) : Infinity;
   const runSeen = new Set();
   let why = '';
-  outer: for (const pass of [1, 2]) {
-  if (pass === 2 && (firstBudget === Infinity || full())) break;
+  outer: for (pass of [1, 2]) {
+  if (pass === 2 && ((firstBudget === Infinity && !quota) || full())) break;
   if (pass === 2) send({ type: 'status', message: `Набралось ${stats.kept}, смотрю запросы глубже` });
   for (const city of cities) {
     for (const query of queries) {
      for (const [pid, prov] of provs) {
       if (signal.aborted || full()) break outer;
+      if (cityFull(city)) continue; // этот город свою долю набрал, остальное возьмут другие
       const budget = pass === 1 ? firstBudget : Infinity;
       let scanned = 0;
       const group = GROUPS.find((g) => g.queries.includes(query))?.id || 'home';
       if (provs.length > 1) send({ type: 'status', message: `${providerName(pid)}: «${query}», ${city}` });
-      send({ type: 'progress', city, query, ...stats, skippedBy });
+      send({ type: 'progress', city, query, ...stats, skippedBy, byCity });
       perQuery = 0;
       // в режиме «с плохим сайтом» большинство сайтов оказываются нормальными, поэтому просматриваем больше
       const maxItems = Math.min(siteFilter === 'all' ? limit : Math.min(limit * (siteFilter === 'none_or_bad' ? 12 : 4), 600), budget);
@@ -718,7 +746,7 @@ async function runSearch(req, res, body) {
               try { marketRecord({ ...d, kind: d.kind || detectKind(d.rubrics, d.name), group: d.group || group, city: d.city || city }); } catch {}
               if (!sanitizeContacts(d.contacts).website) return true;
               runSeen.add(k);
-              stats.seen++;
+              seenIn(city);
               skip('site');
               return false;
             }
@@ -734,7 +762,7 @@ async function runSearch(req, res, body) {
           const rk = raw.extId || `${raw.name}|${raw.address}`;
           if (runSeen.has(rk)) continue; // второй круг: это заведение уже разобрали
           runSeen.add(rk);
-          stats.seen++;
+          seenIn(city);
           const draft = { ...raw, contacts: sanitizeContacts(raw.contacts), city: raw.city || city, group: raw.group || group };
           draft.kind ||= detectKind(draft.rubrics, draft.name);
           try { marketRecord(draft); } catch {}
@@ -748,25 +776,25 @@ async function runSearch(req, res, body) {
           else if (draft.contacts.website && siteFilter === 'none_or_bad') {
             if (draft.site?.status) {
               if (siteSkip(draft.site.status)) skip(siteSkip(draft.site.status));
-              else await keep(draft, pid);
+              else await keep(draft, pid, city);
             } else {
               const dup = store.findDuplicate(draft);
               if (dup?.site?.status && Date.now() - (dup.site.checkedAt || 0) < 7 * 864e5) {
                 if (siteSkip(dup.site.status)) skip(siteSkip(dup.site.status));
-                else await keep({ ...draft, site: dup.site }, pid);
+                else await keep({ ...draft, site: dup.site }, pid, city);
               } else {
                 sites.add(async () => {
                   if (signal.aborted) return;
                   const site = await checkSite(draft.contacts.website);
                   if (signal.aborted) return;
                   if (siteSkip(site.status)) skip(siteSkip(site.status));
-                  else await keep({ ...draft, site }, pid);
+                  else await keep({ ...draft, site }, pid, city);
                 });
               }
             }
-          } else await keep(draft, pid);
-          if (stats.seen % 10 === 0) send({ type: 'progress', city, query, ...stats, skippedBy });
-          if (perQuery >= limit || full() || scanned >= budget) break;
+          } else await keep(draft, pid, city);
+          if (stats.seen % 10 === 0) send({ type: 'progress', city, query, ...stats, skippedBy, byCity });
+          if (perQuery >= limit || full() || cityFull(city) || scanned >= budget) break;
         }
       } catch (e) {
         if (signal.aborted) break outer;
@@ -789,7 +817,7 @@ async function runSearch(req, res, body) {
     if (!signal.aborted) await finder.wait(60000);
   }
   store.logSearch({ cities, queries, ...stats, skippedBy, provider: provs.map(([id]) => id).join('+'), siteFilter, noBooking, target });
-  send({ type: 'done', ...stats, skippedBy, target, aborted: signal.aborted });
+  send({ type: 'done', ...stats, skippedBy, target, byCity: cities.length > 1 ? byCity : undefined, aborted: signal.aborted });
   if (!signal.aborted) botEvent('search', { ...stats, cities, queries, fromBot: body.fromBot === true }).catch(() => {});
   res.end();
 }
@@ -951,6 +979,8 @@ async function api(req, res, url) {
   if (p === '/api/update' || p.startsWith('/api/update/')) return updateApi(req, res, url, { json, shutdown });
   // Telegram-бот: пульт программы (lib/tgbot.js)
   if (p === '/api/tgbot' || p.startsWith('/api/tgbot/')) return tgbotApi(req, res, url, { json, readBody });
+  // чат-помощник в углу программы (lib/assistant.js)
+  if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -989,6 +1019,8 @@ async function api(req, res, url) {
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
     if ('discordRpc' in patch) patch.discordRpc = !!patch.discordRpc;
     if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
+    if ('tiktokMode' in patch) patch.tiktokMode = !!patch.tiktokMode;
+    if ('tiktokStats' in patch) patch.tiktokStats = cleanTiktok(patch.tiktokStats);
     if ('discordAppId' in patch) patch.discordAppId = String(patch.discordAppId || '').replace(/\D/g, '').slice(0, 24);
     if ('provider' in patch && !PROVIDER_IDS.includes(patch.provider)) delete patch.provider;
     if ('browser' in patch && !['auto', 'edge', 'chrome'].includes(patch.browser)) delete patch.browser;
@@ -1293,6 +1325,8 @@ async function api(req, res, url) {
       const patch = {};
       for (const k of ['status', 'notes', 'name', 'city', 'address', 'kind', 'rating', 'reviews', 'links', 'goods', 'photos', 'hours', 'description', 'features', 'deal']) if (k in b) patch[k] = b[k];
       if ('verification' in b) patch.verification = verification({ ...lead.verification, ...b.verification });
+      // закреп: время закрепления (новые закреплённые выше), 0 = не закреплено
+      if ('pinned' in b) patch.pinned = b.pinned ? Date.now() : 0;
       if (b.contacts) {
         const c = sanitizeContacts({ ...emptyContacts(), ...b.contacts });
         patch.contacts = c;
@@ -1445,6 +1479,9 @@ async function api(req, res, url) {
       try { rivals = competitors(lead, { extra: store.allLeads(), limit: 5 }); } catch {}
       return json(res, 200, { weak: lead.weak || [], reviewsReadAt: lead.reviewsReadAt || 0, reviewsRead: lead.reviewsRead || 0, rivals });
     }
+
+    // Скрипт звонка под это заведение (lib/callscript.js)
+    if (sub === 'call' && m === 'GET') return json(res, 200, callScript(msgInfo(lead), store.settings(), lead.demo?.publishedUrl || ''));
 
     if (sub === 'message' && m === 'POST') {
       const b = await readBody(req);
