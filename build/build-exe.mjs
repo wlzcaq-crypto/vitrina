@@ -21,7 +21,9 @@ const TARGET = OUT_ARG ? path.resolve(ROOT, OUT_ARG) : path.join(ROOT, CONSOLE ?
 const rel = (p) => path.relative(ROOT, p).replace(/\\/g, '/');
 
 const [major] = process.versions.node.split('.').map(Number);
-if (major < 25) {
+// Intel-Mac собирается через postject (см. ниже): там хватает Node 22+
+const POSTJECT = process.platform === 'darwin' && process.arch === 'x64';
+if (major < (POSTJECT ? 22 : 25)) {
   console.error(`Нужен Node.js 25+ (есть ${process.version}): для node --build-sea`);
   process.exit(1);
 }
@@ -75,9 +77,8 @@ const cfg = {
   useSnapshot: false,
   assets,
 };
-// На Mac с Intel файл от node --build-sea падает при запуске (SIGSEGV, проверено в GitHub Actions),
+// На Mac с Intel файл от node --build-sea (Node 25) падает при запуске (SIGSEGV, проверено в GitHub Actions),
 // поэтому там идём старым путём из документации Node: blob + postject в node без подписи.
-const POSTJECT = process.platform === 'darwin' && process.arch === 'x64';
 if (POSTJECT) {
   const blob = path.join(OUT, 'sea-prep.blob');
   fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, output: blob }, null, 2));

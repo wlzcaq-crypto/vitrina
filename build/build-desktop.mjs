@@ -70,7 +70,7 @@ if (!fs.existsSync(path.join(ROOT, 'node_modules', 'esbuild'))) {
   if (run('npm', ['install', '--no-audit', '--no-fund']) !== 0) fail('npm install в корне проекта не прошёл');
 }
 const [nodeMajor] = process.versions.node.split('.').map(Number);
-if (nodeMajor < 25) fail(`нужен Node.js 25 или новее (сейчас ${process.version}): https://nodejs.org`);
+if (nodeMajor < (process.platform === 'darwin' && process.arch === 'x64' ? 22 : 25)) fail(`нужен Node.js 25 или новее (сейчас ${process.version}): https://nodejs.org`);
 const sidecar = path.join(TAURI, 'binaries', `vitrina-server-${triple}${EXE}`);
 if (run(process.execPath, [path.join(ROOT, 'build', 'build-exe.mjs'), '--console', `--out=${sidecar}`], { shell: false }) !== 0) fail('сервер не собрался (см. сообщения выше)');
 

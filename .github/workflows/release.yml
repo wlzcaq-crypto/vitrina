@@ -63,6 +63,8 @@ jobs:
           - name: Mac (Intel)
             key: mac-x64
             os: macos-15-intel
+            # сервер из Node 25 на Intel-Mac падает при запуске (dyld: thread-local larger than 4GB)
+            node: '24'
           - name: Linux
             key: linux
             # самая старая поддерживаемая Ubuntu: AppImage запустится и на новых системах
@@ -74,7 +76,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '25'
+          node-version: ${{ matrix.node || '25' }}
 
       - uses: dtolnay/rust-toolchain@stable
 
