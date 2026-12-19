@@ -4,6 +4,41 @@ import { createLeadsView } from './leadsview.js';
 import { setNum } from './fx.js';
 import { suggestCities } from './cities.js';
 
+const CATEGORY_PRESETS_KEY = 'vitrina.artpole.search.category-presets.v1';
+const RECOMMENDED_QUERIES = {
+  beauty: ['барбершоп', 'салон красоты', 'маникюр'],
+  food: ['кафе', 'пекарня', 'кофейня'],
+  auto: ['автосервис', 'детейлинг'],
+  home: ['ремонт квартир', 'мебель на заказ'],
+  interiors: ['дизайн интерьера', 'декоративная штукатурка'],
+};
+
+function readCategoryPresets() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CATEGORY_PRESETS_KEY) || '[]');
+    return Array.isArray(saved) ? saved.filter((item) => item && typeof item.name === 'string' &&
+      Array.isArray(item.queries) && item.queries.length && item.queries.every((q) => typeof q === 'string')) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCategoryPresets(presets) {
+  try {
+    localStorage.setItem(CATEGORY_PRESETS_KEY, JSON.stringify(presets));
+    return true;
+  } catch {
+    toast('Не удалось записать наборы в браузере', 'err');
+    return false;
+  }
+}
+
+function applyCategoryQueries(p, queries) {
+  p.queries = [...new Set(queries)];
+  const group = state.groups.find((group) => group.queries.some((query) => p.queries.includes(query)));
+  if (group) p.activeGroup = group.id;
+}
+
 const SITE_HINT = {
   none: 'Только заведения, у которых в карточке нет сайта. Соцсети, таплинк и страницы на картах сайтом не считаются',
   none_or_bad: 'Плюс те, у кого сайт не открывается или устарел. Сайты проверяются, поиск идёт дольше',
@@ -72,6 +107,7 @@ on('settings', () => root?.isConnected && renderParams());
 export function renderParams() {
   const p = state.prefs;
   const g = state.groups.find((x) => x.id === p.activeGroup) || state.groups.find((x) => x.queries.some((q) => p.queries.includes(q))) || state.groups[0];
+  const presets = readCategoryPresets();
   const nq = p.queries.length, nc = p.cities.length;
   const prov = currentProvider();
   const custom = p.queries.filter((q) => !state.groups.some((x) => x.queries.includes(q)));
@@ -90,6 +126,17 @@ export function renderParams() {
 
 <div class="step"><div class="step-h"><span class="step-n">2</span><b>Кого ищем</b><span class="muted">${nq ? `выбрано ${nq}` : ''}</span></div>
 <div class="chips group-chips">${state.groups.map((x) => `<button class="chip ${g.id === x.id ? 'cur' : ''}" data-act="p-grp" data-v="${x.id}">${x.name}${x.queries.some((q) => p.queries.includes(q)) ? `<span class="cnt">${x.queries.filter((q) => p.queries.includes(q)).length}</span>` : ''}</button>`).join('')}</div>
+<div class="field">
+<div class="row" style="flex-wrap:wrap">
+<button type="button" class="btn ghost sm" data-act="p-recommended" title="Стартовый выбор: Красота, Еда, Авто, Дом и ремонт, Интерьеры">Рекомендуемые</button>
+<button type="button" class="btn ghost sm" data-act="p-preset-save" ${nq ? '' : 'disabled'}>Сохранить набор</button>
+</div>
+${presets.length ? `<div class="row" style="flex-wrap:wrap">
+<select class="sel" id="category-preset" aria-label="Сохранённый набор категорий">${presets.map(({ name }, index) => `<option value="${index}">${esc(name)}</option>`).join('')}</select>
+<button type="button" class="btn ghost sm" data-act="p-preset-apply">Применить</button>
+<button type="button" class="btn ghost sm" data-act="p-preset-delete">Удалить набор</button>
+</div>` : ''}
+</div>
 <div class="q-box"><div class="row" style="justify-content:space-between"><span class="lbl">${g.name}</span><button class="btn ghost sm" data-act="p-grp-all" data-v="${g.id}">${g.queries.every((q) => p.queries.includes(q)) ? 'Снять все' : 'Выбрать все'}</button></div>
 <div class="chips">${g.queries.map((q) => `<button class="chip ${p.queries.includes(q) ? 'on' : ''}" data-act="p-q" data-v="${esc(q)}" aria-pressed="${p.queries.includes(q)}">${p.queries.includes(q) ? icon('check', 12) : ''}${esc(q)}</button>`).join('')}</div></div>
 <input class="inp" id="q-in" placeholder="Свой запрос, например «груминг кошек»" autocomplete="off" aria-label="Свой запрос">
@@ -122,9 +169,9 @@ function renderBanner() {
   el.innerHTML = parts.join('');
 }
 
-function summary(d) {
-  const sb = d.skippedBy || {};
-  const skipped = [
+// Что и сколько отсеяли: в итоге поиска и в строке хода поиска
+function skippedList(sb = {}) {
+  return [
     [sb.site, 'с сайтом'],
     [sb.site_ok, 'с нормальным сайтом'],
     [sb.site_unk, 'сайт не удалось проверить'],
@@ -139,9 +186,25 @@ function summary(d) {
     [sb.blocked, 'из чёрного списка'],
     [sb.contacted, 'уже в переписке'],
     [sb.dup, 'повторы из второго источника'],
-  ].filter(([v]) => v > 0);
-  return `<span>${d.aborted ? 'Остановлено' : 'Готово'}: просмотрено <b class="mono">${d.seen}</b>, подошло <b class="mono">${d.kept}</b>, новых в базе <b class="mono">${d.added}</b>.</span>${skipped.length ? `<span class="muted">Пропущено: ${skipped.map(([v, t]) => `${t} ${v}`).join(', ')}.</span>` : ''}`;
+  ].filter(([v]) => v > 0).sort((a, b) => b[0] - a[0]);
 }
+
+function summary(d) {
+  const skipped = skippedList(d.skippedBy);
+  const top = skipped[0];
+  // фильтр, который отсеял больше всех: подсказываем, что ослабить
+  const tip = d.kept < Math.max(5, (d.target || 0) / 2) && top && d.seen > 30 ? TIPS[top[1]] : '';
+  return `<span>${d.aborted ? 'Остановлено' : 'Готово'}: просмотрено <b class="mono">${d.seen}</b>, подошло <b class="mono">${d.kept}</b>, новых в базе <b class="mono">${d.added}</b>.</span>${skipped.length ? `<span class="muted">Пропущено: ${skipped.map(([v, t]) => `${t} ${v}`).join(', ')}.</span>` : ''}${tip ? `<span class="muted">${esc(tip)}</span>` : ''}`;
+}
+
+const TIPS = {
+  'есть запись': 'Больше всего отсеяли фильтры онлайн-записи: в красоте почти у всех есть YCLIENTS или запись в Картах. Оставьте один фильтр записи или добавьте рубрики из других разделов (еда, авто, дом).',
+  'запись не проверена': 'Многие отсеяны, потому что запись не удалось проверить. Уберите часть фильтров записи.',
+  'с сайтом': 'Больше всего отсеяно с сайтом. Выберите «Без сайта или с плохим» или добавьте рубрики.',
+  'с нормальным сайтом': 'У большинства нормальный сайт. Попробуйте другие рубрики или города поменьше.',
+  'сети': 'Много сетей. Добавьте рубрики, где больше частных мастеров и небольших заведений.',
+  'без мессенджеров': 'Многие без мессенджеров. Снимите «Есть мессенджер», телефон тоже подойдёт.',
+};
 
 function setLine(text) {
   run$.line = text;
@@ -265,6 +328,35 @@ async function onClick(e) {
       if (v === '2gis' && !state.settings.has.dgisKey) toast('Для 2ГИС API нужен ключ: Настройки');
       break;
     }
+    case 'recommended':
+      applyCategoryQueries(p, state.groups.flatMap(({ id, queries }) =>
+        queries.filter((q) => RECOMMENDED_QUERIES[id]?.includes(q))));
+      break;
+    case 'preset-save': {
+      if (!p.queries.length) return;
+      const name = prompt('Название набора категорий')?.trim();
+      if (name === undefined) return;
+      if (!name || name.length > 60) return toast('Введите название от 1 до 60 символов', 'err');
+      const presets = readCategoryPresets();
+      if (presets.some((item) => item.name.toLocaleLowerCase('ru') === name.toLocaleLowerCase('ru'))) {
+        return toast('Набор с таким названием уже есть', 'err');
+      }
+      if (writeCategoryPresets([...presets, { name, queries: [...p.queries] }])) renderParams();
+      return;
+    }
+    case 'preset-apply':
+    case 'preset-delete': {
+      const selected = $('#category-preset', root)?.value;
+      const presets = readCategoryPresets();
+      const item = selected === undefined ? null : presets[Number(selected)];
+      if (!item) return;
+      if (act === 'preset-delete') {
+        if (writeCategoryPresets(presets.filter((entry) => entry !== item))) renderParams();
+        return;
+      }
+      applyCategoryQueries(p, item.queries);
+      break;
+    }
     case 'grp': p.activeGroup = v; break;
     case 'grp-all': {
       const g = state.groups.find((x) => x.id === v);
@@ -346,8 +438,8 @@ async function run() {
       upsert(m.lead);
     } else if (m.type === 'update') upsert(m.lead);
     else if (m.type === 'progress') {
-      const sk = m.skippedBy ? m.skippedBy.site + m.skippedBy.site_ok : 0;
-      setLine(`${m.query} · ${m.city}: просмотрено ${m.seen}, подошло ${m.kept}${sk ? `, с сайтом пропущено ${sk}` : ''}`);
+      const top = skippedList(m.skippedBy).slice(0, 3).map(([v, t]) => `${t} ${v}`).join(', ');
+      setLine(`${m.query} · ${m.city}: просмотрено ${m.seen}, подошло ${m.kept}${top ? `. Отсеяно: ${top}` : ''}`);
     } else if (m.type === 'status') {
       run$.status = m.message;
       renderBanner();
