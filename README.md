@@ -7,10 +7,15 @@
 Поиск по Яндекс Картам и 2ГИС · CRM-воронка · проверка сайтов · генератор демо-сайтов · готовые сообщения · расширение для браузера
 
 [![Скачать для Windows](https://img.shields.io/badge/Скачать_для_Windows-Vitrina--Setup.exe-e8a33d?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-Setup.exe)
+[![Mac на M1–M4](https://img.shields.io/badge/Mac_на_M1–M4-.dmg-e8a33d?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-mac-arm64.dmg)
+[![Mac на Intel](https://img.shields.io/badge/Mac_на_Intel-.dmg-e8a33d?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-mac-x64.dmg)
+[![Linux](https://img.shields.io/badge/Linux-.AppImage-e8a33d?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-linux-x86_64.AppImage)
 
 [![Последняя версия](https://img.shields.io/github/v/release/wlzcaq-crypto/vitrina?label=версия&color=1d1d1f)](https://github.com/wlzcaq-crypto/vitrina/releases/latest)
 [![Сборка](https://img.shields.io/github/actions/workflow/status/wlzcaq-crypto/vitrina/release.yml?label=сборка)](https://github.com/wlzcaq-crypto/vitrina/actions/workflows/release.yml)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-1d1d1f)
+![macOS 11+](https://img.shields.io/badge/macOS-11%2B-1d1d1f)
+![Linux](https://img.shields.io/badge/Linux-x86__64-1d1d1f)
 
 <img src="docs/screens/board.png" alt="Воронка: карточки заведений по статусам" width="900">
 
@@ -74,6 +79,7 @@
 
 ## Установка
 
+### Windows
 1. Скачайте **[Vitrina-Setup.exe](https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-Setup.exe)**.
 2. Запустите. Если Windows покажет синее окно «Система Windows защитила ваш компьютер», нажмите **Подробнее → Выполнить в любом случае** (у программы нет платной цифровой подписи).
 3. Установщик поставит Витрину без прав администратора в `%LOCALAPPDATA%\Vitrina` и сделает ярлык на рабочем столе и в «Пуске».
@@ -81,6 +87,28 @@
 Нужен Windows 10 или 11. WebView2 установщик докачает сам, если его нет.
 
 **Данные** (база, ключи, демо-сайты) хранятся в `%LOCALAPPDATA%\Vitrina\data` и при обновлениях не трогаются. Если раньше Витрина запускалась из папки `vitrina` на рабочем столе, при первом запуске её `data\` скопируется сама, оригинал останется на месте.
+
+### macOS
+1. Скачайте файл под свой Mac: **[Vitrina-mac-arm64.dmg](https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-mac-arm64.dmg)** для M1, M2, M3, M4 или **[Vitrina-mac-x64.dmg](https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-mac-x64.dmg)** для Mac на Intel (какой у вас, видно в  → «Об этом Mac»: «Чип Apple» или «Процессор Intel»).
+2. Откройте `.dmg` и перетащите **Vitrina** в папку **Программы**.
+3. Первый запуск. У программы нет платной подписи Apple, поэтому macOS её сначала не пустит:
+   - откройте Vitrina двойным кликом, появится окно «Не удалось проверить…» или «Apple не может проверить…», нажмите **Готово** (или **Отмена**);
+   - откройте ** → Системные настройки → Конфиденциальность и безопасность**, прокрутите вниз до строки про Vitrina и нажмите **Всё равно открыть**, затем подтвердите паролем;
+   - дальше программа открывается как обычно.
+
+   Если macOS пишет «Программа повреждена и не может быть открыта», выполните один раз в Терминале и откройте снова:
+   ```
+   xattr -cr /Applications/Vitrina.app
+   ```
+4. Для поиска по картам нужен Google Chrome (или Microsoft Edge, Chromium, Яндекс Браузер) в папке «Программы».
+
+Данные: `~/Library/Application Support/Vitrina`. Обновления ставятся кнопкой в программе, повторно разрешать запуск не нужно.
+
+### Linux
+- **[Vitrina-linux-x86_64.AppImage](https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-linux-x86_64.AppImage)** — работает в любом дистрибутиве: сделайте файл исполняемым (`chmod +x Vitrina-linux-x86_64.AppImage` или «Свойства → Разрешить запуск») и запустите. На Ubuntu 22.04+ может понадобиться `sudo apt install libfuse2`.
+- **[Vitrina-linux-amd64.deb](https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-linux-amd64.deb)** — для Ubuntu, Debian, Mint: `sudo apt install ./Vitrina-linux-amd64.deb`.
+
+Для поиска по картам нужен Google Chrome, Chromium или Microsoft Edge. Данные: `~/.local/share/Vitrina`. Версия AppImage обновляется кнопкой в программе сама, .deb открывает системный установщик.
 
 ### Первые настройки
 Всё в разделе **Настройки** программы, все ключи необязательны:
@@ -98,7 +126,7 @@
 
 Витрина сама проверяет новые версии раз в 6 часов. Когда выходит обновление, внизу боковой панели появляется плашка **«Вышла версия X»**:
 
-**Скачать обновление** → **Установить и перезапустить**. Программа закроется, тихо обновится и откроется снова. Проверить вручную: нажмите на строку «Версия …» под плашкой.
+**Скачать обновление** → **Установить и перезапустить**. Программа закроется, тихо обновится и откроется снова (Windows, macOS, Linux AppImage; для .deb откроется системный установщик). Проверить вручную: нажмите на строку «Версия …» под плашкой.
 
 Все версии и что в них нового: [Releases](https://github.com/wlzcaq-crypto/vitrina/releases).
 
@@ -123,13 +151,13 @@ npm start          # сервер и интерфейс в браузере: htt
 Нужны Node.js 25+ и Rust 1.92+ ([rustup.rs](https://rustup.rs), вариант msvc).
 ```bash
 npm run desktop             # Vitrina.exe + vitrina-server.exe в корень проекта
-npm run desktop:installer   # плюс установщик NSIS
+npm run desktop:installer   # плюс установщик: .exe на Windows, .dmg на Mac, .AppImage и .deb на Linux
 ```
 
 ### Выпуск новой версии
 1. Изменения в `main`, описание версии в `RELEASE_NOTES.md`.
-2. **Actions → «Сборка Windows» → Run workflow**, указать версию, например `0.4.0`.
-3. GitHub соберёт установщик, создаст релиз `v0.4.0` и приложит `Vitrina-Setup.exe`. Установленные программы сами предложат обновиться.
+2. **Actions → «Сборка» → Run workflow**, указать версию, например `0.4.0`.
+3. GitHub соберёт установщики для Windows, Mac (M и Intel) и Linux, создаст релиз `v0.4.0` и приложит их. Установленные программы сами предложат обновиться.
 
 Номер версии один на всё: `node build/version.mjs 0.4.0` переписывает его в `package.json`, `tauri.conf.json` и `Cargo.toml`.
 
@@ -143,7 +171,7 @@ public/                интерфейс программы
 desktop/               оболочка Tauri
 extension/             расширение для браузера
 build/                 сборка exe и установщика
-.github/workflows/     сборка Windows и выпуск релизов
+.github/workflows/     сборка Windows, macOS, Linux и выпуск релизов
 ```
 
 ---

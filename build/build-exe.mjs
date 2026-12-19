@@ -82,8 +82,17 @@ if (r.status !== 0) {
   process.exit(1);
 }
 
-// 4. GUI-подсистема (без окна консоли)
-if (!CONSOLE) setSubsystem(built, 2);
+// 4. GUI-подсистема (без окна консоли) — только у Windows-exe
+if (!CONSOLE && process.platform === 'win32') setSubsystem(built, 2);
+// macOS не запускает программу со сломанной подписью (а вставка кода в node её ломает):
+// подписываем заново «для себя» (ad-hoc), как велит документация Node SEA.
+if (process.platform === 'darwin') {
+  const c = spawnSync('codesign', ['--force', '--sign', '-', built], { stdio: 'inherit' });
+  if (c.status !== 0) {
+    console.error('codesign не смог подписать сервер');
+    process.exit(1);
+  }
+}
 
 // 5. в корень проекта
 try {

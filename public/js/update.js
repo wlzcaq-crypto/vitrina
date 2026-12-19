@@ -50,9 +50,11 @@ function render() {
       const pct = d.total ? Math.round((d.got / d.total) * 100) : 0;
       body = `<div class="upd-bar"><i style="width:${pct}%"></i></div><small>Скачиваю: ${mb(d.got)} из ${d.total ? mb(d.total) : '?'} МБ${d.via === 'curl' ? ' (запасной способ)' : ''}</small>`;
     } else if (d.state === 'done') {
-      body = st.canInstall
-        ? `<button class="btn acc sm" data-u="install">Установить и перезапустить</button>`
-        : `<small>Файл скачан. Установка работает в программе для Windows.</small><a href="${esc(l.url)}" target="_blank" rel="noopener">Открыть страницу релиза</a>`;
+      body = st.installKind === 'open'
+        ? `<button class="btn acc sm" data-u="install">Открыть установщик</button><small>Система попросит пароль, после установки перезапустите Витрину.</small>`
+        : st.canInstall
+          ? `<button class="btn acc sm" data-u="install">Установить и перезапустить</button>`
+          : `<small>Файл скачан. Поставьте его вручную со страницы релиза.</small><a href="${esc(l.url)}" target="_blank" rel="noopener">Открыть страницу релиза</a>`;
     } else {
       const direct = l.asset?.url ? `<a href="${esc(l.asset.url)}" target="_blank" rel="noopener">Скачать установщик через браузер</a>` : '';
       body = `${d.state === 'error' ? `<small>${esc(d.error)}</small>` : ''}<button class="btn acc sm" data-u="download">${d.state === 'error' ? 'Скачать ещё раз' : 'Скачать обновление'}</button>${d.state === 'error' ? direct : ''}`;
@@ -88,6 +90,7 @@ async function onClick(e) {
       st = await api('/api/update/download', { method: 'POST' });
     } else if (act === 'install') {
       st = await api('/api/update/install', { method: 'POST' });
+      if (st.installKind === 'open') toast('Открываю установщик пакетов');
     }
   } catch (err) {
     toast(err.message, 'err');

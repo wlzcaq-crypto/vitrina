@@ -1,6 +1,7 @@
 // Сборка программы на Tauri одной командой: npm run desktop
 //   npm run desktop                — Vitrina.exe и vitrina-server.exe в корень проекта (рядом с data/)
-//   npm run desktop:installer      — плюс установщик NSIS (путь напечатается в конце)
+//   npm run desktop:installer      — плюс установщик: Windows — NSIS (.exe), macOS — .dmg, Linux — .AppImage и .deb
+//                                    (путь напечатается в конце; собирать на той же ОС, для которой нужен файл)
 // Промежуточные файлы Rust: %LOCALAPPDATA%\Vitrina-build (вне OneDrive), можно удалить в любой момент.
 //
 // Шаги:
@@ -20,6 +21,9 @@ const TAURI = path.join(DESKTOP, 'src-tauri');
 const WIN = process.platform === 'win32';
 const EXE = WIN ? '.exe' : '';
 const INSTALLER = process.argv.includes('--installer');
+const MAC = process.platform === 'darwin';
+// какие установщики собирать на этой ОС (список bundle.targets в tauri.conf.json общий для всех)
+const BUNDLES = WIN ? ['nsis'] : MAC ? ['dmg'] : ['appimage', 'deb'];
 const t0 = Date.now();
 
 const step = (n, text) => console.log(`\n[${n}/5] ${text}`);
@@ -53,7 +57,7 @@ function read(cmd, args) {
 step(1, 'Проверяю Rust');
 const rustInfo = read('rustc', ['-vV']);
 const triple = (rustInfo.match(/^host:\s*(\S+)/m) || [])[1];
-if (!triple) fail('не найден Rust. Установите его с https://rustup.rs (вариант stable, msvc) и откройте новую консоль.');
+if (!triple) fail(`не найден Rust. Установите его с https://rustup.rs (вариант stable${WIN ? ', msvc' : ''}) и откройте новую консоль.`);
 if (!read('cargo', ['--version'])) fail('не найден cargo. Переустановите Rust с https://rustup.rs.');
 const rv = (rustInfo.match(/^release:\s*(\d+)\.(\d+)/m) || []).slice(1).map(Number);
 if (rv.length && (rv[0] < 1 || (rv[0] === 1 && rv[1] < 92))) fail(`Rust ${rv.join('.')} устарел, нужен 1.92 или новее: выполните rustup update stable`);
@@ -79,7 +83,10 @@ if (!fs.existsSync(path.join(DESKTOP, 'node_modules', '@tauri-apps', 'cli'))) {
 
 // 4. tauri build
 step(4, `Собираю окно на Tauri${INSTALLER ? ' и установщик' : ''}. Первый раз это 5–10 минут, дальше быстрее`);
-const args = ['tauri', 'build', ...(INSTALLER ? [] : ['--no-bundle'])];
+const args = ['tauri', 'build', ...(INSTALLER ? ['--bundles', BUNDLES.join(',')] : ['--no-bundle'])];
+// linuxdeploy (сборка AppImage) по умолчанию «ужимает» программы командой strip, а она стирает
+// встроенный в сервер код Витрины (Node SEA). Запрещаем.
+if (!WIN && !MAC) env.NO_STRIP = 'true';
 if (run('npx', args, { cwd: DESKTOP }) !== 0) fail('tauri build завершился с ошибкой (см. сообщения выше)');
 
 // 5. в корень проекта
@@ -105,6 +112,6 @@ const mb = (f) => (fs.statSync(f).size / 1048576).toFixed(1);
 console.log(`\nГотово за ${Math.round((Date.now() - t0) / 1000)} с:`);
 console.log(`  Vitrina${EXE}         ${mb(copies[0][1])} МБ  окно программы`);
 console.log(`  vitrina-server${EXE}  ${mb(copies[1][1])} МБ  сервер (запускается сам, отдельно не открывать)`);
-console.log('  data\\                 ваши ключи и база, программа берёт их отсюда');
-if (INSTALLER) console.log(`  Установщик: ${path.join(rel, 'bundle', 'nsis')}`);
-console.log('\nЗапуск: двойной клик по Vitrina.exe или start.bat.');
+if (WIN) console.log('  data\\                 ваши ключи и база, программа берёт их отсюда');
+if (INSTALLER) for (const b of BUNDLES) console.log(`  Установщик: ${path.join(rel, 'bundle', b)}`);
+console.log(WIN ? '\nЗапуск: двойной клик по Vitrina.exe или start.bat.' : `\nЗапуск: ${path.join(dest, 'Vitrina')} (данные в ${MAC ? '~/Library/Application Support/Vitrina' : '~/.local/share/Vitrina'}).`);
