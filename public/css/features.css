@@ -108,6 +108,31 @@
 .st-card a { color: var(--t1); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
 @media (max-width: 1100px) { .st-tiles { grid-template-columns: repeat(2, minmax(0,1fr)); } .st-grid { grid-template-columns: 1fr; } }
 
+/* ── режим для TikTok: свои цифры для записи видео ── */
+.st-body { display: grid; gap: 16px; align-content: start; }
+.st-body.replay .fnl-b i, .st-body.replay .st-bar i { animation-duration: 1.4s; }
+.tt-btn.on { border-color: var(--accent); color: var(--accent); }
+.tt-panel { gap: 16px; }
+.tt-top { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.tt-top > div:first-child { flex: 1; min-width: 240px; display: grid; gap: 4px; }
+.tt-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.tt-nums { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 12px; }
+.tt-nums .field { display: grid; gap: 4px; margin: 0; }
+.tt-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.tt-rows { display: grid; gap: 6px; align-content: start; }
+.tt-rows-h, .tt-row { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, .8fr)) minmax(0, 1fr) 32px; gap: 6px; align-items: center; }
+.tt-rows-h { font-size: 12px; color: var(--t3); }
+.tt-rows-h b { color: var(--t1); font: 500 13px/20px var(--sans); }
+.tt-row .inp { height: 32px; padding: 0 8px; min-width: 0; }
+.tt-row .btn { height: 32px; width: 32px; padding: 0; justify-content: center; }
+.tt-add { justify-self: start; }
+.tt-hint { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: var(--raised); border: 1px solid var(--line); color: var(--t2); font-size: 13px; z-index: 50; animation: tt-fade 3.2s var(--ease) both; pointer-events: none; }
+@keyframes tt-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+body.tt-rec .app { grid-template-columns: 1fr; }
+body.tt-rec .stats-page { max-width: none; }
+body.tt-rec .side, body.tt-rec .tt-panel, body.tt-rec .tt-hide-rec, body.tt-rec .upd-bar { display: none !important; }
+@media (max-width: 1100px) { .tt-two { grid-template-columns: 1fr; } }
+
 /* ── чёрный список в настройках ── */
 .bl-list .docs { max-height: 360px; overflow: auto; }
 .m-actions + .tog, .tog + .m-actions { margin-top: 0; }

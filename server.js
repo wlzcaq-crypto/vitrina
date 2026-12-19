@@ -364,6 +364,18 @@ function applyDetails(lead, d) {
   return patch;
 }
 
+// Свои цифры для режима TikTok в статистике: только числа и короткие подписи, в базу заведений не попадают.
+function cleanTiktok(t) {
+  if (!t || typeof t !== 'object') return null;
+  const n = (v) => Math.min(1e10, Math.max(0, Math.round(Number(v) || 0)));
+  const rows = (a) => (Array.isArray(a) ? a : []).slice(0, 12).map((r) => ({ label: String(r?.label || '').trim().slice(0, 40), sent: n(r?.sent), replied: n(r?.replied), won: n(r?.won), money: n(r?.money) })).filter((r) => r.label);
+  const out = {};
+  for (const k of ['found', 'work', 'demo', 'sent', 'replied', 'won', 'waiting', 'due', 'money', 'mrr']) out[k] = n(t[k]);
+  out.kinds = rows(t.kinds);
+  out.tones = rows(t.tones);
+  return out;
+}
+
 // Сделка: цена, предоплата в %, срок, абонплата и оплаты. Числа чистим, лишнее не храним.
 function cleanDeal(d = {}, prev = {}) {
   const s = store.settings();
@@ -978,6 +990,8 @@ async function api(req, res, url) {
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
     if ('discordRpc' in patch) patch.discordRpc = !!patch.discordRpc;
     if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
+    if ('tiktokMode' in patch) patch.tiktokMode = !!patch.tiktokMode;
+    if ('tiktokStats' in patch) patch.tiktokStats = cleanTiktok(patch.tiktokStats);
     if ('discordAppId' in patch) patch.discordAppId = String(patch.discordAppId || '').replace(/\D/g, '').slice(0, 24);
     if ('provider' in patch && !PROVIDER_IDS.includes(patch.provider)) delete patch.provider;
     if ('browser' in patch && !['auto', 'edge', 'chrome'].includes(patch.browser)) delete patch.browser;
