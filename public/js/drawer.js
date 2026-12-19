@@ -260,10 +260,10 @@ function message(l) {
 ${touchesBlock(l)}
 <div class="sect"><div class="row"><div class="seg">${[...variantsFor(state.settings).map((v) => [v.id, `${v.label}${v.rate ? ` <span class="rate">${v.rate}%</span>` : ''}`, v.hint]), ...((l.touches || []).length ? [['followup', 'Напоминание <span class="rate">10%</span>', 'Писал на прошлой неделе, заметил ещё одну вещь, могу рассказать']] : [])].map(([k, n, t]) => `<button data-act="variant" data-v="${k}" class="${variant === k ? 'on' : ''}" title="${esc(t)}">${n}</button>`).join('')}</div><span class="grow"></span>
 <button class="btn sm ${state.settings.shortMsg ? 'on' : ''}" data-act="short" aria-pressed="${state.settings.shortMsg ? 'true' : 'false'}" title="Короткие сообщения и ответы: одна-две фразы вместо трёх-четырёх">${state.settings.shortMsg ? 'Коротко: вкл' : 'Коротко'}</button>
-${variant === 'followup' ? '' : `<button class="btn sm" data-act="regen" ${m.loading ? 'disabled' : ''}>${icon('pen', 14)}${state.settings.has.deepseekKey ? 'Написать через ИИ' : 'Обновить из шаблона'}</button>`}</div>
+${variant === 'followup' ? '' : `<button class="btn sm" data-act="regen" ${m.loading ? 'disabled' : ''}>${icon('pen', 14)}${state.settings.has.ai ? 'Написать через ИИ' : 'Обновить из шаблона'}</button>`}</div>
 ${(variant === 'demo' || variant === 'mix') && !hasLink && !l.demo?.slug ? '<div class=notice>Демо пока нет. Текст предлагает подготовить пример сайта.</div>' : (variant === 'demo' || variant === 'mix') && !(state.settings.linkFirst && hasLink) ? `<div class="notice" style="margin:0">${icon('info')}<div>Ссылки в первом сообщении нет специально: сначала спрашиваем разрешения. Когда ответят «давайте», ниже в ответах выберите «Давайте, скидывайте»${hasLink ? '' : ', а демо пока сделайте и опубликуйте'}. Скрин сайта на телефоне есть в обзоре.</div></div>` : ''}
 <textarea class="txt msg-ta" id="msg-text" ${m.loading ? 'disabled' : ''}>${esc(m.loading ? 'Пишу текст…' : m.text)}</textarea>
-<div class="muted" style="font-size:12px;line-height:16px">${m.ai ? 'Текст написал DeepSeek, прочитайте и поправьте перед отправкой.' : 'Шаблонный текст. С ключом DeepSeek сообщение будет под конкретное заведение.'}</div></div>
+<div class="muted" style="font-size:12px;line-height:16px">${m.ai ? `Текст написал ${esc(state.settings.ai?.name || 'ИИ')}, прочитайте и поправьте перед отправкой.` : 'Шаблонный текст. Подключите нейросеть в настройках, и сообщение будет под конкретное заведение.'}</div></div>
 <div class="sect"><h3>Отправить</h3><div class="row">
 <button class="btn" data-act="copy-msg">${icon('copy')}Копировать</button>
 <button class="btn pri" data-act="touch" title="Записать, что сообщение отправлено: программа напомнит написать ещё раз, если не ответят">${icon('check')}${(l.touches || []).length ? 'Отправил напоминание' : 'Отправил'}</button>
@@ -491,8 +491,8 @@ async function onClick(e) {
         await patch(id, { deal: { ...d, payments: (d.payments || []).filter((p) => p.id !== v) } });
         return;
       }
-      case 'variant': variant = v; return loadMessage(v !== 'followup' && state.settings.has.deepseekKey && msg[id]?.ai);
-      case 'regen': return loadMessage(!!state.settings.has.deepseekKey);
+      case 'variant': variant = v; return loadMessage(v !== 'followup' && state.settings.has.ai && msg[id]?.ai);
+      case 'regen': return loadMessage(!!state.settings.has.ai);
       case 'short': {
         const on = !state.settings.shortMsg;
         try {
@@ -502,7 +502,7 @@ async function onClick(e) {
           return toast(e.message, 'err');
         }
         rerenderObj(l);
-        return loadMessage(variant !== 'followup' && state.settings.has.deepseekKey && msg[id]?.ai);
+        return loadMessage(variant !== 'followup' && state.settings.has.ai && msg[id]?.ai);
       }
       case 'copy-msg': return copyText(curText());
       case 'obj': objSel = objSel === v ? '' : v; return rerenderObj(l);
