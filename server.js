@@ -14,6 +14,7 @@ import { renderSite } from './lib/sitegen/render.js';
 import { templateFor } from './lib/sitegen/themes.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
+import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { auditHtml, invoiceHtml, contractHtml, phoneCardHtml } from './lib/docs.js';
 import { buildXlsx } from './lib/xlsx.js';
@@ -50,6 +51,7 @@ const MIME = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.mp4': 'video/mp4',
@@ -1466,6 +1468,9 @@ async function api(req, res, url) {
       try { rivals = competitors(lead, { extra: store.allLeads(), limit: 5 }); } catch {}
       return json(res, 200, { weak: lead.weak || [], reviewsReadAt: lead.reviewsReadAt || 0, reviewsRead: lead.reviewsRead || 0, rivals });
     }
+
+    // Скрипт звонка под это заведение (lib/callscript.js)
+    if (sub === 'call' && m === 'GET') return json(res, 200, callScript(msgInfo(lead), store.settings(), lead.demo?.publishedUrl || ''));
 
     if (sub === 'message' && m === 'POST') {
       const b = await readBody(req);
