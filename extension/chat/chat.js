@@ -232,7 +232,7 @@
     ta.value = text;
     ta.addEventListener('input', () => (text = ta.value));
     nodes.push(ta);
-    const ai = kit.hasAi && variant !== 'followup' ? h('button', { class: 'btn sm ghost', title: 'Переписать текст через DeepSeek', onclick: (e) => rewrite(e.currentTarget) }, h('span', { html: icon.sparkle(14) }), 'ИИ') : null;
+    const ai = kit.hasAi && variant !== 'followup' ? h('button', { class: 'btn sm ghost', title: 'Переписать текст через нейросеть', onclick: (e) => rewrite(e.currentTarget) }, h('span', { html: icon.sparkle(14) }), 'ИИ') : null;
     nodes.push(
       h('div', { class: 'acts', style: { marginTop: '8px' } },
         h('div', { class: 'two' },
