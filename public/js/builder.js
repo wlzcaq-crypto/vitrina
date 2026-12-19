@@ -77,7 +77,7 @@ function draw() {
   el.innerHTML = `
 <div class="b-head"><button class="btn ghost" data-act="back">${icon('back')}К карточке</button><h2>${esc(lead().name || B.cfg.name)}: демо-сайт</h2>
 <span class="muted b-state" id="b-state"></span>
-<button class="btn" data-act="ai" ${B.busy ? 'disabled' : ''} title="Переписать тексты и подобрать оформление через DeepSeek">${icon('pen')}Тексты через ИИ</button>
+<button class="btn" data-act="ai" ${B.busy ? 'disabled' : ''} title="Переписать тексты и подобрать оформление через нейросеть">${icon('pen')}Тексты через ИИ</button>
 <button class="btn pri" data-act="save" ${B.busy ? 'disabled' : ''}>${state.settings?.autoPublish && state.settings?.has?.vercelToken ? 'Сохранить и опубликовать' : 'Сохранить'}</button></div>
 <div class="b-body"><div class="b-side"><div class="b-tabs b-tabs4">${TABS.map(([k, n]) => `<button data-act="btab" data-v="${k}" class="${B.tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div class="b-pane" id="b-pane"></div></div>
 <div class="b-view"><div class="b-bar"><div class="seg icons"><button data-act="dev" data-v="desktop" class="${B.device === 'desktop' ? 'on' : ''}" title="Компьютер">${icon('monitor')}</button><button data-act="dev" data-v="mobile" class="${B.device === 'mobile' ? 'on' : ''}" title="Телефон">${icon('phoneui')}</button></div>
@@ -403,7 +403,7 @@ async function onClick(e) {
     case 'save-local': return save(false, false).catch(() => {});
     case 'save': return save().catch(() => {});
     case 'ai': {
-      if (!state.settings?.has?.deepseekKey) return toast('Добавьте ключ DeepSeek в настройках', 'err');
+      if (!state.settings?.has?.ai) return toast('Подключите нейросеть в настройках', 'err');
       if (!confirm('Тексты и оформление будут заменены новыми. Прайс с карт останется. Продолжить?')) return;
       B.busy = 'ИИ пишет тексты';
       draw();

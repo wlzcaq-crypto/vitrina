@@ -46,7 +46,7 @@ function counts() {
   const s = state.settings;
   const foot = $('#side-foot');
   const prov = providerInfo(s.provider || 'yandex');
-  if (foot) foot.innerHTML = `<div><i class="dot ${prov.available ? 'ok' : 'warn'}"></i>Поиск: ${prov.name}${prov.available ? '' : ', недоступен'}</div><div><i class="dot ${s.has.deepseekKey ? 'ok' : ''}"></i>${s.has.deepseekKey ? 'DeepSeek подключён' : 'DeepSeek не подключён'}</div><div><i class="dot ${s.has.vercelToken ? 'ok' : ''}"></i>${s.has.vercelToken ? 'Vercel подключён' : 'Vercel не подключён'}</div>`;
+  if (foot) foot.innerHTML = `<div><i class="dot ${prov.available ? 'ok' : 'warn'}"></i>Поиск: ${prov.name}${prov.available ? '' : ', недоступен'}</div><div><i class="dot ${s.has.ai ? 'ok' : ''}"></i>${s.has.ai ? esc(s.ai?.name || 'ИИ') + ' подключён' : 'Нейросеть не подключена'}</div><div><i class="dot ${s.has.vercelToken ? 'ok' : ''}"></i>${s.has.vercelToken ? 'Vercel подключён' : 'Vercel не подключён'}</div>`;
 }
 
 function route() {
