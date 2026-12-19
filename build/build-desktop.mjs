@@ -87,7 +87,13 @@ const args = ['tauri', 'build', ...(INSTALLER ? ['--bundles', BUNDLES.join(',')]
 // linuxdeploy (сборка AppImage) по умолчанию «ужимает» программы командой strip, а она стирает
 // встроенный в сервер код Витрины (Node SEA). Запрещаем.
 if (!WIN && !MAC) env.NO_STRIP = 'true';
-if (run('npx', args, { cwd: DESKTOP }) !== 0) fail('tauri build завершился с ошибкой (см. сообщения выше)');
+let built = run('npx', args, { cwd: DESKTOP }) === 0;
+// на Mac сборка .dmg иногда падает на «hdiutil: couldn't eject … Resource busy»: повторяем один раз
+if (!built && MAC && INSTALLER) {
+  console.log('\nСборка .dmg не удалась, пробую ещё раз');
+  built = run('npx', args, { cwd: DESKTOP }) === 0;
+}
+if (!built) fail('tauri build завершился с ошибкой (см. сообщения выше)');
 
 // 5. в корень проекта
 const dest = process.argv.includes('--stage') ? path.join(ROOT, 'build', 'portable') : ROOT;
