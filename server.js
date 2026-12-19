@@ -9,7 +9,8 @@ import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, dete
 import { writeMessage, writeSiteContent, templateMessage } from './lib/ai.js';
 import { AI_PROVIDERS, AI_KEY_FIELDS, aiConfig, hasAi, pingAi, listModels } from './lib/aiprov.js';
 import { publishToVercel, unpublishFromVercel, pingVercel, slugify } from './lib/publish.js';
-import { buildConfig } from './lib/sitegen/content.js';
+import { buildConfig, priceLevel } from './lib/sitegen/content.js';
+import { designOptions, nextDesign } from './lib/sitegen/autodesign.js';
 import { renderSite } from './lib/sitegen/render.js';
 import { templateFor } from './lib/sitegen/themes.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
@@ -23,6 +24,7 @@ import { withBeacon } from './lib/hubsrc.js';
 import { weakPoints } from './lib/weak.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
+import { createOutreachApi, markSource, manualSource } from './lib/outreach.js';
 import { updateApi, startUpdateLoop } from './lib/updater.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
 import { startBot, stopBot, restartBot, tgbotApi, event as botEvent } from './lib/tgbot.js';
@@ -581,7 +583,8 @@ async function runSearch(req, res, body) {
         if (!cur) return;
         const extra = await withTimeout(Promise.resolve(findMessengers(sanitizeContacts(cur.contacts))), 30000).catch(() => ({}));
         const contacts = mergeContacts(cur.contacts, extra || {});
-        const upd = store.patchLead(lead.id, { contacts, messengersCheckedAt: Date.now() });
+        const contactSrc = markSource(cur, sanitizeContacts(cur.contacts), contacts, 'site');
+        const upd = store.patchLead(lead.id, { contacts, messengersCheckedAt: Date.now(), ...(contactSrc ? { contactSrc } : {}) });
         send({ type: 'update', lead: withDemoInfo(upd) });
       });
     }
@@ -906,6 +909,8 @@ async function enrichLead(lead) {
       if (contacts.phones.length > before.phones.length) report.found.push('телефон');
       report.messengers = 'ok';
       const patch = { contacts, messengersCheckedAt: Date.now() };
+      const contactSrc = markSource(cur, before, contacts, 'site');
+      if (contactSrc) patch.contactSrc = contactSrc;
       if (before.website !== contacts.website) patch.site = null;
       cur = store.patchLead(lead.id, patch);
     } catch (e) {
@@ -930,13 +935,19 @@ async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
         for (const k of ['tagline', 'sub', 'about', 'features', 'services', 'steps', 'marquee']) if (extra[k]?.length || typeof extra[k] === 'string') cfg[k] = extra[k];
         const d = extra.design || {};
         if (cfg.theme) {
-          if (d.palette) cfg.theme.palette = d.palette;
-          if (d.layout && d.layout !== cfg.theme.layout) {
+          // выбор нейросети берём, только если он среди лучших вариантов автоподбора:
+          // так она уточняет характер, но не ставит кафе чужой шаблон или случайную палитру
+          const top = designOptions(decorate(lead), priceLevel(lead.goods, lead.kind), { limit: 4 });
+          const okLayout = new Set([cfg.theme.layout, templateFor(cfg.kind).id]);
+          if (d.palette && top.some((o) => o.palette === d.palette)) {
+            cfg.theme.palette = d.palette;
+            if (d.font) cfg.theme.font = d.font;
+          }
+          if (d.layout && d.layout !== cfg.theme.layout && okLayout.has(d.layout)) {
             // у каждого шаблона свои скругления и кнопки
             const t = templateFor(d.layout);
             Object.assign(cfg.theme, { layout: t.id, radius: t.radius, button: t.button });
           }
-          if (d.font) cfg.theme.font = d.font;
         }
       }
     } catch (e) {
@@ -944,6 +955,130 @@ async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
     }
   }
   return { config: cfg, aiError };
+}
+
+// Сохранить демо: файлы на диск, статус «Демо», по желанию сразу на Vercel. Общий для конструктора и «Демо всем».
+async function saveDemo(lead, config, { publish = false } = {}) {
+  const { slug } = writeSiteFiles(lead, config);
+  const changed = JSON.stringify(lead.demo?.config) !== JSON.stringify(config);
+  if (changed) {
+    const dir = path.join(store.SITES_DIR, slug);
+    for (const name of ['phone.png', 'phone.html']) fs.rmSync(path.join(dir, name), { force: true });
+  }
+  let upd = store.patchLead(lead.id, { demo: { ...(lead.demo || {}), ...(changed ? { shotAt: null, videoAt: null, videoInfo: null, videoDeskAt: null, videoDeskInfo: null } : {}), config, slug, savedAt: Date.now() }, ...(lead.status === 'new' || lead.status === 'work' ? { status: 'demo', statusAt: Date.now() } : {}) });
+  const s = store.settings();
+  let publishError = '';
+  if (s.vercelToken && publish) {
+    try {
+      const r = await withTimeout(publishToVercel(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug)), 45000);
+      upd = store.patchLead(lead.id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl } });
+      await registerSite(slug, lead.name);
+    } catch (e) {
+      publishError = e.message;
+    }
+  }
+  return { lead: upd, slug, publishError };
+}
+
+// ───────── видео демо: телефон (вертикальное) и компьютер (горизонтальное) ─────────
+const VIDEO_FILES = { phone: 'preview.mp4', desktop: 'preview-desktop.mp4' };
+const videoState = { id: '', name: '', mode: '', p: 0, startedAt: 0 };
+async function recordVideos(lead, modes = ['phone', 'desktop']) {
+  if (!lead.demo?.slug) throw new Error('Сначала сохраните демо');
+  if (videoBusy) throw Object.assign(new Error('Уже записываю другое видео, подождите'), { code: 409 });
+  videoBusy = true;
+  Object.assign(videoState, { id: lead.id, name: lead.name, mode: modes[0], p: 0, startedAt: Date.now() });
+  try {
+    const slug = lead.demo.slug;
+    const muxerSrc = (readEmbedded('public/vendor/mp4-muxer.js') || fs.readFileSync(path.join(PUBLIC, 'vendor', 'mp4-muxer.js'))).toString('utf8');
+    const pr = await printer();
+    const out = {};
+    for (const mode of modes) {
+      videoState.mode = mode;
+      videoState.p = 0;
+      const r = await withTimeout(
+        pr.scrollVideo(selfUrl(`/demo/${slug}/`), { muxerSrc, device: mode, onProgress: (p) => (videoState.p = p) }),
+        900000,
+        'Видео записывалось слишком долго',
+      );
+      fs.writeFileSync(path.join(store.SITES_DIR, slug, VIDEO_FILES[mode]), r.mp4);
+      out[mode] = { seconds: r.seconds, size: r.mp4.length, codec: r.codec, width: r.width, height: r.height };
+    }
+    const cur = store.getLead(lead.id) || lead;
+    const patch = { ...cur.demo };
+    if (out.phone) Object.assign(patch, { videoAt: Date.now(), videoInfo: out.phone });
+    if (out.desktop) Object.assign(patch, { videoDeskAt: Date.now(), videoDeskInfo: out.desktop });
+    return store.patchLead(lead.id, { demo: patch });
+  } finally {
+    videoBusy = false;
+    Object.assign(videoState, { id: '', name: '', mode: '', p: 0, startedAt: 0 });
+  }
+}
+
+// ───────── «Демо всем»: несколько заведений одной кнопкой, по очереди, в фоне ─────────
+const bulkDemo = { running: false, items: [], opts: {}, startedAt: 0, finishedAt: 0, cancel: false };
+const bulkView = () => ({
+  running: bulkDemo.running,
+  startedAt: bulkDemo.startedAt,
+  finishedAt: bulkDemo.finishedAt,
+  opts: bulkDemo.opts,
+  total: bulkDemo.items.length,
+  done: bulkDemo.items.filter((x) => ['ok', 'skip', 'err'].includes(x.state)).length,
+  items: bulkDemo.items.map(({ id, name, state, step, error, url }) => ({ id, name, state, step, error, url })),
+  video: videoState.id ? { id: videoState.id, mode: videoState.mode, p: Math.round(videoState.p * 100) } : null,
+});
+
+async function runBulkDemo() {
+  const o = bulkDemo.opts;
+  const s = store.settings();
+  for (const it of bulkDemo.items) {
+    if (bulkDemo.cancel) {
+      if (it.state === 'wait') Object.assign(it, { state: 'skip', step: 'Отменено' });
+      continue;
+    }
+    let lead = store.getLead(it.id);
+    if (!lead) { Object.assign(it, { state: 'skip', step: 'Нет в базе' }); continue; }
+    try {
+      it.state = 'work';
+      const has = !!lead.demo?.slug;
+      const did = [];
+      if (!has || o.rebuild) {
+        // товары, цены и фото с карт, как при первом открытии конструктора
+        if (!lead.detailsAt && !(lead.goods || []).length && lead.source === '2gis' && s.dgisKey) {
+          it.step = 'Подтягиваю прайс и фото с карт';
+          try { await enrichLead(lead); lead = store.getLead(it.id) || lead; } catch {}
+        }
+        it.step = o.ai && hasAi(s) ? 'Нейросеть пишет тексты' : 'Собираю сайт';
+        const r = await ensureConfig(lead, { regenerate: true, ai: !!o.ai });
+        if (r.aiError) it.error = 'ИИ: ' + r.aiError;
+        it.step = o.publish && s.vercelToken ? 'Сохраняю и публикую' : 'Сохраняю';
+        const saved = await saveDemo(lead, r.config, { publish: !!o.publish });
+        lead = saved.lead;
+        if (saved.publishError) it.error = 'Vercel: ' + saved.publishError;
+        did.push(has ? 'пересобрано' : 'демо готово');
+        if (o.publish && lead.demo?.publishedUrl && !saved.publishError) did.push('опубликовано');
+      } else if (o.publish && !lead.demo.publishedUrl && s.vercelToken && lead.demo.config) {
+        it.step = 'Публикую';
+        const saved = await saveDemo(lead, lead.demo.config, { publish: true });
+        lead = saved.lead;
+        if (saved.publishError) it.error = 'Vercel: ' + saved.publishError;
+        else did.push('опубликовано');
+      }
+      if (o.video) {
+        const modes = (o.videoModes || ['phone', 'desktop']).filter((x) => VIDEO_FILES[x]);
+        it.step = 'Записываю видео';
+        lead = await recordVideos(lead, modes);
+        did.push('видео записано');
+      }
+      it.url = lead.demo?.publishedUrl || (lead.demo?.slug ? `/demo/${lead.demo.slug}/` : '');
+      if (did.length) Object.assign(it, { state: 'ok', step: did.join(', ').replace(/^./, (c) => c.toUpperCase()) });
+      else Object.assign(it, { state: 'skip', step: 'Демо уже было' });
+    } catch (e) {
+      Object.assign(it, { state: 'err', step: 'Ошибка', error: e.message });
+    }
+  }
+  bulkDemo.running = false;
+  bulkDemo.finishedAt = Date.now();
 }
 
 function writeSiteFiles(lead, config) {
@@ -958,6 +1093,7 @@ function writeSiteFiles(lead, config) {
 // ───────── роутер ─────────
 
 let extApi = null;
+let outreachApi = null;
 async function api(req, res, url) {
   const m = req.method;
   const p = url.pathname;
@@ -970,6 +1106,8 @@ async function api(req, res, url) {
   if (p === '/api/tgbot' || p.startsWith('/api/tgbot/')) return tgbotApi(req, res, url, { json, readBody });
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
+  // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -1000,7 +1138,7 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
@@ -1168,6 +1306,30 @@ async function api(req, res, url) {
     return json(res, 200, { deleted: removed.length, ids: removed.map((l) => l.id), unpublished: removed.filter((l) => l.demo?.publishedUrl).length });
   }
 
+  // «Демо всем»: запуск, ход, отмена
+  if (p === '/api/demo/bulk' && m === 'GET') {
+    // leads=a,b: свежие карточки тех, что только что готовы
+    const want = (url.searchParams.get('leads') || '').split(',').filter(Boolean).slice(0, 50);
+    return json(res, 200, { ...bulkView(), leads: want.map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo) });
+  }
+  if (p === '/api/demo/bulk' && m === 'DELETE') {
+    bulkDemo.cancel = true;
+    return json(res, 200, bulkView());
+  }
+  if (p === '/api/demo/bulk' && m === 'POST') {
+    const b = await readBody(req);
+    if (bulkDemo.running) return json(res, 409, { error: 'Демо уже собираются, дождитесь конца', ...bulkView() });
+    const ids = [...new Set(Array.isArray(b.ids) ? b.ids.map(String) : [])].filter((id) => store.getLead(id)).slice(0, 200);
+    if (!ids.length) return json(res, 400, { error: 'Не выбрано ни одного заведения' });
+    Object.assign(bulkDemo, {
+      running: true, cancel: false, startedAt: Date.now(), finishedAt: 0,
+      opts: { ai: b.ai !== false, publish: !!b.publish, video: !!b.video, rebuild: !!b.rebuild, videoModes: Array.isArray(b.videoModes) ? b.videoModes : ['phone', 'desktop'] },
+      items: ids.map((id) => ({ id, name: store.getLead(id).name, state: 'wait', step: 'В очереди', error: '', url: '' })),
+    });
+    runBulkDemo().catch((e) => { bulkDemo.running = false; console.error('bulk demo', e); });
+    return json(res, 200, bulkView());
+  }
+
   if (p === '/api/leads/bulk-status' && m === 'POST') {
     const b = await readBody(req);
     if (!STATUSES.some((s) => s.id === b.status)) return json(res, 400, { error: 'Нет такого статуса' });
@@ -1319,6 +1481,8 @@ async function api(req, res, url) {
       if (b.contacts) {
         const c = sanitizeContacts({ ...emptyContacts(), ...b.contacts });
         patch.contacts = c;
+        const contactSrc = manualSource(lead, sanitizeContacts(lead.contacts), c);
+        if (contactSrc) patch.contactSrc = contactSrc;
         // контакты поправил человек: теперь они известны
         patch.contactsKnown = true;
         if (c.website) patch.verification = { ...(patch.verification || lead.verification), website: null };
@@ -1452,7 +1616,7 @@ async function api(req, res, url) {
       const url =
         ch === 'wa' && c.whatsapp ? `https://wa.me/${String(c.whatsapp).replace(/\D/g, '')}?text=${t}`
         : ch === 'tg' && tgUser ? (/^\+?\d{10,}$/.test(tgUser) ? `https://t.me/+${tgUser.replace(/\D/g, '')}` : `https://t.me/${tgUser}?text=${t}`)
-        : ch === 'max' && c.max ? (/^https?:/i.test(c.max) ? c.max : 'https://max.ru/' + c.max)
+        : ch === 'max' && c.max ? (/^https?:/i.test(c.max) ? c.max : /^\+?\d{10,13}$/.test(c.max) ? 'https://web.max.ru/' : 'https://max.ru/' + c.max)
         : ch === 'vk' && c.vk ? (/^https?:/i.test(c.vk) ? c.vk : 'https://vk.com/' + c.vk)
         : '';
       if (!url) {
@@ -1494,26 +1658,19 @@ async function api(req, res, url) {
       }
       if (!act && m === 'PUT') {
         const b = await readBody(req);
-        const { slug } = writeSiteFiles(lead, b.config);
-        const changed = JSON.stringify(lead.demo?.config) !== JSON.stringify(b.config);
-        if (changed) {
-          const dir = path.join(store.SITES_DIR, slug);
-          for (const name of ['phone.png', 'phone.html']) fs.rmSync(path.join(dir, name), { force: true });
-        }
-        let upd = store.patchLead(id, { demo: { ...(lead.demo || {}), ...(changed ? { shotAt: null, videoAt: null, videoInfo: null } : {}), config: b.config, slug, savedAt: Date.now() }, ...(lead.status === 'new' || lead.status === 'work' ? { status: 'demo', statusAt: Date.now() } : {}) });
         // сразу выкладываем на Vercel: в сообщение уйдёт готовая ссылка
         const s = store.settings();
-        let publishError = '';
-        if (s.vercelToken && s.autoPublish === true && b.publish === true) {
-          try {
-            const r = await withTimeout(publishToVercel(s.vercelToken, slug, withBeacon(renderSite(b.config), s.hubUrl, slug)), 45000);
-            upd = store.patchLead(id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl } });
-            await registerSite(slug, lead.name);
-          } catch (e) {
-            publishError = e.message;
-          } 
-        }
-        return json(res, 200, { lead: withDemoInfo(upd), localUrl: `/demo/${slug}/`, publishedUrl: upd.demo.publishedUrl || '', publishError });
+        const r = await saveDemo(lead, b.config, { publish: s.autoPublish === true && b.publish === true });
+        return json(res, 200, { lead: withDemoInfo(r.lead), localUrl: `/demo/${r.slug}/`, publishedUrl: r.lead.demo.publishedUrl || '', publishError: r.publishError });
+      }
+      // Автоподбор оформления под это заведение: следующий вариант из списка (лучший первым)
+      if (act === 'design' && m === 'POST') {
+        const b = await readBody(req);
+        const d = decorate(lead);
+        // ниша заведения, а не шаблона: шаблон автоподбор выбирает сам (кондитерская в «кафе» получает «Печь»)
+        const pick = nextDesign(d, priceLevel(lead.goods, lead.kind), b.current || {});
+        if (!pick) return json(res, 404, { error: 'Нет вариантов' });
+        return json(res, 200, pick);
       }
       if (act === 'publish' && m === 'POST') {
         const s = store.settings();
@@ -1529,27 +1686,22 @@ async function api(req, res, url) {
           return json(res, 502, { error: e.message });
         }
       }
-      // Видео-превью: прокрутка демо на телефоне, 60 кадров в секунду
+      // Видео демо: телефон и компьютер, 60 кадров в секунду. Ход записи: GET .../demo/video
+      if (act === 'video' && m === 'GET') return json(res, 200, { busy: videoBusy, ...(videoState.id === id ? { mode: videoState.mode, p: Math.round(videoState.p * 100) } : {}) });
       if (act === 'video' && m === 'POST') {
-        if (!lead.demo?.slug) return json(res, 400, { error: 'Сначала сохраните демо' });
-        if (videoBusy) return json(res, 409, { error: 'Уже записываю другое видео, подождите минуту' });
-        videoBusy = true;
+        const b = await readBody(req);
+        const modes = b.mode === 'phone' || b.mode === 'desktop' ? [b.mode] : ['phone', 'desktop'];
         try {
-          const slug = lead.demo.slug;
-          const muxerSrc = (readEmbedded('public/vendor/mp4-muxer.js') || fs.readFileSync(path.join(PUBLIC, 'vendor', 'mp4-muxer.js'))).toString('utf8');
-          const pr = await printer();
-          const r = await withTimeout(pr.scrollVideo(selfUrl(`/demo/${slug}/`), { muxerSrc }), 240000, 'Видео записывалось слишком долго');
-          fs.writeFileSync(path.join(store.SITES_DIR, slug, 'preview.mp4'), r.mp4);
-          const upd = store.patchLead(id, { demo: { ...lead.demo, videoAt: Date.now(), videoInfo: { seconds: r.seconds, size: r.mp4.length, codec: r.codec } } });
-          return json(res, 200, { lead: withDemoInfo(upd), url: `/demo/${slug}/preview.mp4?t=${Date.now()}`, ...upd.demo.videoInfo });
-        } finally {
-          videoBusy = false;
+          const upd = await recordVideos(lead, modes);
+          return json(res, 200, { lead: withDemoInfo(upd), url: `/demo/${upd.demo.slug}/preview.mp4?t=${Date.now()}`, ...(upd.demo.videoInfo || {}) });
+        } catch (e) {
+          return json(res, e.code === 409 ? 409 : 500, { error: e.message });
         }
       }
       // Показать файл в папке (Windows): чтобы перетащить видео в мессенджер
       if (act === 'reveal' && m === 'POST') {
         const b = await readBody(req);
-        const name = b.file === 'video' ? 'preview.mp4' : 'phone.png';
+        const name = b.file === 'video' ? 'preview.mp4' : b.file === 'video-desktop' ? 'preview-desktop.mp4' : 'phone.png';
         const f = path.join(store.SITES_DIR, lead.demo?.slug || '_', name);
         if (!fs.existsSync(f)) return json(res, 404, { error: 'Файла ещё нет' });
         if (process.platform === 'win32') exec(`explorer /select,"${f}"`);
@@ -1665,6 +1817,7 @@ export const ready = new Promise((resolve, reject) => {
     console.log(`Витрина запущена: ${url}`);
     if (process.env.NO_OPEN !== '1' && process.platform === 'win32') exec(`start "" ${url}`);
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo }); // фоновая проверка мессенджеров по номеру
     resolve(url);
   });
 });

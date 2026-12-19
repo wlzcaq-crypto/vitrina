@@ -2,6 +2,7 @@ import { $, $$, esc, icon, api, toast } from './util.js';
 import { state, emit, bulkDelete } from './state.js';
 import { openAddLead, openImport, confirmModal } from './modals.js';
 import { botCardHtml, mountBotCard } from './tgbot.js';
+import { outreachCardHtml, mountOutreachCard } from './outreach.js';
 
 let root;
 
@@ -34,6 +35,8 @@ ${keyField('vercelToken', 'Токен Vercel', s.has.vercelToken, s.masked.verce
 <label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish === true ? 'checked' : ''}><span class="sw"></span>Публиковать демо при нажатии «Сохранить»: ссылка сама попадёт в сообщение</label></section>
 
 ${botCardHtml()}
+
+${outreachCardHtml()}
 
 ${hubCard(s)}
 
@@ -91,6 +94,7 @@ ${hubCard(s)}
   loadBackups();
   loadDiscord();
   mountBotCard(root, s);
+  mountOutreachCard(root);
   root.addEventListener('input', (e) => { if (e.target.id === 'aiModelSearch') renderModels(); });
   root.addEventListener('change', async (e) => {
     if (e.target.id === 'aiProvider') { aiModels = []; return void ($('#ai-card', root).innerHTML = aiCard(state.settings, e.target.value)); }
