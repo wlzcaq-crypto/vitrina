@@ -178,11 +178,23 @@ fn start_server(app: &AppHandle, win: WebviewWindow) {
     let data = data_dir(app);
     let _ = std::fs::create_dir_all(&data);
     let log = data.join("vitrina.log");
+    // Mac на Intel: сервер — обычный node, код и интерфейс лежат в Resources/server (см. build-exe.mjs)
+    let plain = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|d| d.join("server"))
+        .filter(|d| d.join("vitrina.cjs").is_file());
     let mut cmd = Command::new(&exe);
+    if let Some(dir) = &plain {
+        cmd.arg(dir.join("vitrina.cjs")).env("VITRINA_APP_DIR", dir);
+    } else {
+        cmd.env("VITRINA_APP_DIR", app_dir());
+    }
     cmd.arg("--sidecar")
         .arg(format!("--port={port}"))
         .env("VITRINA_DATA_DIR", &data)
-        .env("VITRINA_APP_DIR", app_dir())
+        .env("VITRINA_PACKAGED", "1")
         .current_dir(if cfg!(windows) { app_dir() } else { data.clone() })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

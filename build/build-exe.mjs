@@ -20,10 +20,12 @@ const OUT_ARG = (process.argv.find((a) => a.startsWith('--out=')) || '').slice(6
 const TARGET = OUT_ARG ? path.resolve(ROOT, OUT_ARG) : path.join(ROOT, CONSOLE ? 'Vitrina-console.exe' : 'Vitrina.exe');
 const rel = (p) => path.relative(ROOT, p).replace(/\\/g, '/');
 
+// --plain-dir=<папка>: без SEA. Сервер = обычный node, рядом папка с vitrina.cjs и файлами интерфейса.
+// Нужно для Mac на Intel: там любая вставка кода в node (и --build-sea, и postject) ломает
+// thread-local переменные, и dyld не запускает файл («unsupported thread-local, larger than 4GB»).
+const PLAIN_DIR = (process.argv.find((a) => a.startsWith('--plain-dir=')) || '').slice(12);
 const [major] = process.versions.node.split('.').map(Number);
-// Intel-Mac собирается через postject (см. ниже): там хватает Node 22+
-const POSTJECT = process.platform === 'darwin' && process.arch === 'x64';
-if (major < (POSTJECT ? 22 : 25)) {
+if (major < (PLAIN_DIR ? 22 : 25)) {
   console.error(`Нужен Node.js 25+ (есть ${process.version}): для node --build-sea`);
   process.exit(1);
 }
@@ -77,25 +79,19 @@ const cfg = {
   useSnapshot: false,
   assets,
 };
-// На Mac с Intel файл от node --build-sea (Node 25) падает при запуске (SIGSEGV, проверено в GitHub Actions),
-// поэтому там идём старым путём из документации Node: blob + postject в node без подписи.
-if (POSTJECT) {
-  const blob = path.join(OUT, 'sea-prep.blob');
-  fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, output: blob }, null, 2));
-  const steps = [
-    [process.execPath, ['--experimental-sea-config', cfgFile]],
-    ['cp', [process.execPath, built]],
-    ['chmod', ['755', built]],
-    ['codesign', ['--remove-signature', built]],
-    ['npx', ['--yes', 'postject@1.0.0-alpha.6', built, 'NODE_SEA_BLOB', blob, '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2', '--macho-segment-name', 'NODE_SEA']],
-  ];
-  for (const [cmd, args] of steps) {
-    const r = spawnSync(cmd, args, { cwd: ROOT, stdio: 'inherit' });
-    if (r.status !== 0) {
-      console.error(`${cmd} завершился с ошибкой`);
-      process.exit(1);
-    }
+if (PLAIN_DIR) {
+  const dir = path.resolve(ROOT, PLAIN_DIR);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(bundle, path.join(dir, 'vitrina.cjs'));
+  for (const [key, file] of Object.entries(assets)) {
+    fs.mkdirSync(path.dirname(path.join(dir, key)), { recursive: true });
+    fs.copyFileSync(file, path.join(dir, key));
   }
+  // официальный node без изменений: его подпись цела, macOS запускает его спокойно
+  fs.copyFileSync(process.execPath, built);
+  fs.chmodSync(built, 0o755);
+  console.log(`Без SEA: node + ${rel(dir)}/vitrina.cjs`);
 } else {
   fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2));
   const r = spawnSync(process.execPath, ['--build-sea', cfgFile], { cwd: ROOT, stdio: 'inherit' });
@@ -109,7 +105,7 @@ if (POSTJECT) {
 if (!CONSOLE && process.platform === 'win32') setSubsystem(built, 2);
 // macOS не запускает программу со сломанной подписью (а вставка кода в node её ломает):
 // подписываем заново «для себя» (ad-hoc), как велит документация Node SEA.
-if (process.platform === 'darwin') {
+if (process.platform === 'darwin' && !PLAIN_DIR) {
   const c = spawnSync('codesign', ['--force', '--sign', '-', built], { stdio: 'inherit' });
   if (c.status !== 0) {
     console.error('codesign не смог подписать сервер');

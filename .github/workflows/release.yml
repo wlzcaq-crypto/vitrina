@@ -63,8 +63,6 @@ jobs:
           - name: Mac (Intel)
             key: mac-x64
             os: macos-15-intel
-            # сервер из Node 25 на Intel-Mac падает при запуске (dyld: thread-local larger than 4GB)
-            node: '24'
           - name: Linux
             key: linux
             # самая старая поддерживаемая Ubuntu: AppImage запустится и на новых системах
@@ -76,7 +74,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node || '25' }}
+          node-version: '25'
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -139,21 +137,20 @@ jobs:
           # сервер (Node SEA) должен запускаться и отвечать: strip или подпись могли его сломать
           SRV=$(ls target/release/vitrina-server* 2>/dev/null | head -1)
           [ -n "$SRV" ] || SRV=$(ls desktop/src-tauri/binaries/vitrina-server-* | head -1)
+          ARGS=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            # проверяем ровно то, что лежит в программе
+            APPB=target/release/bundle/macos/Vitrina.app
+            SRV="$APPB/Contents/MacOS/vitrina-server"
+            RES="$APPB/Contents/Resources/server"
+            if [ -f "$RES/vitrina.cjs" ]; then ARGS=("$RES/vitrina.cjs"); export VITRINA_APP_DIR="$RES" VITRINA_PACKAGED=1; echo "сервер без SEA: node + vitrina.cjs"; fi
+          fi
           file "$SRV" || true
           if [ "$RUNNER_OS" = macOS ]; then
             codesign -dvv "$SRV" 2>&1 | head -12 || true
-            # диагностика: что ломает запуск — переподпись node или вставка кода
-            set +e
-            T=$(mktemp -d); cp "$(command -v node)" "$T/n1"; "$T/n1" -e "console.log('node как есть: ok')"
-            cp "$T/n1" "$T/n2"; codesign --remove-signature "$T/n2"; "$T/n2" -e "console.log('без подписи: ok')"
-            codesign --force --sign - "$T/n2"; "$T/n2" -e "console.log('ad-hoc: ok')"
-            B=$(ls desktop/src-tauri/binaries/vitrina-server-* | head -1)
-            (VITRINA_DATA_DIR="$T" NO_OPEN=1 VITRINA_NO_UPDATES=1 "$B" --no-window --port=4398 > "$T/o.txt" 2>&1 & P=$!; sleep 4; kill -0 $P 2>/dev/null && echo "сервер до Tauri: запускается" || { echo "сервер до Tauri: падает"; head -3 "$T/o.txt"; }; kill $P 2>/dev/null)
-            otool -l "$B" | grep -A3 "segname NODE_SEA\|sectname __thread" | head -30
-            set -e
           fi
           D=$(mktemp -d)
-          VITRINA_DATA_DIR="$D" VITRINA_NO_UPDATES=1 NO_OPEN=1 "$SRV" --no-window --port=4399 > "$D/out.txt" 2>&1 &
+          VITRINA_DATA_DIR="$D" VITRINA_NO_UPDATES=1 NO_OPEN=1 "$SRV" "${ARGS[@]}" --no-window --port=4399 > "$D/out.txt" 2>&1 &
           PID=$!
           # первый запуск нового файла на Mac долго проверяет система: ждём до 3 минут
           for i in $(seq 1 180); do

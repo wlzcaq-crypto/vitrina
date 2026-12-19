@@ -24,6 +24,9 @@ const INSTALLER = process.argv.includes('--installer');
 const MAC = process.platform === 'darwin';
 // какие установщики собирать на этой ОС (список bundle.targets в tauri.conf.json общий для всех)
 const BUNDLES = WIN ? ['nsis'] : MAC ? ['dmg'] : ['appimage', 'deb'];
+// Mac на Intel: сервер без SEA (обычный node + desktop/src-tauri/server/vitrina.cjs), см. build-exe.mjs
+const PLAIN = process.env.VITRINA_PLAIN === '1' || (MAC && process.arch === 'x64');
+const PLAIN_DIR = path.join(TAURI, 'server');
 const t0 = Date.now();
 
 const step = (n, text) => console.log(`\n[${n}/5] ${text}`);
@@ -70,9 +73,10 @@ if (!fs.existsSync(path.join(ROOT, 'node_modules', 'esbuild'))) {
   if (run('npm', ['install', '--no-audit', '--no-fund']) !== 0) fail('npm install в корне проекта не прошёл');
 }
 const [nodeMajor] = process.versions.node.split('.').map(Number);
-if (nodeMajor < (process.platform === 'darwin' && process.arch === 'x64' ? 22 : 25)) fail(`нужен Node.js 25 или новее (сейчас ${process.version}): https://nodejs.org`);
+if (nodeMajor < (PLAIN ? 22 : 25)) fail(`нужен Node.js 25 или новее (сейчас ${process.version}): https://nodejs.org`);
 const sidecar = path.join(TAURI, 'binaries', `vitrina-server-${triple}${EXE}`);
-if (run(process.execPath, [path.join(ROOT, 'build', 'build-exe.mjs'), '--console', `--out=${sidecar}`], { shell: false }) !== 0) fail('сервер не собрался (см. сообщения выше)');
+fs.rmSync(PLAIN_DIR, { recursive: true, force: true });
+if (run(process.execPath, [path.join(ROOT, 'build', 'build-exe.mjs'), '--console', `--out=${sidecar}`, ...(PLAIN ? [`--plain-dir=${PLAIN_DIR}`] : [])], { shell: false }) !== 0) fail('сервер не собрался (см. сообщения выше)');
 
 // 3. Tauri CLI
 step(3, 'Проверяю Tauri CLI');
@@ -84,6 +88,8 @@ if (!fs.existsSync(path.join(DESKTOP, 'node_modules', '@tauri-apps', 'cli'))) {
 // 4. tauri build
 step(4, `Собираю окно на Tauri${INSTALLER ? ' и установщик' : ''}. Первый раз это 5–10 минут, дальше быстрее`);
 const args = ['tauri', 'build', ...(INSTALLER ? ['--bundles', BUNDLES.join(',')] : ['--no-bundle'])];
+// папку server/ кладём в Resources программы (оболочка найдёт её сама)
+if (PLAIN) args.push('--config', JSON.stringify({ bundle: { resources: ['server/**/*'] } }));
 // linuxdeploy (сборка AppImage) по умолчанию «ужимает» программы командой strip, а она стирает
 // встроенный в сервер код Витрины (Node SEA). Запрещаем.
 if (!WIN && !MAC) env.NO_STRIP = 'true';
