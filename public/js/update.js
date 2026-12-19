@@ -48,13 +48,14 @@ function render() {
     if (st.installing) body = `<small>Ставлю обновление, Витрина сейчас закроется и откроется снова…</small>`;
     else if (d.state === 'loading') {
       const pct = d.total ? Math.round((d.got / d.total) * 100) : 0;
-      body = `<div class="upd-bar"><i style="width:${pct}%"></i></div><small>Скачиваю: ${mb(d.got)} из ${d.total ? mb(d.total) : '?'} МБ</small>`;
+      body = `<div class="upd-bar"><i style="width:${pct}%"></i></div><small>Скачиваю: ${mb(d.got)} из ${d.total ? mb(d.total) : '?'} МБ${d.via === 'curl' ? ' (запасной способ)' : ''}</small>`;
     } else if (d.state === 'done') {
       body = st.canInstall
         ? `<button class="btn acc sm" data-u="install">Установить и перезапустить</button>`
         : `<small>Файл скачан. Установка работает в программе для Windows.</small><a href="${esc(l.url)}" target="_blank" rel="noopener">Открыть страницу релиза</a>`;
     } else {
-      body = `${d.state === 'error' ? `<small>${esc(d.error)}</small>` : ''}<button class="btn acc sm" data-u="download">${d.state === 'error' ? 'Скачать ещё раз' : 'Скачать обновление'}</button>`;
+      const direct = l.asset?.url ? `<a href="${esc(l.asset.url)}" target="_blank" rel="noopener">Скачать установщик через браузер</a>` : '';
+      body = `${d.state === 'error' ? `<small>${esc(d.error)}</small>` : ''}<button class="btn acc sm" data-u="download">${d.state === 'error' ? 'Скачать ещё раз' : 'Скачать обновление'}</button>${d.state === 'error' ? direct : ''}`;
     }
     card = `<div class="upd-card"><b>Вышла версия ${esc(l.version)}</b>${notes ? `<small>${notes}</small>` : ''}${body}<a href="${esc(l.url)}" target="_blank" rel="noopener">Что нового</a></div>`;
   }
