@@ -1,0 +1,273 @@
+// Мессенджеры по номеру и автоотправка (сервер: lib/outreach.js, браузер: lib/messengers.js).
+//  • в карточке: откуда каждый контакт (с карт, с сайта, вписан вручную, найден по номеру), кнопка «Проверить по номеру»
+//    и «Отправить автоматически»;
+//  • в выделении списка: «Проверить мессенджеры» и «Автоотправка» (с планом и подтверждением);
+//  • в настройках: вход в WhatsApp, Telegram, MAX и VK, лимиты, паузы, порядок мессенджеров;
+//  • плашка внизу экрана, пока идёт автоотправка.
+import { $, esc, icon, api, toast, plural } from './util.js';
+import { state, upsert } from './state.js';
+
+const NAMES = { wa: 'WhatsApp', tg: 'Telegram', max: 'MAX', vk: 'VK' };
+const FIELD = { wa: 'whatsapp', tg: 'telegram', max: 'max', vk: 'vk' };
+const KEY_OF = { whatsapp: 'wa', telegram: 'tg', max: 'max', vk: 'vk' };
+const SRC = { maps: 'указан в картах', site: 'с сайта', manual: 'вписан вручную', phone: 'найден по номеру' };
+
+export let ost = null; // последнее состояние с сервера
+let since = Date.now();
+let timer = null;
+const subs = new Set();
+export const onOutreach = (fn) => (subs.add(fn), () => subs.delete(fn));
+
+export async function refreshOutreach() {
+  try {
+    const r = await api(`/api/outreach?since=${since}`);
+    apply(r);
+  } catch {}
+  return ost;
+}
+function apply(r) {
+  if (!r?.settings) return;
+  ost = r;
+  for (const l of r.leads || []) upsert(l);
+  if (r.now) since = r.now - 1000;
+  if (r.lead) upsert(r.lead);
+  for (const f of subs) try { f(r); } catch {}
+  paintBar();
+  schedule();
+}
+function schedule() {
+  clearTimeout(timer);
+  const busy = ost && (ost.send.running || ost.check.running || ost.check.left || ost.login?.running);
+  timer = setTimeout(refreshOutreach, busy ? 3000 : 30000);
+}
+
+/** Откуда контакт */
+export function contactSource(l, field) {
+  const s = l.contactSrc?.[field];
+  if (s) return s;
+  return l.contacts?.[field] ? 'maps' : '';
+}
+/** Метка источника для списка контактов в карточке */
+export function srcTag(l, field) {
+  const s = contactSource(l, field);
+  if (!s) return '';
+  return `<span class="src-tag ${s === 'phone' ? 'found' : ''}" title="${s === 'phone' ? 'Программа нашла этот мессенджер по номеру телефона из карточки' : ''}">${SRC[s] || ''}</span>`;
+}
+
+// ───────── блок в карточке ─────────
+const checking = new Set();
+export function msgrBlock(l) {
+  const c = l.contacts || {};
+  if (!c.phones?.length) return '';
+  const res = l.msgr?.res || {};
+  const logged = ost?.settings?.logged || {};
+  const anyLogged = Object.values(logged).some(Boolean);
+  const row = (k) => {
+    const r = res[k];
+    const has = c[FIELD[k]];
+    const src = contactSource(l, FIELD[k]);
+    let v;
+    if (has && src !== 'phone') v = `<span class="muted">${SRC[src] || 'есть'}</span>`;
+    else if (r?.status === 'yes') v = `<b class="ok">найден по номеру</b>${r.phone ? ` <span class="muted mono">+${esc(r.phone)}</span>` : ''}${r.name ? ` <span class="muted">· ${esc(r.name)}</span>` : ''}`;
+    else if (r?.status === 'no') v = `<span class="muted">по номеру нет${r.note ? ` (${esc(r.note)})` : ''}</span>`;
+    else if (r?.status === 'login' || (!logged[k] && !r)) v = `<span class="muted">нужен вход в ${NAMES[k]} в настройках</span>`;
+    else if (r?.status === 'unknown') v = `<span class="warn">не понял ответ ${NAMES[k]}</span>`;
+    else if (r?.status === 'error') v = `<span class="warn" title="${esc(r.error || '')}">ошибка проверки</span>`;
+    else v = `<span class="muted">ещё не проверен</span>`;
+    return `<li><i class="dot" style="background:var(--${k})"></i><span>${NAMES[k]}</span><span class="v">${v}</span></li>`;
+  };
+  const busy = checking.has(l.id) || ost?.check?.current?.id === l.id;
+  const when = l.msgr?.at ? new Date(l.msgr.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  return `<div class="sect msgr"><div class="sect-h"><h3>Мессенджеры по номеру</h3><span class="grow"></span>
+<button class="btn sm" data-act="msgr-check" ${busy || !anyLogged ? 'disabled' : ''} title="${anyLogged ? 'Проверить номер в WhatsApp, Telegram, MAX и VK' : 'Сначала войдите в мессенджеры в настройках'}">${icon(busy ? 'refresh' : 'search', 14)}${busy ? 'Проверяю…' : when ? 'Проверить ещё раз' : 'Проверить по номеру'}</button></div>
+<ul class="chlist">${['wa', 'tg', 'max', 'vk'].map(row).join('')}</ul>
+<p class="muted small">${when ? `Проверено ${when}. ` : ''}${anyLogged ? 'Новые карточки с телефоном проверяются сами, по одной, с паузами.' : 'Чтобы программа искала мессенджеры по номеру, войдите в них один раз: Настройки → «Мессенджеры и автоотправка».'}</p></div>`;
+}
+
+/** Кнопка «Отправить автоматически» для вкладки «Сообщение» */
+export function autoSendButton(l) {
+  const logged = ost?.settings?.logged || {};
+  const c = l.contacts || {};
+  const can = (logged.tg && c.telegram) || (logged.wa && c.whatsapp) || (logged.max && (/^\+?\d{10,13}$/.test(c.max || '') || l.msgr?.res?.max?.status === 'yes'));
+  if (!can) return '';
+  return `<button class="btn" data-act="auto-send-one" title="Программа сама откроет мессенджер в своём браузере и отправит этот текст">${icon('send', 16)}Отправить автоматически</button>`;
+}
+
+/** Обработчик кнопок блока в карточке. Возвращает true, если кнопка наша. */
+export async function drawerAction(act, l, { text } = {}) {
+  if (act === 'msgr-check') {
+    checking.add(l.id);
+    upsert({ ...l });
+    try {
+      const r = await api('/api/outreach/check', { body: { ids: [l.id], wait: true, force: true } });
+      apply(r);
+      const found = Object.entries(r.lead?.msgr?.res || {}).filter(([, v]) => v.status === 'yes').map(([k]) => NAMES[k]);
+      toast(found.length ? `Нашёл по номеру: ${found.join(', ')}` : 'По номеру ничего нового не нашлось');
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      checking.delete(l.id);
+      const cur = state.leads.get(l.id);
+      if (cur) upsert({ ...cur });
+    }
+    return true;
+  }
+  if (act === 'auto-send-one') {
+    const { confirmModal } = await import('./modals.js');
+    const ok = await confirmModal({ title: `Отправить «${l.name}» автоматически?`, text: 'Программа откроет мессенджер в своём браузере и отправит текст из поля выше, как есть. Касание отметится само.', ok: 'Отправить', danger: false });
+    if (!ok) return true;
+    toast('Отправляю…');
+    try {
+      const r = await api('/api/outreach/send/one', { body: { id: l.id, text: text || '' } });
+      apply(r);
+      toast(`Отправлено в ${NAMES[r.ch]}`);
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+    return true;
+  }
+  return false;
+}
+
+// ───────── массовые действия ─────────
+export async function bulkCheck(ids) {
+  await refreshOutreach();
+  if (!Object.values(ost?.settings?.logged || {}).some(Boolean)) return toast('Сначала войдите в мессенджеры: Настройки → «Мессенджеры и автоотправка»', 'err');
+  const withPhone = ids.filter((id) => state.leads.get(id)?.contacts?.phones?.length);
+  if (!withPhone.length) return toast('У выбранных нет телефонов', 'err');
+  const r = await api('/api/outreach/check', { body: { ids: withPhone } });
+  apply(r);
+  toast(`В очереди на проверку: ${r.added}. Идёт фоном, по одной карточке`);
+}
+
+export async function bulkSend(ids) {
+  await refreshOutreach();
+  const p = await api('/api/outreach/send/plan', { body: { ids } });
+  const { show } = await import('./modals.js');
+  const groups = {};
+  for (const s of p.skip) (groups[s.why] ||= []).push(s.name);
+  const byCh = {};
+  for (const g of p.go) byCh[g.chName] = (byCh[g.chName] || 0) + 1;
+  const today = Math.min(p.go.length, p.leftToday);
+  const html = `<h2>Автоотправка</h2>
+${p.go.length ? `<p class="sec m-text">Отправлю ${p.go.length} ${plural(p.go.length, 'сообщение', 'сообщения', 'сообщений')}: ${Object.entries(byCh).map(([k, v]) => `${esc(k)} ${v}`).join(', ')}. Сегодня успею ${today} (лимит ${p.daily} в день), остальные завтра. Между сообщениями пауза ${Math.round(p.gapMin / 60)}–${Math.round(p.gapMax / 60)} мин, каждые 5 сообщений перерыв, только с ${p.from}:00 до ${p.to}:00.</p>` : '<p class="sec m-text">Отправлять некому.</p>'}
+${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.length}</summary><ul class="small">${Object.entries(groups).map(([why, names]) => `<li><b>${esc(why)}</b>: ${esc(names.slice(0, 6).join(', '))}${names.length > 6 ? ` и ещё ${names.length - 6}` : ''}</li>`).join('')}</ul></details>` : ''}
+<p class="muted small m-text">Холодные рассылки мессенджеры замечают: при жалобах на спам номер могут ограничить. Держите лимит небольшим, пишите только тем, кому это правда может пригодиться. Остановить можно в любой момент.</p>
+<div class="row m-actions"><button class="btn" data-close>Отмена</button>${p.go.length ? `<button class="btn pri" id="m-ok">${icon('send', 16)}Запустить</button>` : ''}</div>`;
+  show(html, (r) => {
+    $('#m-ok', r)?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/outreach/send/start', { body: { ids: p.go.map((x) => x.id), confirm: true } });
+        apply(res);
+        $('#modal-root').innerHTML = '';
+        toast(`Автоотправка запущена: ${res.added}`);
+      } catch (e) {
+        toast(e.message, 'err');
+      }
+    });
+  });
+}
+
+// ───────── плашка прогресса ─────────
+function paintBar() {
+  let bar = $('#outreach-bar');
+  const s = ost?.send;
+  const ch = ost?.check;
+  const show = s && (s.running || s.pausedReason);
+  if (!show) {
+    bar?.remove();
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'outreach-bar';
+    bar.className = 'outreach-bar';
+    document.body.append(bar);
+    bar.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-oa]');
+      if (!b) return;
+      try {
+        if (b.dataset.oa === 'stop') apply(await api('/api/outreach/send/stop', { body: {} }));
+        if (b.dataset.oa === 'show') await api('/api/outreach/show', { body: { on: true } });
+        if (b.dataset.oa === 'hide') apply(await api('/api/outreach/send/stop', { body: {} }));
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+    });
+  }
+  const left = s.nextAt ? Math.max(0, Math.round((s.nextAt - Date.now()) / 1000)) : 0;
+  const step = s.step ? esc(s.step) + (left ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '') : '';
+  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Автоотправка: ${s.sent} из ${s.total}</b><div class="muted small">${s.pausedReason ? esc(s.pausedReason) : step || 'Работаю'}${s.errors?.length ? ` · ошибок ${s.errors.length}` : ''}${ch?.running ? '' : ''}</div></div>
+<button class="btn sm ghost" data-oa="show" title="Показать окно браузера, в котором идёт отправка">${icon('monitor', 14)}Окно</button>
+<button class="btn sm danger" data-oa="${s.running ? 'stop' : 'hide'}">${s.running ? 'Остановить' : 'Закрыть'}</button>`;
+}
+
+// ───────── настройки ─────────
+let box = null;
+export function outreachCardHtml() {
+  return '<section class="set-card" id="outreach-card"><h2>Мессенджеры и автоотправка</h2><p class="muted small">Загружаю…</p></section>';
+}
+export async function mountOutreachCard(root) {
+  box = $('#outreach-card', root);
+  if (!box) return;
+  box.addEventListener('click', onCardClick);
+  onOutreach(() => box?.isConnected && !box.contains(document.activeElement) && renderCard());
+  await refreshOutreach();
+  renderCard();
+}
+function renderCard() {
+  if (!box || !ost) return;
+  const c = ost.settings;
+  const lg = ost.login || {};
+  const svc = (k) => {
+    const on = !!c.logged[k];
+    const busy = lg.running && lg.key === k;
+    return `<div class="msgr-svc"><i class="dot" style="background:var(--${k})"></i><b>${NAMES[k]}</b><span class="res ${on ? 'ok' : ''}">${busy ? 'Жду вход в окне браузера…' : on ? 'вход выполнен' : 'не подключён'}</span><span class="grow"></span>
+<button class="btn sm" data-oc="login" data-k="${k}" ${lg.running ? 'disabled' : ''}>${on ? 'Войти заново' : 'Войти'}</button>${on ? `<button class="btn sm ghost" data-oc="logout" data-k="${k}" title="Забыть вход в программе">Отключить</button>` : ''}</div>`;
+  };
+  const order = c.order.map((k) => NAMES[k]).join(' → ');
+  box.innerHTML = `<h2>Мессенджеры и автоотправка</h2>
+<p class="hint">Программа заходит в веб-версии мессенджеров в своём браузере. Войдите в каждый один раз: откроется окно с QR-кодом, отсканируйте его телефоном (как «Связанные устройства»). Приложения на компьютере для этого не нужны и продолжат работать.</p>
+${['tg', 'max', 'wa', 'vk'].map(svc).join('')}
+${lg.message && !lg.running ? `<p class="small ${lg.ok ? 'ok' : 'muted'}">${esc(lg.message)}</p>` : lg.running ? `<p class="small">${esc(lg.message || '')}</p>` : ''}
+<label class="tog"><input type="checkbox" data-oc-set="autoCheck" ${c.autoCheck ? 'checked' : ''}><span class="sw"></span>Искать мессенджеры по номеру у новых карточек (фоном, до ${c.checkDaily} номеров в день)</label>
+<p class="hint">VK по номеру человека не ищет никто: программа ищет сообщество заведения с этим номером. MAX ищет номер в поиске веб-версии.</p>
+<h3 class="small">Автоотправка</h3>
+<div class="row2"><div class="field"><label for="oa-daily">Сообщений в день, не больше</label><input class="inp mono" id="oa-daily" type="number" min="1" max="50" value="${c.daily}"></div>
+<div class="field"><label for="oa-order">Чем отправлять сначала</label><select class="sel" id="oa-order">${[['tg', 'max', 'wa'], ['max', 'tg', 'wa'], ['tg', 'wa', 'max'], ['wa', 'tg', 'max'], ['max', 'wa', 'tg']].map((o) => `<option value="${o.join(',')}" ${o.join(',') === c.order.join(',') ? 'selected' : ''}>${o.map((k) => NAMES[k]).join(' → ')}</option>`).join('')}</select></div></div>
+<div class="row2"><div class="field"><label for="oa-gmin">Пауза от, минут</label><input class="inp mono" id="oa-gmin" type="number" min="1" step="0.5" value="${+(c.gapMin / 60).toFixed(1)}"></div><div class="field"><label for="oa-gmax">до, минут</label><input class="inp mono" id="oa-gmax" type="number" min="1" step="0.5" value="${+(c.gapMax / 60).toFixed(1)}"></div></div>
+<div class="row2"><div class="field"><label for="oa-from">Писать с, часов</label><input class="inp mono" id="oa-from" type="number" min="0" max="23" value="${c.from}"></div><div class="field"><label for="oa-to">до, часов</label><input class="inp mono" id="oa-to" type="number" min="1" max="24" value="${c.to}"></div></div>
+<label class="tog"><input type="checkbox" data-oc-set="show" ${c.show ? 'checked' : ''}><span class="sw"></span>Показывать окно браузера во время отправки</label>
+<p class="hint">Сегодня отправлено ${c.sentLog.n} из ${c.daily}, проверено номеров ${c.checkLog.n}. Порядок: ${esc(order)}. Запуск: выделите заведения в списке и нажмите «Автоотправка». Что-то пошло не так: снимки экрана лежат в папке data\\msgr-debug.</p>
+<div><button class="btn" data-oc="save">Сохранить</button></div>`;
+}
+async function onCardClick(e) {
+  const b = e.target.closest('[data-oc],[data-oc-set]');
+  if (!b) return;
+  try {
+    if (b.dataset.ocSet) {
+      apply(await api('/api/outreach/settings', { method: 'PUT', body: { [b.dataset.ocSet]: b.checked } }));
+      return toast('Сохранено');
+    }
+    const a = b.dataset.oc, k = b.dataset.k;
+    if (a === 'login') {
+      apply(await api('/api/outreach/login', { body: { service: k } }));
+      toast(`Окно ${NAMES[k]} открыто: войдите по QR-коду`);
+      renderCard();
+    }
+    if (a === 'logout') apply(await api('/api/outreach/logout', { body: { service: k } }));
+    if (a === 'save') {
+      const v = (id) => $(id, box).value;
+      apply(await api('/api/outreach/settings', { method: 'PUT', body: { daily: +v('#oa-daily'), order: v('#oa-order').split(','), gapMin: Math.round(+v('#oa-gmin') * 60), gapMax: Math.round(+v('#oa-gmax') * 60), from: +v('#oa-from'), to: +v('#oa-to') } }));
+      renderCard();
+      toast('Сохранено');
+    }
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+}
+
+export function initOutreach() {
+  refreshOutreach();
+}
+export { KEY_OF };

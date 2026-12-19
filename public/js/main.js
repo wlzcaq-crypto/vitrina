@@ -10,6 +10,7 @@ import { initHubPoll } from './hubpoll.js';
 import { initBulkDemo } from './bulkdemo.js';
 import { initUpdate } from './update.js';
 import { initAssistant } from './assistant.js';
+import { initOutreach } from './outreach.js';
 const closeBuilder = () => import('./builder.js').then((m) => m.closeBuilder()).catch(() => {});
 
 const ROUTES = { search: 'Поиск', crm: 'Воронка', stats: 'Статистика', phone: 'Сайты на телефоне', settings: 'Настройки' };
@@ -90,6 +91,7 @@ function route() {
   initHubPoll();
   initAssistant();
   initBulkDemo();
+  initOutreach();
   bindGlobalActions();
   on('lead', counts);
   on('leads', counts);

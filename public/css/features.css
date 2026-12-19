@@ -217,3 +217,22 @@ button.phone-copy:focus-visible { outline: 2px solid currentColor; outline-offse
 .bd-list .bd-skip svg, .bd-list .bd-wait svg { color: var(--t3); }
 .bd-list .bd-work svg { color: var(--accent); animation: bdspin 1s linear infinite; }
 @keyframes bdspin { to { transform: rotate(360deg); } }
+
+/* ───────── мессенджеры по номеру и автоотправка (public/js/outreach.js) ───────── */
+.chlist li span.v a{color:var(--t1);text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px}
+.chlist li span.v a:hover{text-decoration-color:var(--accent)}
+.src-tag{display:inline-block;margin-left:8px;padding:0 6px;border:1px solid var(--line);border-radius:6px;font-size:11px;line-height:16px;color:var(--t3);text-decoration:none;vertical-align:1px}
+.src-tag.found{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.msgr .chlist li .dot{width:8px;height:8px;margin-left:4px}
+.msgr .chlist li .v b.ok{color:var(--good);font-weight:500}
+.msgr .chlist li .v .warn{color:var(--accent)}
+.msgr-svc{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 0;border-top:1px solid var(--line)}
+.msgr-svc:first-of-type{border-top:0}
+.msgr-svc .dot{width:8px;height:8px}
+.msgr-svc .res{color:var(--t3)} .msgr-svc .res.ok{color:var(--good)}
+#outreach-card h3{margin:8px 0 0}
+#outreach-card p.ok{color:var(--good)}
+.outreach-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:12px;min-width:min(560px,calc(100vw - 32px));padding:10px 12px 10px 16px;border:1px solid var(--line-2);border-radius:12px;background:var(--card);box-shadow:0 12px 32px rgba(0,0,0,.35)}
+.outreach-bar>.ic{color:var(--accent)}
+.outreach-bar .grow{min-width:0}
+.outreach-bar .small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

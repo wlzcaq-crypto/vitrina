@@ -5,6 +5,7 @@ import { toast as toast2 } from './util.js';
 import { OBJECTIONS, objectionText } from './objections.js';
 import { variantsFor, normVariant } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
+import { msgrBlock, srcTag, autoSendButton, drawerAction } from './outreach.js';
 
 let objSel = ''; // выбранное возражение во вкладке «Сообщение»
 
@@ -197,7 +198,7 @@ function overview(l) {
     if (!has) return `<li class="off">${icon(ic, 16)}<span>${n}</span><span class="v">не найдено</span></li>`;
     if (k === 'phones') return `<li>${icon(ic, 16)}<span>${n}</span><div class="v">${phoneButtons(c, 'detail')}</div></li>`;
     const ext = k !== 'email';
-    return `<li>${icon(ic, 16)}<span>${n}</span><a class="v" href="${esc(channelHref(k, c))}" ${ext ? 'target="_blank" rel="noopener"' : ''}>${esc(channelValue(k, c))}</a></li>`;
+    return `<li>${icon(ic, 16)}<span>${n}</span><span class="v"><a href="${esc(channelHref(k, c))}" ${ext ? 'target="_blank" rel="noopener"' : ''}>${esc(channelValue(k, c))}</a>${['telegram', 'whatsapp', 'max', 'vk'].includes(k) ? srcTag(l, k) : ''}</span></li>`;
   }).join('');
   const goods = l.goods || [], photos = l.photos || [];
   const linksMaps = [l.links?.yandex ? `<a class="btn sm" href="${esc(l.links.yandex)}" target="_blank" rel="noopener">${icon('pin', 14)}Яндекс Карты</a>` : '', l.links?.dgis ? `<a class="btn sm" href="${esc(l.links.dgis)}" target="_blank" rel="noopener">${icon('ext', 14)}2ГИС</a>` : ''].join('');
@@ -210,6 +211,7 @@ function overview(l) {
 <ul class="chlist">${ch}${BOOKING_LABELS.map(([k,label]) => `<li><span></span><span>${label}</span><span class="v">${l.availability?.[k] == null ? 'Не удалось проверить' : l.availability[k] ? 'Есть' : 'Нет'}</span></li>`).join('')}</ul>
 <p class="muted small">Нажмите на номер, чтобы скопировать его. Результаты проверки записи можно указать на вкладке «Контакты».</p>
 ${linksMaps ? `<div class="row">${linksMaps}</div>` : ''}</div>
+${msgrBlock(l)}
 
 ${c.website ? `<div class="sect"><div class="sect-h"><h3>Сайт</h3><span class="grow"></span><button class="btn sm" data-act="audit" ${busy3 ? 'disabled' : ''} title="PDF «что не так с вашим сайтом» со скриншотами: можно приложить к сообщению">${icon(busy3 === 'audit' ? 'refresh' : 'file', 14)}${busy3 === 'audit' ? 'Готовлю аудит…' : 'Аудит в PDF'}</button><button class="btn sm" data-act="analyze" ${busy2 ? 'disabled' : ''}>${icon('refresh', 14)}${s ? 'Проверить заново' : 'Проверить сайт'}</button></div>
 ${audits[l.id] || l.auditAt ? `<div class="link-line"><span>${icon('file', 14)} Аудит от ${fmtDate(l.auditAt || Date.now())}</span><a class="btn sm ghost" href="${esc(audits[l.id] || `/demo/_docs/audit-${l.id}.pdf`)}" target="_blank" rel="noopener">Открыть PDF</a></div>` : ''}<div class="box">
@@ -329,6 +331,7 @@ ${wa ? `<button class="btn" data-act="open-wa"><i class="dot" style="background:
 ${tg ? `<button class="btn" data-act="open-tg"><i class="dot" style="background:var(--tg)"></i>Telegram</button>` : ''}
 ${c.max ? `<button class="btn" data-act="open-max"><i class="dot" style="background:var(--max)"></i>MAX</button>` : ''}
 ${c.vk ? `<button class="btn" data-act="open-vk"><i class="dot" style="background:var(--vk)"></i>VK</button>` : ''}
+${autoSendButton(l)}
 </div>${!wa && !tg && !c.max && !c.vk ? `<p class="sec" style="font-size:13px;line-height:20px">Мессенджеров нет. ${c.phones?.length ? `${phoneButtons(c)}` : 'Добавьте контакты на соседней вкладке.'}</p>` : `<p class="muted" style="font-size:12px;line-height:16px">Отправляйте сами, по несколько штук в день. Массовая рассылка холодным контактам блокируется мессенджерами и нарушает закон о рекламе.</p>`}</div>
 ${objectionsBlock(l)}`;
 }
@@ -600,6 +603,8 @@ async function onClick(e) {
         tab = 'overview'; render();
         return;
       }
+      case 'msgr-check': return void (await drawerAction(act, l));
+      case 'auto-send-one': return void (await drawerAction(act, l, { text: curText() }));
     }
   } catch (err) {
     busy2 = false;
