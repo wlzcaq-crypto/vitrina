@@ -75,11 +75,33 @@ const cfg = {
   useSnapshot: false,
   assets,
 };
-fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2));
-const r = spawnSync(process.execPath, ['--build-sea', cfgFile], { cwd: ROOT, stdio: 'inherit' });
-if (r.status !== 0) {
-  console.error('node --build-sea завершился с ошибкой');
-  process.exit(1);
+// На Mac с Intel файл от node --build-sea падает при запуске (SIGSEGV, проверено в GitHub Actions),
+// поэтому там идём старым путём из документации Node: blob + postject в node без подписи.
+const POSTJECT = process.platform === 'darwin' && process.arch === 'x64';
+if (POSTJECT) {
+  const blob = path.join(OUT, 'sea-prep.blob');
+  fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, output: blob }, null, 2));
+  const steps = [
+    [process.execPath, ['--experimental-sea-config', cfgFile]],
+    ['cp', [process.execPath, built]],
+    ['chmod', ['755', built]],
+    ['codesign', ['--remove-signature', built]],
+    ['npx', ['--yes', 'postject@1.0.0-alpha.6', built, 'NODE_SEA_BLOB', blob, '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2', '--macho-segment-name', 'NODE_SEA']],
+  ];
+  for (const [cmd, args] of steps) {
+    const r = spawnSync(cmd, args, { cwd: ROOT, stdio: 'inherit' });
+    if (r.status !== 0) {
+      console.error(`${cmd} завершился с ошибкой`);
+      process.exit(1);
+    }
+  }
+} else {
+  fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2));
+  const r = spawnSync(process.execPath, ['--build-sea', cfgFile], { cwd: ROOT, stdio: 'inherit' });
+  if (r.status !== 0) {
+    console.error('node --build-sea завершился с ошибкой');
+    process.exit(1);
+  }
 }
 
 // 4. GUI-подсистема (без окна консоли) — только у Windows-exe
