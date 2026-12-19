@@ -124,7 +124,7 @@
 .toast.act button:hover { background: #2a2a2d; }
 /* ответы на возражения */
 .sect.obj .chips { margin-bottom: 4px; }
-.obj-ta { min-height: 132px; height: auto; padding: 10px 12px; line-height: 20px; resize: vertical; animation: fade .2s var(--ease); }
+.obj-ta { min-height: 200px; height: auto; padding: 10px 12px; line-height: 20px; resize: vertical; animation: fade .2s var(--ease); }
 /* открытия демо и заявки с сайтов */
 .evs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .ev { font-style: normal; display: inline-flex; flex-direction: row; flex-wrap: nowrap; white-space: nowrap; height: 22px; width: auto; align-items: center; gap: 4px; font: 400 11px/20px var(--mono); padding: 0 8px; border-radius: 10px; border: 1px solid var(--line-2); color: var(--t2); }
