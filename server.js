@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { exec } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import * as store from './lib/store.js';
 import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts } from './lib/analyze.js';
@@ -74,12 +74,21 @@ const readBody = (req, max = 8e6) =>
   new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let over = false;
     req.on('data', (c) => {
+      if (over) return;
       size += c.length;
-      if (size > max) reject(new Error('Слишком большой запрос'));
+      if (size > max) {
+        // дальше не копим: слишком большой запрос не должен съесть память
+        over = true;
+        chunks.length = 0;
+        reject(new Error('Слишком большой запрос'));
+        return;
+      }
       chunks.push(c);
     });
     req.on('end', () => {
+      if (over) return;
       try {
         resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
       } catch {
@@ -1704,7 +1713,7 @@ async function api(req, res, url) {
         const name = b.file === 'video' ? 'preview.mp4' : b.file === 'video-desktop' ? 'preview-desktop.mp4' : 'phone.png';
         const f = path.join(store.SITES_DIR, lead.demo?.slug || '_', name);
         if (!fs.existsSync(f)) return json(res, 404, { error: 'Файла ещё нет' });
-        if (process.platform === 'win32') exec(`explorer /select,"${f}"`);
+        if (process.platform === 'win32') execFile('explorer.exe', [`/select,${f}`], () => {});
         return json(res, 200, { ok: true, path: f });
       }
       // Картинка демо на телефоне: отправить в мессенджер вместе со ссылкой
@@ -1773,9 +1782,63 @@ const safeJoin = (base, rel) => {
   return f === base || f.startsWith(base + path.sep) ? f : null;
 };
 
+// ───────── защита локального сервера от чужих сайтов ─────────
+// Витрина слушает только 127.0.0.1, но любой открытый в браузере сайт может слать запросы на localhost.
+// 1) Host: только localhost/127.0.0.1. Это закрывает «DNS rebinding», когда чужой домен
+//    подменяется на 127.0.0.1 и читает базу как «свой».
+// 2) Запросы к /api/ принимаем только от самой программы (тот же адрес и порт), от расширения
+//    Витрины (только /api/ext/) и от программ на этом компьютере без браузера (Telegram-пульт).
+//    Чужая страница не сможет ни прочитать базу, ни запустить отправку, ни привязать свой Telegram.
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const hostnameOf = (h) => {
+  try {
+    return new URL('http://' + h).hostname;
+  } catch {
+    return '';
+  }
+};
+const ownPort = () => String(server.address()?.port || PORT);
+function blockReason(req, url) {
+  const host = String(req.headers.host || '');
+  if (host && !LOCAL_HOSTS.has(hostnameOf(host))) return 'host';
+  if (!url.pathname.startsWith('/api/')) return '';
+  const isExt = url.pathname.startsWith('/api/ext/');
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    if (/^(chrome|moz)-extension:\/\/[\w-]+$/i.test(origin)) return isExt ? '' : 'origin';
+    let o;
+    try {
+      o = new URL(origin);
+    } catch {
+      return 'origin';
+    }
+    if (o.protocol === 'http:' && LOCAL_HOSTS.has(o.hostname) && (o.port || '80') === ownPort()) return '';
+    return 'origin';
+  }
+  // без Origin: обычная навигация, картинка или программа без браузера
+  const site = String(req.headers['sec-fetch-site'] || '');
+  if (site === 'cross-site' || site === 'same-site') {
+    // свой заголовок расширения чужая страница без разрешения CORS отправить не может
+    if (isExt && req.headers['x-vitrina-ext']) return '';
+    return 'origin';
+  }
+  return '';
+}
+// Общие заголовки: страницы программы нельзя встроить в чужой сайт, браузер не угадывает тип файла
+function baseHeaders(res) {
+  res.setHeader('x-content-type-options', 'nosniff');
+  res.setHeader('referrer-policy', 'same-origin');
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
+    baseHeaders(res);
+    const blocked = blockReason(req, url);
+    if (blocked) {
+      if (blocked === 'origin') console.warn(`Отклонён запрос с чужой страницы: ${req.method} ${url.pathname} (${req.headers.origin || req.headers['sec-fetch-site'] || '?'})`);
+      return json(res, 403, { error: 'Запрос не из Витрины' });
+    }
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
 
     // Клиентский конструктор импортирует общие модули прямо из lib/ (нужен живой предпросмотр сайта)
@@ -1789,8 +1852,16 @@ const server = http.createServer(async (req, res) => {
       let rel = decodeURIComponent(url.pathname.slice(6));
       if (rel.endsWith('/') || !rel) rel += 'index.html';
       const f = safeJoin(store.SITES_DIR, rel);
-      return f ? serveFile(res, f) : json(res, 403, {});
+      if (!f) return json(res, 403, {});
+      // Демо-сайты и документы собраны из чужих данных (названия, отзывы с карт). Открываем их
+      // в «песочнице»: их скрипты не получают доступ к программе и её /api/.
+      // phone.html — наша рамка с телефоном (внутри сам сайт, тоже в песочнице).
+      if (/\.html?$/i.test(f) && path.basename(f) !== 'phone.html') {
+        res.setHeader('content-security-policy', "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-top-navigation-by-user-activation; frame-ancestors 'self'");
+      }
+      return serveFile(res, f);
     }
+    res.setHeader('content-security-policy', "frame-ancestors 'self'");
     let rel = path.posix.normalize(decodeURIComponent(url.pathname));
     if (rel === '/') rel = '/index.html';
     if (rel.includes('..')) return json(res, 403, {});
