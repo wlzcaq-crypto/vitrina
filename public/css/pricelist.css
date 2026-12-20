@@ -31,3 +31,4 @@
 .pl-frame.pdf{background:#e7e4dd}
 .pl-frame iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;background:transparent}
 @media (max-width:640px){.pl-row{grid-template-columns:minmax(0,1fr) auto 90px 28px}.pl-row .pl-unit{display:none}}
+.pl-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
