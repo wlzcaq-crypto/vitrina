@@ -242,3 +242,6 @@ button.phone-copy:focus-visible { outline: 2px solid currentColor; outline-offse
 .outreach-bar>.ic{color:var(--accent)}
 .outreach-bar .grow{min-width:0}
 .outreach-bar .small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc-reply { margin: 6px 0 8px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--good) 12%, transparent); font-size: 13px; line-height: 1.4; }
+.tc-reply.no { background: color-mix(in srgb, var(--t3) 14%, transparent); }
+.tc-reply div { margin-top: 4px; white-space: pre-wrap; }

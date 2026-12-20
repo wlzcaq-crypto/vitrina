@@ -25,10 +25,29 @@ export async function refreshOutreach() {
   } catch {}
   return ost;
 }
+// Новые ответы заведений: всплывашка в программе и уведомление системы (если разрешено)
+const seenNews = new Set();
+function announce(list) {
+  for (const n of list || []) {
+    const key = n.id + '|' + n.at;
+    if (seenNews.has(key)) continue;
+    seenNews.add(key);
+    const head = n.kind === 'no' ? `Отказ: «${n.name}»` : n.kind === 'yes' ? `Ответили с интересом: «${n.name}»` : `Ответили: «${n.name}»`;
+    toast(`${head}${n.ch ? ` (${NAMES[n.ch] || n.ch})` : ''}${n.text ? `: ${n.text.slice(0, 120)}` : ''}`, n.kind === 'no' ? '' : 'ok');
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') new Notification(head, { body: (n.text || '').slice(0, 200) });
+    } catch {}
+  }
+}
+function askNotify() {
+  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch {}
+}
+
 function apply(r) {
   if (!r?.settings) return;
   ost = r;
   for (const l of r.leads || []) upsert(l);
+  announce(r.news);
   if (r.now) since = r.now - 1000;
   if (r.lead) upsert(r.lead);
   for (const f of subs) try { f(r); } catch {}
@@ -37,7 +56,7 @@ function apply(r) {
 }
 function schedule() {
   clearTimeout(timer);
-  const busy = ost && (ost.send.running || ost.check.running || ost.check.left || ost.login?.running);
+  const busy = ost && (ost.send.running || ost.check.running || ost.check.left || ost.login?.running || ost.watch?.running);
   timer = setTimeout(refreshOutreach, busy ? 3000 : 30000);
 }
 
@@ -88,7 +107,7 @@ export function msgrBlock(l) {
 export function autoSendButton(l) {
   const logged = ost?.settings?.logged || {};
   const c = l.contacts || {};
-  const can = (logged.tg && c.telegram) || (logged.wa && c.whatsapp) || (logged.max && (/^\+?\d{10,13}$/.test(c.max || '') || l.msgr?.res?.max?.status === 'yes'));
+  const can = (logged.tg && c.telegram) || (logged.wa && c.whatsapp) || (logged.vk && /vk\.(com|ru)\//.test(c.vk || '')) || (logged.max && (/^\+?\d{10,13}$/.test(c.max || '') || l.msgr?.res?.max?.status === 'yes'));
   if (!can) return '';
   return `<button class="btn" data-act="auto-send-one" title="Программа сама откроет мессенджер в своём браузере и отправит этот текст">${icon('send', 16)}Отправить автоматически</button>`;
 }
@@ -140,32 +159,43 @@ export async function bulkCheck(ids) {
   toast(`В очереди на проверку: ${r.added}. Идёт фоном, по одной карточке`);
 }
 
+// Авторассылка: по выбранным — демо тем, у кого нет, проверка номеров, отправка с запасными мессенджерами
+const runOpts = { demo: true, check: true };
 export async function bulkSend(ids) {
   await refreshOutreach();
-  const p = await api('/api/outreach/send/plan', { body: { ids } });
-  const { show } = await import('./modals.js');
-  const groups = {};
-  for (const s of p.skip) (groups[s.why] ||= []).push(s.name);
-  const byCh = {};
-  for (const g of p.go) byCh[g.chName] = (byCh[g.chName] || 0) + 1;
-  const today = Math.min(p.go.length, p.leftToday);
-  const html = `<h2>Автоотправка</h2>
-${p.go.length ? `<p class="sec m-text">Отправлю ${p.go.length} ${plural(p.go.length, 'сообщение', 'сообщения', 'сообщений')}: ${Object.entries(byCh).map(([k, v]) => `${esc(k)} ${v}`).join(', ')}. Сегодня успею ${today} (лимит ${p.daily} в день), остальные завтра. Между сообщениями пауза ${Math.round(p.gapMin / 60)}–${Math.round(p.gapMax / 60)} мин, каждые 5 сообщений перерыв, только с ${p.from}:00 до ${p.to}:00.</p>` : '<p class="sec m-text">Отправлять некому.</p>'}
+  const { show, close } = await import('./modals.js');
+  const draw = async (r) => {
+    const p = await api('/api/outreach/send/plan', { body: { ids, opts: runOpts } });
+    const groups = {};
+    for (const s of p.skip) (groups[s.why] ||= []).push(s.name);
+    const byCh = {};
+    for (const g of p.go) byCh[g.chName] = (byCh[g.chName] || 0) + 1;
+    const today = Math.min(p.go.length, p.leftToday);
+    const caps = p.order.filter((k) => p.logged[k]).map((k) => `${NAMES[k]} ${p.chLeft[k]}`).join(' → ');
+    $('.m-body', r).innerHTML = `
+<label class="tog m-text"><input type="checkbox" data-ro="demo" ${runOpts.demo ? 'checked' : ''}><span class="sw"></span>Сделать демо-сайт тем, у кого его нет${p.needDemo ? ` (${p.needDemo})` : ''}: стиль подберётся под заведение сам${p.ai ? ', тексты напишет нейросеть' : ''}${p.vercel ? ', сайт сразу выложу на Vercel' : ''}</label>
+<label class="tog m-text"><input type="checkbox" data-ro="check" ${runOpts.check ? 'checked' : ''}><span class="sw"></span>Найти мессенджеры по номеру, если ещё не искали</label>
+${p.go.length ? `<p class="sec m-text">Напишу ${p.go.length} ${plural(p.go.length, 'заведению', 'заведениям', 'заведениям')}: ${Object.entries(byCh).map(([k, v]) => `${esc(k)} ${v}`).join(', ')}. Сегодня успею до ${today} (всего ${p.daily} в день), остальным завтра.</p>
+<p class="small m-text">Осталось на сегодня по мессенджерам: ${esc(caps || 'нет входа ни в один')}. Кончится лимит в одном (свой или мессенджер скажет «слишком много») — пишу в следующий по порядку, если он есть у заведения.</p>
+<p class="muted small m-text">Пауза между сообщениями ${Math.round(p.gapMin / 60)}–${Math.round(p.gapMax / 60)} мин, каждые 5 сообщений перерыв, только с ${p.from}:00 до ${p.to}:00. Кто ответил, отмечу сам («Ответили» или «Отказ») и сообщу.</p>` : '<p class="sec m-text">Писать некому.</p>'}
 ${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.length}</summary><ul class="small">${Object.entries(groups).map(([why, names]) => `<li><b>${esc(why)}</b>: ${esc(names.slice(0, 6).join(', '))}${names.length > 6 ? ` и ещё ${names.length - 6}` : ''}</li>`).join('')}</ul></details>` : ''}
-<p class="muted small m-text">Холодные рассылки мессенджеры замечают: при жалобах на спам номер могут ограничить. Держите лимит небольшим, пишите только тем, кому это правда может пригодиться. Остановить можно в любой момент.</p>
+<p class="muted small m-text">Холодные рассылки мессенджеры замечают: при жалобах на спам номер могут ограничить. Держите лимиты небольшими. Остановить можно в любой момент.</p>
 <div class="row m-actions"><button class="btn" data-close>Отмена</button>${p.go.length ? `<button class="btn pri" id="m-ok">${icon('send', 16)}Запустить</button>` : ''}</div>`;
-  show(html, (r) => {
+    r.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
     $('#m-ok', r)?.addEventListener('click', async () => {
       try {
-        const res = await api('/api/outreach/send/start', { body: { ids: p.go.map((x) => x.id), confirm: true } });
+        askNotify();
+        const res = await api('/api/outreach/send/start', { body: { ids: p.go.map((x) => x.id), confirm: true, opts: runOpts } });
         apply(res);
-        $('#modal-root').innerHTML = '';
-        toast(`Автоотправка запущена: ${res.added}`);
+        close();
+        toast(`Авторассылка запущена: ${res.added}`);
       } catch (e) {
         toast(e.message, 'err');
       }
     });
-  });
+    r.querySelectorAll('[data-ro]').forEach((x) => x.addEventListener('change', () => { runOpts[x.dataset.ro] = x.checked; draw(r).catch((e) => toast(e.message, 'err')); }));
+  };
+  show(`<h2>Авторассылка</h2><div class="m-body"><p class="muted m-text">Считаю…</p></div>`, (r) => { draw(r).catch((e) => toast(e.message, 'err')); });
 }
 
 // ───────── плашка прогресса ─────────
@@ -197,7 +227,9 @@ function paintBar() {
   }
   const left = s.nextAt ? Math.max(0, Math.round((s.nextAt - Date.now()) / 1000)) : 0;
   const step = s.step ? esc(s.step) + (left ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '') : '';
-  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Автоотправка: ${s.sent} из ${s.total}</b><div class="muted small">${s.pausedReason ? esc(s.pausedReason) : step || 'Работаю'}${s.errors?.length ? ` · ошибок ${s.errors.length}` : ''}${ch?.running ? '' : ''}</div></div>
+  const w = ost.watch || {};
+  const extra = [s.demos ? `демо ${s.demos}` : '', w.found ? `ответили ${w.found}` : '', s.later ? `на завтра ${s.later}` : '', s.errors?.length ? `ошибок ${s.errors.length}` : ''].filter(Boolean).join(' · ');
+  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.pausedReason ? esc(s.pausedReason) : step || 'Работаю'}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
 <button class="btn sm ghost" data-oa="show" title="Показать окно браузера, в котором идёт отправка">${icon('monitor', 14)}Окно</button>
 <button class="btn sm danger" data-oa="${s.running ? 'stop' : 'hide'}">${s.running ? 'Остановить' : 'Закрыть'}</button>`;
 }
@@ -234,13 +266,17 @@ ${lg.message && !lg.running ? `<p class="small ${lg.ok ? 'ok' : 'muted'}">${esc(
 <p class="hint">VK по номеру человека не ищет никто: программа ищет сообщество заведения с этим номером. MAX ищет номер в поиске веб-версии.</p>
 <h3 class="small">Автоотправка</h3>
 <div class="row2"><div class="field"><label for="oa-daily">Сообщений в день, не больше</label><input class="inp mono" id="oa-daily" type="number" min="1" max="50" value="${c.daily}"></div>
-<div class="field"><label for="oa-prio">Приоритетный мессенджер</label><select class="sel" id="oa-prio">${['max', 'tg', 'wa'].map((k) => `<option value="${k}" ${c.order[0] === k ? 'selected' : ''}>${NAMES[k]}</option>`).join('')}</select></div></div>
-<div class="field"><label for="oa-mode">Куда писать</label><select class="sel" id="oa-mode"><option value="one" ${c.mode !== 'all' ? 'selected' : ''}>В один: приоритетный, а если его нет, следующий (советую)</option><option value="all" ${c.mode === 'all' ? 'selected' : ''}>Во все мессенджеры, которые есть у заведения</option></select></div>
+<div class="field"><label for="oa-prio">Приоритетный мессенджер</label><select class="sel" id="oa-prio">${['max', 'tg', 'wa', 'vk'].map((k) => `<option value="${k}" ${c.order[0] === k ? 'selected' : ''}>${NAMES[k]}</option>`).join('')}</select></div></div>
+<div class="field"><label>Новых сообщений в день в каждый мессенджер: кончился лимит, пишу в следующий</label><div class="row2">${['max', 'tg', 'wa', 'vk'].map((k) => `<div class="field"><label for="oa-pd-${k}" class="small">${NAMES[k]}${c.limited?.[k] ? ' · <span class="warn">сегодня лимит</span>' : ''} · ушло ${c.chLog?.[k] || 0}</label><input class="inp mono" id="oa-pd-${k}" type="number" min="0" max="50" value="${c.perDay?.[k] ?? 0}"></div>`).join('')}</div></div>
+${Object.keys(c.limited || {}).length ? `<p class="hint">Сегодня мессенджер сам сказал про лимит: ${Object.keys(c.limited).map((k) => NAMES[k]).join(', ')}. Завтра отметка снимется. <button class="btn sm ghost" data-oc="reset-limits">Снять сейчас</button></p>` : ''}
+<div class="field"><label for="oa-mode">Куда писать</label><select class="sel" id="oa-mode"><option value="one" ${c.mode !== 'all' ? 'selected' : ''}>В один: приоритетный, а если его нет или там кончился лимит, следующий (советую)</option><option value="all" ${c.mode === 'all' ? 'selected' : ''}>Во все мессенджеры, которые есть у заведения</option></select></div>
 <p class="hint">Советую писать в один: одно и то же сообщение сразу в три мессенджера выглядит как рассылка, на него чаще жалуются, и номер быстрее блокируют. В режиме «во все» между мессенджерами пауза 20–60 секунд, а в дневной лимит заведение засчитывается один раз.</p>
 <div class="row2"><div class="field"><label for="oa-gmin">Пауза от, минут</label><input class="inp mono" id="oa-gmin" type="number" min="1" step="0.5" value="${+(c.gapMin / 60).toFixed(1)}"></div><div class="field"><label for="oa-gmax">до, минут</label><input class="inp mono" id="oa-gmax" type="number" min="1" step="0.5" value="${+(c.gapMax / 60).toFixed(1)}"></div></div>
 <div class="row2"><div class="field"><label for="oa-from">Писать с, часов</label><input class="inp mono" id="oa-from" type="number" min="0" max="23" value="${c.from}"></div><div class="field"><label for="oa-to">до, часов</label><input class="inp mono" id="oa-to" type="number" min="1" max="24" value="${c.to}"></div></div>
 <label class="tog"><input type="checkbox" data-oc-set="show" ${c.show ? 'checked' : ''}><span class="sw"></span>Показывать окно браузера во время отправки</label>
-<p class="hint">Сегодня отправлено ${c.sentLog.n} из ${c.daily}, проверено номеров ${c.checkLog.n}. Порядок: ${esc(order)}${c.mode === 'all' ? ', во все сразу' : ''}. Запуск: выделите заведения в списке и нажмите «Автоотправка». Что-то пошло не так: снимки экрана лежат в папке data\\msgr-debug.</p>
+<label class="tog"><input type="checkbox" data-oc-set="watch" ${c.watch ? 'checked' : ''}><span class="sw"></span>Следить за ответами: открывать переписки с теми, кому писали, и отмечать «Ответили» или «Отказ» (с уведомлением)</label>
+<p class="hint">Каждую переписку смотрю не чаще раза в ${c.watchEvery} мин, ${c.watchDays} ${plural(c.watchDays, 'день', 'дня', 'дней')} после последнего сообщения. ${ost.watch?.lastRun ? `Последняя проверка ${new Date(ost.watch.lastRun).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}, ждут ответа ${ost.watch.waiting}.` : ''} <button class="btn sm ghost" data-oc="watch-now" ${ost.watch?.running ? 'disabled' : ''}>${ost.watch?.running ? 'Проверяю…' : 'Проверить ответы сейчас'}</button></p>
+<p class="hint">Сегодня отправлено ${c.sentLog.n} из ${c.daily}, проверено номеров ${c.checkLog.n}. Порядок: ${esc(order)}${c.mode === 'all' ? ', во все сразу' : ''}. Запуск: выделите заведения в списке и нажмите «Авторассылка». Что-то пошло не так: снимки экрана лежат в папке data\\msgr-debug.</p>
 <div><button class="btn" data-oc="save">Сохранить</button></div>`;
 }
 async function onCardClick(e) {
@@ -260,10 +296,12 @@ async function onCardClick(e) {
     if (a === 'show-win') { await api('/api/outreach/show', { body: { on: true, service: k } }); return; }
     if (a === 'login-done' || a === 'login-cancel') { apply(await api('/api/outreach/' + a, { body: {} })); setTimeout(refreshOutreach, 800); return; }
     if (a === 'logout') apply(await api('/api/outreach/logout', { body: { service: k } }));
+    if (a === 'reset-limits') { apply(await api('/api/outreach/settings', { method: 'PUT', body: { resetLimits: true } })); renderCard(); }
+    if (a === 'watch-now') { apply(await api('/api/outreach/watch', { body: {} })); toast('Смотрю переписки, ответы появятся сами'); setTimeout(refreshOutreach, 1500); }
     if (a === 'save') {
       const v = (id) => $(id, box).value;
       const c0 = ost.settings;
-      apply(await api('/api/outreach/settings', { method: 'PUT', body: { daily: +v('#oa-daily'), order: [v('#oa-prio'), ...c0.order.filter((k) => k !== v('#oa-prio'))], mode: v('#oa-mode'), gapMin: Math.round(+v('#oa-gmin') * 60), gapMax: Math.round(+v('#oa-gmax') * 60), from: +v('#oa-from'), to: +v('#oa-to') } }));
+      apply(await api('/api/outreach/settings', { method: 'PUT', body: { daily: +v('#oa-daily'), perDay: Object.fromEntries(['max', 'tg', 'wa', 'vk'].map((k) => [k, +v('#oa-pd-' + k)])), order: [v('#oa-prio'), ...c0.order.filter((k) => k !== v('#oa-prio'))], mode: v('#oa-mode'), gapMin: Math.round(+v('#oa-gmin') * 60), gapMax: Math.round(+v('#oa-gmax') * 60), from: +v('#oa-from'), to: +v('#oa-to') } }));
       renderCard();
       toast('Сохранено');
     }
