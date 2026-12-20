@@ -75,6 +75,7 @@ export function createLeadsView(opts) {
     firstPaint = true;
     sel.clear();
     lastPick = null;
+    state.selection = () => (root?.isConnected ? [...sel] : []); // для чата-помощника
     root.classList.add('lv');
     root.innerHTML = `<div class="fbar" data-fbar></div><div class="lv-body" data-body></div><div class="selbar" data-selbar hidden></div>`;
     root.addEventListener('click', onClick);

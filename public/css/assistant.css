@@ -33,8 +33,9 @@ body:has(.builder.on) .ai-chat{display:none}
 .ai-m ul{list-style:disc}
 .ai-m li+li{margin-top:2px}
 .ai-m code{font-family:var(--mono);font-size:12px;background:rgba(237,237,237,.06);padding:1px 4px;border-radius:4px}
-.ai-copy{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--t3);opacity:0;transition:opacity .15s}
-.ai-m.bot:hover .ai-copy,.ai-copy:focus-visible{opacity:1}
+.ai-tools{position:absolute;top:6px;right:6px;display:flex;flex-direction:column;gap:2px;opacity:0;transition:opacity .15s}
+.ai-m.bot:hover .ai-tools,.ai-tools:focus-within{opacity:1}
+.ai-copy{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--t3)}
 .ai-copy:hover{color:var(--t1);background:rgba(237,237,237,.06)}
 .ai-m.typing{display:flex;gap:4px;padding:12px 14px}
 .ai-m.typing i{width:6px;height:6px;border-radius:50%;background:var(--t3);animation:ai-dot 1s infinite ease-in-out}
@@ -56,5 +57,28 @@ body:has(.builder.on) .ai-chat{display:none}
 .ai-send{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);flex:none}
 .ai-send:hover{background:#f0b052}
 .ai-send[disabled]{opacity:.45;pointer-events:none}
+
+/* сообщение клиента в режиме «Ответ клиенту» */
+.ai-tag{display:block;font-size:11px;line-height:14px;color:var(--t3);margin-bottom:3px}
+
+/* действия помощника под ответом */
+.ai-acts{display:grid;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.ai-act{display:flex;align-items:center;gap:8px;font-size:12.5px;line-height:17px}
+.ai-act-i{flex:none;width:14px;align-self:flex-start;margin-top:1px;color:var(--good)}
+.ai-act-t{flex:1;min-width:0;color:var(--t1)}
+.ai-act-t small{display:block;color:var(--t3);font-size:11.5px;line-height:15px;margin-top:2px}
+.ai-act.skip .ai-act-t{color:var(--t3);text-decoration:line-through}
+.ai-act.fail .ai-act-t small{color:var(--bad)}
+.ai-act-b{display:flex;gap:4px;flex:none}
+.ai-act-s{font-size:11.5px;color:var(--t3);flex:none}
+.ai-acts>.btn{justify-self:start}
+
+/* быстрые кнопки над полем ввода */
+.ai-quick{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 0;border-top:1px solid var(--line);flex:none}
+.ai-quick:empty{display:none}
+.ai-q{font-size:12px;line-height:16px;padding:4px 9px;border-radius:12px;border:1px solid var(--line-2);color:var(--t2)}
+.ai-q:hover{color:var(--t1);border-color:rgba(232,163,61,.5)}
+.ai-q.on{color:var(--on-accent);background:var(--accent);border-color:transparent}
+.ai-quick+.ai-form{border-top:0}
 
 @media (prefers-reduced-motion:reduce){.ai-fab,.ai-panel{transition:none}.ai-m.typing i{animation:none}}

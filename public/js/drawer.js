@@ -75,6 +75,19 @@ on('lead', (l) => id === l.id && tab !== 'contacts' && document.activeElement?.t
 export const invalidateMessage = (leadId) => { msg[leadId] = null; };
 // какое заведение сейчас открыто (для чата-помощника)
 export const openLeadId = () => id;
+export const openTab = () => (id ? tab : '');
+// текст сообщения сейчас (что видит хозяин во вкладке «Сообщение»)
+export const draftText = () => (id && tab === 'msg' ? ($('#msg-text')?.value || msg[id]?.text || '') : '');
+// помощник вставляет готовый текст в поле сообщения: открываем вкладку, если нужно, ничего не отправляем
+export function setMessageText(text) {
+  if (!id) return false;
+  msg[id] = { text: String(text || ''), ai: true, loading: false };
+  if (tab !== 'msg') { tabAnim = true; tab = 'msg'; }
+  render();
+  const ta = $('#msg-text');
+  if (ta) { fitText(ta); ta.focus(); }
+  return true;
+}
 const lead = () => state.leads.get(id);
 const demoUrl = (l) => (l.demo?.slug ? `/demo/${l.demo.slug}/` : '');
 
