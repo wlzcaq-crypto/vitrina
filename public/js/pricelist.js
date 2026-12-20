@@ -1,6 +1,7 @@
 // Блок настроек «Прайс: карточка и PDF». Редактор цен, живой предпросмотр, картинка для мессенджера и PDF.
 // Сервер: lib/pricelist.js, /api/pricelist*. Данные хранятся в settings.pricelist.
 import { $, $$, esc, icon, api, toast } from './util.js';
+import { state } from './state.js';
 
 let box = null;
 let pl = null; // то, что сейчас в редакторе
@@ -55,7 +56,7 @@ const planHtml = (r, i) => `<div class="pl-plan" data-k="plans" data-i="${i}">
 
 function render() {
   const group = (k) => `<div class="pl-group"><div class="pl-gh"><h3>${ROWS[k].title}</h3><button class="btn sm" data-pl="add" data-k="${k}">${icon('plus', 14)}Строка</button></div><p class="hint">${ROWS[k].hint}</p>${pl[k].map((r, i) => rowHtml(k, r, i)).join('')}</div>`;
-  box.innerHTML = `<h2>Прайс: карточка и PDF</h2>
+  box.innerHTML = `<div class="pl-head"><h2>Прайс: карточка и PDF</h2><button class="btn" data-pl="reset" title="Поставить готовые акционные цены в прайс и в «Вы и ваши цены»">${icon('refresh', 14)}Цены по умолчанию</button></div>
 <p class="hint">Картинка с ценами для мессенджера и PDF со всеми услугами, тарифами и условиями. Сначала стоят акционные цены для первых клиентов (рынок в 2–3 раза дороже), поменяйте под себя. Имя и контакт берутся из блока «Вы и ваши цены».</p>
 <div class="field"><label for="pl-badge">Плашка над заголовком</label><input class="inp" id="pl-badge" data-top="badge" value="${esc(pl.badge || '')}" placeholder="например: Акция для первых клиентов (пусто: без плашки)"></div>
 <div class="field"><label for="pl-title">Заголовок</label><input class="inp" id="pl-title" data-top="title" value="${esc(pl.title)}"></div>
@@ -70,7 +71,7 @@ ${group('edits')}
 ${group('extras')}
 <div class="field"><label for="pl-terms">Условия (в PDF)</label><textarea class="txt" id="pl-terms" data-top="terms" rows="3">${esc(pl.terms)}</textarea></div>
 <div class="field"><label for="pl-footer">Строка внизу карточки</label><input class="inp" id="pl-footer" data-top="footer" value="${esc(pl.footer)}" placeholder="Напишите, пришлю черновик сайта для вас"></div>
-<div class="row pl-actions"><button class="btn pri" data-pl="card" ${busy ? 'disabled' : ''}>${icon(busy === 'card' ? 'refresh' : 'image', 14)}${busy === 'card' ? 'Рисую…' : 'Сделать карточку'}</button><button class="btn" data-pl="pdf" ${busy ? 'disabled' : ''}>${icon(busy === 'pdf' ? 'refresh' : 'file', 14)}${busy === 'pdf' ? 'Собираю…' : 'Сделать PDF'}</button><button class="btn ghost" data-pl="save">Сохранить</button><span class="grow"></span><button class="btn ghost sm" data-pl="reset">Цены по умолчанию</button></div>
+<div class="row pl-actions"><button class="btn pri" data-pl="card" ${busy ? 'disabled' : ''}>${icon(busy === 'card' ? 'refresh' : 'image', 14)}${busy === 'card' ? 'Рисую…' : 'Сделать карточку'}</button><button class="btn" data-pl="pdf" ${busy ? 'disabled' : ''}>${icon(busy === 'pdf' ? 'refresh' : 'file', 14)}${busy === 'pdf' ? 'Собираю…' : 'Сделать PDF'}</button><button class="btn ghost" data-pl="save">Сохранить</button></div>
 <div class="pl-files" id="pl-files">${filesHtml()}</div>
 <div class="pl-prev"><div class="pl-tabs" role="tablist"><button role="tab" aria-selected="${view === 'card'}" data-pl="view" data-v="card">Карточка</button><button role="tab" aria-selected="${view === 'pdf'}" data-pl="view" data-v="pdf">PDF</button><span class="muted small">предпросмотр, меняется сразу</span></div><div class="pl-frame ${view}"><iframe id="pl-iframe" title="Предпросмотр прайса"></iframe></div></div>`;
   preview();
@@ -151,9 +152,14 @@ async function onClick(e) {
       $('.pl-frame', box).className = 'pl-frame ' + view;
       preview();
     } else if (act === 'reset') {
+      // готовые цены сразу сохраняются, вместе с ценой сайта и поддержки в «Вы и ваши цены»
       pl = structuredClone(defaults);
+      const priceFrom = pl.services[0]?.price || 0, priceSupport = pl.plans[0]?.price || 0;
+      await api('/api/settings', { method: 'PUT', body: { pricelist: pl, priceFrom, priceSupport } });
+      if (state.settings) Object.assign(state.settings, { priceFrom, priceSupport, pricelist: pl });
+      for (const [id, v] of [['priceFrom', priceFrom], ['priceSupport', priceSupport]]) { const el = document.getElementById(id); if (el) el.value = v; }
       render();
-      toast('Вернул цены по умолчанию. Нажмите «Сохранить», чтобы оставить их');
+      toast(`Поставил цены по умолчанию: сайт ${priceFrom.toLocaleString('ru-RU')} ₽, поддержка ${priceSupport.toLocaleString('ru-RU')} ₽/мес`);
     } else if (act === 'save') {
       await save();
       toast('Прайс сохранён');
