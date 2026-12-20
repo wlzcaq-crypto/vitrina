@@ -957,7 +957,7 @@ async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
         if (cfg.theme) {
           // выбор нейросети берём, только если он среди лучших вариантов автоподбора:
           // так она уточняет характер, но не ставит кафе чужой шаблон или случайную палитру
-          const top = designOptions(decorate(lead), priceLevel(lead.goods, lead.kind), { limit: 4 });
+          const top = designOptions(decorate(lead), priceLevel(lead.goods, lead.kind), { limit: 4, mood: cfg.theme.mood });
           const okLayout = new Set([cfg.theme.layout, templateFor(cfg.kind).id]);
           if (d.palette && top.some((o) => o.palette === d.palette)) {
             cfg.theme.palette = d.palette;
