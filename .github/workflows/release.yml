@@ -1,13 +1,18 @@
-# Сборка Витрины для Windows на GitHub.
-# - Опубликовали релиз (тег вида v0.4.0): собираем установщик и прикладываем к релизу
-#   два одинаковых файла: Vitrina-Setup-0.4.0.exe и Vitrina-Setup.exe (постоянная ссылка
-#   https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/Vitrina-Setup.exe).
-#   Программа видит новый релиз сама (lib/updater.js) и предлагает «Скачать обновление».
-# - Ручной запуск (Actions → «Сборка Windows» → Run workflow) с номером версии или пуш тега vX.Y.Z:
+# Сборка Витрины для Windows, macOS и Linux на GitHub.
+# - Опубликовали релиз (тег вида v0.4.0): собираем установщики и прикладываем к релизу.
+#   У каждого файла две одинаковые копии: с номером версии и с постоянным именем для ссылок вида
+#   https://github.com/wlzcaq-crypto/vitrina/releases/latest/download/<имя>:
+#     Windows        Vitrina-Setup.exe
+#     Mac (M1–M4)    Vitrina-mac-arm64.dmg
+#     Mac (Intel)    Vitrina-mac-x64.dmg
+#     Linux          Vitrina-linux-x86_64.AppImage, Vitrina-linux-amd64.deb
+#   Программа видит новый релиз сама (lib/updater.js), берёт файл для своей ОС и предлагает «Скачать обновление».
+# - Ручной запуск (Actions → «Сборка» → Run workflow) с номером версии или пуш тега vX.Y.Z:
 #   собираем и сами создаём релиз vX.Y.Z, описание берём из RELEASE_NOTES.md.
 # - Пулл-реквест, который трогает сборку, или ручной запуск без версии: только проверочная сборка,
-#   установщик лежит в артефактах запуска.
-name: Сборка Windows
+#   установщики лежат в артефактах запуска.
+# Релиз выходит, если собралась Windows-версия; не собравшиеся Mac/Linux просто не попадут в него.
+name: Сборка
 
 on:
   release:
@@ -27,6 +32,7 @@ on:
       - 'app.js'
       - 'lib/updater.js'
       - 'lib/migrate.js'
+      - 'lib/paths.js'
       - 'lib/version.js'
       - 'package.json'
       - 'RELEASE_NOTES.md'
@@ -40,11 +46,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            key: windows
+            os: windows-latest
+          - name: Mac (Apple Silicon)
+            key: mac-arm64
+            os: macos-15
+          - name: Mac (Intel)
+            key: mac-x64
+            os: macos-15-intel
+          - name: Linux
+            key: linux
+            # самая старая поддерживаемая Ubuntu: AppImage запустится и на новых системах
+            os: ubuntu-22.04
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}\target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v4
 
@@ -56,7 +80,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: desktop/src-tauri -> ${{ github.workspace }}\target
+          workspaces: desktop/src-tauri -> ${{ github.workspace }}/target
+          key: ${{ matrix.key }}
+
+      - name: Библиотеки для Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2 file
 
       - name: Версия релиза
         id: rel
@@ -81,33 +112,101 @@ jobs:
       - name: Собрать файлы
         id: files
         shell: bash
+        env:
+          KEY: ${{ matrix.key }}
         run: |
           V=$(node -p "require('./package.json').version")
+          B=target/release/bundle
           mkdir -p dist
-          SETUP=$(ls target/release/bundle/nsis/*.exe | head -1)
-          cp "$SETUP" "dist/Vitrina-Setup-$V.exe"
-          cp "$SETUP" "dist/Vitrina-Setup.exe"
+          two() { cp "$1" "dist/$2-$V.$3"; cp "$1" "dist/$2.$3"; }
+          case "$KEY" in
+            windows)   two "$(ls $B/nsis/*.exe | head -1)" Vitrina-Setup exe ;;
+            mac-arm64) two "$(ls $B/dmg/*.dmg | head -1)" Vitrina-mac-arm64 dmg ;;
+            mac-x64)   two "$(ls $B/dmg/*.dmg | head -1)" Vitrina-mac-x64 dmg ;;
+            linux)
+              two "$(ls $B/appimage/*.AppImage | head -1)" Vitrina-linux-x86_64 AppImage
+              two "$(ls $B/deb/*.deb | head -1)" Vitrina-linux-amd64 deb ;;
+          esac
           ls -la dist
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
-      - name: Релиз на GitHub
-        if: steps.rel.outputs.tag != ''
+      - name: Проверка сервера внутри сборки
+        if: runner.os != 'Windows'
         shell: bash
+        run: |
+          # сервер (Node SEA) должен запускаться и отвечать: strip или подпись могли его сломать
+          SRV=$(ls target/release/vitrina-server* 2>/dev/null | head -1)
+          [ -n "$SRV" ] || SRV=$(ls desktop/src-tauri/binaries/vitrina-server-* | head -1)
+          ARGS=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            # проверяем ровно то, что лежит в готовом .dmg (Tauri удаляет промежуточный .app)
+            MNT=$(mktemp -d)
+            hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$(ls dist/*.dmg | head -1)" > /dev/null
+            APPB="$MNT/Vitrina.app"
+            ls "$APPB/Contents/MacOS" "$APPB/Contents/Resources" || true
+            SRV="$APPB/Contents/MacOS/vitrina-server"
+            RES="$APPB/Contents/Resources/server"
+            if [ -f "$RES/vitrina.cjs" ]; then ARGS=("$RES/vitrina.cjs"); export VITRINA_APP_DIR="$RES" VITRINA_PACKAGED=1; echo "сервер без SEA: node + vitrina.cjs"; fi
+          fi
+          file "$SRV" || true
+          if [ "$RUNNER_OS" = macOS ]; then
+            codesign -dvv "$SRV" 2>&1 | head -12 || true
+          fi
+          D=$(mktemp -d)
+          VITRINA_DATA_DIR="$D" VITRINA_NO_UPDATES=1 NO_OPEN=1 "$SRV" "${ARGS[@]}" --no-window --port=4399 > "$D/out.txt" 2>&1 &
+          PID=$!
+          # первый запуск нового файла на Mac долго проверяет система: ждём до 3 минут
+          for i in $(seq 1 180); do
+            curl -fs http://127.0.0.1:4399/api/state > /dev/null && break
+            kill -0 $PID 2>/dev/null || break
+            sleep 1
+          done
+          echo "прошло ~$i с"
+          if ! curl -fs http://127.0.0.1:4399/api/state | head -c 200; then
+            set +e
+            kill -0 $PID 2>/dev/null && echo "процесс жив, но не отвечает" || { wait $PID; echo "сервер завершился с кодом $?"; }
+            echo "Вывод:"; cat "$D/out.txt"; cat "$D/vitrina.log"
+            if [ "$RUNNER_OS" = macOS ]; then log show --last 5m --predicate 'eventMessage CONTAINS "vitrina-server"' 2>/dev/null | tail -20; fi
+            exit 1
+          fi
+          echo
+          curl -fs http://127.0.0.1:4399/ | grep -qi '<html' && echo "интерфейс отдаётся"
+          kill $PID || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vitrina-${{ matrix.key }}-${{ steps.files.outputs.version }}
+          path: dist/*
+          retention-days: 7
+
+  release:
+    name: Релиз
+    needs: build
+    # Windows обязателен (на нём пользователи и автообновление); остальные — что успело собраться
+    if: ${{ !cancelled() && (github.event_name == 'release' || github.ref_type == 'tag' || github.event.inputs.version != '') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Релиз на GitHub
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.rel.outputs.tag }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
+          V=""
+          if [ "$GITHUB_EVENT_NAME" = "release" ] || [ "$GITHUB_REF_TYPE" = "tag" ]; then V="${GITHUB_REF_NAME#v}"; fi
+          if [ -n "$INPUT_VERSION" ]; then V="${INPUT_VERSION#v}"; fi
+          TAG="v$V"
+          ls -la dist
+          if ! ls dist/Vitrina-Setup*.exe > /dev/null 2>&1; then echo "Windows-версия не собралась, релиз не выпускаю"; exit 1; fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.exe --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" dist/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Витрина ${TAG#v}" --notes-file RELEASE_NOTES.md --latest
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Витрина $V" --notes-file RELEASE_NOTES.md --latest
           fi
-
-      - name: Артефакт проверочной сборки
-        if: steps.rel.outputs.tag == ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: Vitrina-Setup-${{ steps.files.outputs.version }}
-          path: dist/Vitrina-Setup-${{ steps.files.outputs.version }}.exe
-          retention-days: 7

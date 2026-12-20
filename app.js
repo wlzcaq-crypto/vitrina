@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync, execFile } from 'node:child_process';
-import { DATA_DIR, IS_EXE } from './lib/paths.js';
+import { DATA_DIR, IS_EXE, IS_PACKAGED } from './lib/paths.js';
 import { migrateData } from './lib/migrate.js';
 
 const args = process.argv.slice(2);
@@ -206,7 +206,7 @@ async function watchWindow(proc, onClosed) {
 
 async function main() {
   migrateData(); // установленная версия: забрать data\ из старой папки vitrina, если своей базы ещё нет
-  if (IS_EXE || flag('log')) setupLog();
+  if (IS_PACKAGED || flag('log')) setupLog();
   process.env.VITRINA_APP = '1';
   process.env.NO_OPEN = '1';
   console.log(`Старт: ${IS_EXE ? process.execPath : 'node app.js'}; данные: ${DATA_DIR}`);

@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { exec } from 'node:child_process';
+import { exec, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import * as store from './lib/store.js';
 import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts } from './lib/analyze.js';
@@ -251,11 +251,22 @@ const PROVIDER_BY_SOURCE = { yandex: 'yandex', '2gis-web': '2gis-web', '2gis': '
 // Выбор браузера из настроек передаём модулю браузера через VITRINA_BROWSER (путь к exe).
 // Модуль читает переменную при первой загрузке, поэтому смена браузера применяется после перезапуска.
 const BROWSER_PATHS = {
-  edge: ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'],
+  edge: [
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/usr/bin/microsoft-edge',
+    '/usr/bin/microsoft-edge-stable',
+  ],
   chrome: [
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe'),
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
   ].filter(Boolean),
 };
 const ENV_BROWSER = process.env.VITRINA_BROWSER || '';
@@ -1705,6 +1716,8 @@ async function api(req, res, url) {
         const f = path.join(store.SITES_DIR, lead.demo?.slug || '_', name);
         if (!fs.existsSync(f)) return json(res, 404, { error: 'Файла ещё нет' });
         if (process.platform === 'win32') exec(`explorer /select,"${f}"`);
+        else if (process.platform === 'darwin') spawn('open', ['-R', f], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+        else spawn('xdg-open', [path.dirname(f)], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
         return json(res, 200, { ok: true, path: f });
       }
       // Картинка демо на телефоне: отправить в мессенджер вместе со ссылкой

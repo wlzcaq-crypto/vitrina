@@ -20,8 +20,12 @@ const OUT_ARG = (process.argv.find((a) => a.startsWith('--out=')) || '').slice(6
 const TARGET = OUT_ARG ? path.resolve(ROOT, OUT_ARG) : path.join(ROOT, CONSOLE ? 'Vitrina-console.exe' : 'Vitrina.exe');
 const rel = (p) => path.relative(ROOT, p).replace(/\\/g, '/');
 
+// --plain-dir=<папка>: без SEA. Сервер = обычный node, рядом папка с vitrina.cjs и файлами интерфейса.
+// Нужно для Mac на Intel: там любая вставка кода в node (и --build-sea, и postject) ломает
+// thread-local переменные, и dyld не запускает файл («unsupported thread-local, larger than 4GB»).
+const PLAIN_DIR = (process.argv.find((a) => a.startsWith('--plain-dir=')) || '').slice(12);
 const [major] = process.versions.node.split('.').map(Number);
-if (major < 25) {
+if (major < (PLAIN_DIR ? 22 : 25)) {
   console.error(`Нужен Node.js 25+ (есть ${process.version}): для node --build-sea`);
   process.exit(1);
 }
@@ -75,15 +79,39 @@ const cfg = {
   useSnapshot: false,
   assets,
 };
-fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2));
-const r = spawnSync(process.execPath, ['--build-sea', cfgFile], { cwd: ROOT, stdio: 'inherit' });
-if (r.status !== 0) {
-  console.error('node --build-sea завершился с ошибкой');
-  process.exit(1);
+if (PLAIN_DIR) {
+  const dir = path.resolve(ROOT, PLAIN_DIR);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(bundle, path.join(dir, 'vitrina.cjs'));
+  for (const [key, file] of Object.entries(assets)) {
+    fs.mkdirSync(path.dirname(path.join(dir, key)), { recursive: true });
+    fs.copyFileSync(file, path.join(dir, key));
+  }
+  // официальный node без изменений: его подпись цела, macOS запускает его спокойно
+  fs.copyFileSync(process.execPath, built);
+  fs.chmodSync(built, 0o755);
+  console.log(`Без SEA: node + ${rel(dir)}/vitrina.cjs`);
+} else {
+  fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2));
+  const r = spawnSync(process.execPath, ['--build-sea', cfgFile], { cwd: ROOT, stdio: 'inherit' });
+  if (r.status !== 0) {
+    console.error('node --build-sea завершился с ошибкой');
+    process.exit(1);
+  }
 }
 
-// 4. GUI-подсистема (без окна консоли)
-if (!CONSOLE) setSubsystem(built, 2);
+// 4. GUI-подсистема (без окна консоли) — только у Windows-exe
+if (!CONSOLE && process.platform === 'win32') setSubsystem(built, 2);
+// macOS не запускает программу со сломанной подписью (а вставка кода в node её ломает):
+// подписываем заново «для себя» (ad-hoc), как велит документация Node SEA.
+if (process.platform === 'darwin' && !PLAIN_DIR) {
+  const c = spawnSync('codesign', ['--force', '--sign', '-', built], { stdio: 'inherit' });
+  if (c.status !== 0) {
+    console.error('codesign не смог подписать сервер');
+    process.exit(1);
+  }
+}
 
 // 5. в корень проекта
 try {

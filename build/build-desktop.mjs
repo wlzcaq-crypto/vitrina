@@ -1,6 +1,7 @@
 // Сборка программы на Tauri одной командой: npm run desktop
 //   npm run desktop                — Vitrina.exe и vitrina-server.exe в корень проекта (рядом с data/)
-//   npm run desktop:installer      — плюс установщик NSIS (путь напечатается в конце)
+//   npm run desktop:installer      — плюс установщик: Windows — NSIS (.exe), macOS — .dmg, Linux — .AppImage и .deb
+//                                    (путь напечатается в конце; собирать на той же ОС, для которой нужен файл)
 // Промежуточные файлы Rust: %LOCALAPPDATA%\Vitrina-build (вне OneDrive), можно удалить в любой момент.
 //
 // Шаги:
@@ -20,6 +21,12 @@ const TAURI = path.join(DESKTOP, 'src-tauri');
 const WIN = process.platform === 'win32';
 const EXE = WIN ? '.exe' : '';
 const INSTALLER = process.argv.includes('--installer');
+const MAC = process.platform === 'darwin';
+// какие установщики собирать на этой ОС (список bundle.targets в tauri.conf.json общий для всех)
+const BUNDLES = WIN ? ['nsis'] : MAC ? ['dmg'] : ['appimage', 'deb'];
+// Mac на Intel: сервер без SEA (обычный node + desktop/src-tauri/server/vitrina.cjs), см. build-exe.mjs
+const PLAIN = process.env.VITRINA_PLAIN === '1' || (MAC && process.arch === 'x64');
+const PLAIN_DIR = path.join(TAURI, 'server');
 const t0 = Date.now();
 
 const step = (n, text) => console.log(`\n[${n}/5] ${text}`);
@@ -53,7 +60,7 @@ function read(cmd, args) {
 step(1, 'Проверяю Rust');
 const rustInfo = read('rustc', ['-vV']);
 const triple = (rustInfo.match(/^host:\s*(\S+)/m) || [])[1];
-if (!triple) fail('не найден Rust. Установите его с https://rustup.rs (вариант stable, msvc) и откройте новую консоль.');
+if (!triple) fail(`не найден Rust. Установите его с https://rustup.rs (вариант stable${WIN ? ', msvc' : ''}) и откройте новую консоль.`);
 if (!read('cargo', ['--version'])) fail('не найден cargo. Переустановите Rust с https://rustup.rs.');
 const rv = (rustInfo.match(/^release:\s*(\d+)\.(\d+)/m) || []).slice(1).map(Number);
 if (rv.length && (rv[0] < 1 || (rv[0] === 1 && rv[1] < 92))) fail(`Rust ${rv.join('.')} устарел, нужен 1.92 или новее: выполните rustup update stable`);
@@ -66,9 +73,10 @@ if (!fs.existsSync(path.join(ROOT, 'node_modules', 'esbuild'))) {
   if (run('npm', ['install', '--no-audit', '--no-fund']) !== 0) fail('npm install в корне проекта не прошёл');
 }
 const [nodeMajor] = process.versions.node.split('.').map(Number);
-if (nodeMajor < 25) fail(`нужен Node.js 25 или новее (сейчас ${process.version}): https://nodejs.org`);
+if (nodeMajor < (PLAIN ? 22 : 25)) fail(`нужен Node.js 25 или новее (сейчас ${process.version}): https://nodejs.org`);
 const sidecar = path.join(TAURI, 'binaries', `vitrina-server-${triple}${EXE}`);
-if (run(process.execPath, [path.join(ROOT, 'build', 'build-exe.mjs'), '--console', `--out=${sidecar}`], { shell: false }) !== 0) fail('сервер не собрался (см. сообщения выше)');
+fs.rmSync(PLAIN_DIR, { recursive: true, force: true });
+if (run(process.execPath, [path.join(ROOT, 'build', 'build-exe.mjs'), '--console', `--out=${sidecar}`, ...(PLAIN ? [`--plain-dir=${PLAIN_DIR}`] : [])], { shell: false }) !== 0) fail('сервер не собрался (см. сообщения выше)');
 
 // 3. Tauri CLI
 step(3, 'Проверяю Tauri CLI');
@@ -79,8 +87,19 @@ if (!fs.existsSync(path.join(DESKTOP, 'node_modules', '@tauri-apps', 'cli'))) {
 
 // 4. tauri build
 step(4, `Собираю окно на Tauri${INSTALLER ? ' и установщик' : ''}. Первый раз это 5–10 минут, дальше быстрее`);
-const args = ['tauri', 'build', ...(INSTALLER ? [] : ['--no-bundle'])];
-if (run('npx', args, { cwd: DESKTOP }) !== 0) fail('tauri build завершился с ошибкой (см. сообщения выше)');
+const args = ['tauri', 'build', ...(INSTALLER ? ['--bundles', BUNDLES.join(',')] : ['--no-bundle'])];
+// папку server/ кладём в Resources программы (оболочка найдёт её сама)
+if (PLAIN) args.push('--config', JSON.stringify({ bundle: { resources: ['server/**/*'] } }));
+// linuxdeploy (сборка AppImage) по умолчанию «ужимает» программы командой strip, а она стирает
+// встроенный в сервер код Витрины (Node SEA). Запрещаем.
+if (!WIN && !MAC) env.NO_STRIP = 'true';
+let built = run('npx', args, { cwd: DESKTOP }) === 0;
+// на Mac сборка .dmg иногда падает на «hdiutil: couldn't eject … Resource busy»: повторяем один раз
+if (!built && MAC && INSTALLER) {
+  console.log('\nСборка .dmg не удалась, пробую ещё раз');
+  built = run('npx', args, { cwd: DESKTOP }) === 0;
+}
+if (!built) fail('tauri build завершился с ошибкой (см. сообщения выше)');
 
 // 5. в корень проекта
 const dest = process.argv.includes('--stage') ? path.join(ROOT, 'build', 'portable') : ROOT;
@@ -105,6 +124,6 @@ const mb = (f) => (fs.statSync(f).size / 1048576).toFixed(1);
 console.log(`\nГотово за ${Math.round((Date.now() - t0) / 1000)} с:`);
 console.log(`  Vitrina${EXE}         ${mb(copies[0][1])} МБ  окно программы`);
 console.log(`  vitrina-server${EXE}  ${mb(copies[1][1])} МБ  сервер (запускается сам, отдельно не открывать)`);
-console.log('  data\\                 ваши ключи и база, программа берёт их отсюда');
-if (INSTALLER) console.log(`  Установщик: ${path.join(rel, 'bundle', 'nsis')}`);
-console.log('\nЗапуск: двойной клик по Vitrina.exe или start.bat.');
+if (WIN) console.log('  data\\                 ваши ключи и база, программа берёт их отсюда');
+if (INSTALLER) for (const b of BUNDLES) console.log(`  Установщик: ${path.join(rel, 'bundle', b)}`);
+console.log(WIN ? '\nЗапуск: двойной клик по Vitrina.exe или start.bat.' : `\nЗапуск: ${path.join(dest, 'Vitrina')} (данные в ${MAC ? '~/Library/Application Support/Vitrina' : '~/.local/share/Vitrina'}).`);
