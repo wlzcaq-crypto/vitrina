@@ -120,7 +120,11 @@ window.addEventListener('message', (e) => {
   const fr = document.getElementById('b-frame');
   if (fr && e.source === fr.contentWindow && typeof e.data?.vScroll === 'number') previewY = e.data.vScroll;
 });
-const scrollKeeper = (y) => `<script>(function(){var y=${Math.max(0, Math.round(Number(y) || 0))};function go(){if(y)scrollTo({top:y,behavior:'instant'})}if(document.readyState==='complete')go();else addEventListener('load',go);var t=0;addEventListener('scroll',function(){if(t)return;t=setTimeout(function(){t=0;parent.postMessage({vScroll:scrollY},'*')},80)},{passive:true})})()</` + `script>`;
+const scrollKeeper = (y) => `<script>(function(){var y=${Math.max(0, Math.round(Number(y) || 0))};function go(){if(y)scrollTo({top:y,behavior:'instant'})}if(document.readyState==='complete')go();else addEventListener('load',go);var t=0;addEventListener('scroll',function(){if(t)return;t=setTimeout(function(){t=0;parent.postMessage({vScroll:scrollY},'*')},80)},{passive:true});` +
+  // srcdoc берёт адрес у страницы программы, поэтому ссылка «#цены» или отправка формы грузили бы в рамку саму Витрину.
+  // Якоря прокручиваем сами, формы не отправляем (сайт сам открывает мессенджер в новом окне).
+  `addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href')||'';if(/^(tel:|mailto:|sms:)/i.test(h))return;if(/^https?:/i.test(h)&&a.target==='_blank')return;e.preventDefault();if(h.charAt(0)==='#'){var id=h.slice(1),el=id&&document.getElementById(id);if(el)el.scrollIntoView({behavior:'smooth'});else scrollTo({top:0,behavior:'smooth'})}else if(/^https?:/i.test(h))window.open(h,'_blank','noopener')});` +
+  `addEventListener('submit',function(e){e.preventDefault()})})()</` + `script>`;
 function preview(replay = false) {
   const fr = $('#b-frame');
   if (!fr) return;
@@ -214,7 +218,7 @@ ${services}
 <div class="grp"><h3>Бегущая строка</h3><div class="field"><label for="f-mq">Слова через запятую</label><input class="inp" id="f-mq" data-act-input="marquee" value="${esc((c.marquee || []).join(', '))}"></div></div>
 <div class="grp"><h3>Контакты</h3>${inp('phone', 'Телефон')}${inp('address', 'Адрес')}${inp('city', 'Город')}
 <div class="lbl">Часы работы</div><div class="list-rows">${(c.hours || []).map((h, i) => `<div class="lr hours" data-list="hours" data-i="${i}"><input class="inp" data-f="d" value="${esc(h.d)}" placeholder="Пн–Пт"><input class="inp" data-f="t" value="${esc(h.t)}" placeholder="10:00–21:00">${delBtn('hours', i)}</div>`).join('')}</div><div><button class="btn sm" data-act="row-add" data-list="hours">${icon('plus', 14)}Добавить строку</button></div>
-${inp('socials.whatsapp', 'WhatsApp', 'номер, например 79001234567')}${inp('socials.telegram', 'Telegram', 'имя без @')}${inp('socials.max', 'MAX', 'ссылка')}${inp('socials.vk', 'ВКонтакте', 'ссылка')}${inp('email', 'Почта')}${inp('reviewsUrl', 'Ссылка на отзывы', 'https://yandex.ru/maps/org/…')}</div>`;
+${inp('socials.whatsapp', 'WhatsApp', 'номер, например 79001234567')}${inp('socials.telegram', 'Telegram', 'имя без @')}${inp('socials.max', 'MAX', 'ссылка')}${inp('socials.vk', 'ВКонтакте', 'ссылка')}${inp('email', 'Почта')}${inp('reviewsUrl', 'Ссылка на отзывы', 'https://yandex.ru/maps/org/…')}${inp('yandexUrl', 'Карточка в Яндекс Картах', 'https://yandex.ru/maps/org/…')}${inp('dgisUrl', 'Карточка в 2ГИС', 'https://2gis.ru/…/firm/…')}</div>`;
 }
 
 function photosBlock() {

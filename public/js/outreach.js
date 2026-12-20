@@ -234,11 +234,13 @@ ${lg.message && !lg.running ? `<p class="small ${lg.ok ? 'ok' : 'muted'}">${esc(
 <p class="hint">VK по номеру человека не ищет никто: программа ищет сообщество заведения с этим номером. MAX ищет номер в поиске веб-версии.</p>
 <h3 class="small">Автоотправка</h3>
 <div class="row2"><div class="field"><label for="oa-daily">Сообщений в день, не больше</label><input class="inp mono" id="oa-daily" type="number" min="1" max="50" value="${c.daily}"></div>
-<div class="field"><label for="oa-order">Чем отправлять сначала</label><select class="sel" id="oa-order">${[['tg', 'max', 'wa'], ['max', 'tg', 'wa'], ['tg', 'wa', 'max'], ['wa', 'tg', 'max'], ['max', 'wa', 'tg']].map((o) => `<option value="${o.join(',')}" ${o.join(',') === c.order.join(',') ? 'selected' : ''}>${o.map((k) => NAMES[k]).join(' → ')}</option>`).join('')}</select></div></div>
+<div class="field"><label for="oa-prio">Приоритетный мессенджер</label><select class="sel" id="oa-prio">${['max', 'tg', 'wa'].map((k) => `<option value="${k}" ${c.order[0] === k ? 'selected' : ''}>${NAMES[k]}</option>`).join('')}</select></div></div>
+<div class="field"><label for="oa-mode">Куда писать</label><select class="sel" id="oa-mode"><option value="one" ${c.mode !== 'all' ? 'selected' : ''}>В один: приоритетный, а если его нет, следующий (советую)</option><option value="all" ${c.mode === 'all' ? 'selected' : ''}>Во все мессенджеры, которые есть у заведения</option></select></div>
+<p class="hint">Советую писать в один: одно и то же сообщение сразу в три мессенджера выглядит как рассылка, на него чаще жалуются, и номер быстрее блокируют. В режиме «во все» между мессенджерами пауза 20–60 секунд, а в дневной лимит заведение засчитывается один раз.</p>
 <div class="row2"><div class="field"><label for="oa-gmin">Пауза от, минут</label><input class="inp mono" id="oa-gmin" type="number" min="1" step="0.5" value="${+(c.gapMin / 60).toFixed(1)}"></div><div class="field"><label for="oa-gmax">до, минут</label><input class="inp mono" id="oa-gmax" type="number" min="1" step="0.5" value="${+(c.gapMax / 60).toFixed(1)}"></div></div>
 <div class="row2"><div class="field"><label for="oa-from">Писать с, часов</label><input class="inp mono" id="oa-from" type="number" min="0" max="23" value="${c.from}"></div><div class="field"><label for="oa-to">до, часов</label><input class="inp mono" id="oa-to" type="number" min="1" max="24" value="${c.to}"></div></div>
 <label class="tog"><input type="checkbox" data-oc-set="show" ${c.show ? 'checked' : ''}><span class="sw"></span>Показывать окно браузера во время отправки</label>
-<p class="hint">Сегодня отправлено ${c.sentLog.n} из ${c.daily}, проверено номеров ${c.checkLog.n}. Порядок: ${esc(order)}. Запуск: выделите заведения в списке и нажмите «Автоотправка». Что-то пошло не так: снимки экрана лежат в папке data\\msgr-debug.</p>
+<p class="hint">Сегодня отправлено ${c.sentLog.n} из ${c.daily}, проверено номеров ${c.checkLog.n}. Порядок: ${esc(order)}${c.mode === 'all' ? ', во все сразу' : ''}. Запуск: выделите заведения в списке и нажмите «Автоотправка». Что-то пошло не так: снимки экрана лежат в папке data\\msgr-debug.</p>
 <div><button class="btn" data-oc="save">Сохранить</button></div>`;
 }
 async function onCardClick(e) {
@@ -259,7 +261,8 @@ async function onCardClick(e) {
     if (a === 'logout') apply(await api('/api/outreach/logout', { body: { service: k } }));
     if (a === 'save') {
       const v = (id) => $(id, box).value;
-      apply(await api('/api/outreach/settings', { method: 'PUT', body: { daily: +v('#oa-daily'), order: v('#oa-order').split(','), gapMin: Math.round(+v('#oa-gmin') * 60), gapMax: Math.round(+v('#oa-gmax') * 60), from: +v('#oa-from'), to: +v('#oa-to') } }));
+      const c0 = ost.settings;
+      apply(await api('/api/outreach/settings', { method: 'PUT', body: { daily: +v('#oa-daily'), order: [v('#oa-prio'), ...c0.order.filter((k) => k !== v('#oa-prio'))], mode: v('#oa-mode'), gapMin: Math.round(+v('#oa-gmin') * 60), gapMax: Math.round(+v('#oa-gmax') * 60), from: +v('#oa-from'), to: +v('#oa-to') } }));
       renderCard();
       toast('Сохранено');
     }

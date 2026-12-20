@@ -37,6 +37,8 @@ const ICON_SEND = svg(18, '<path d="M12 19V5M6 11l6-6 6 6"/>');
 const ICON_TRASH = svg(16, '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>');
 const ICON_COPY = svg(14, '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>');
 const ICON_PASTE = svg(14, '<path d="M9 4h6v3H9zM8 5H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2"/><path d="M9 13h6M12 10v6"/>');
+const ICON_MIC = svg(18, '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>');
+const ICON_STOP = svg(16, '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>');
 const ICON_CHECK = svg(14, '<path d="m5 12 5 5 9-10"/>');
 
 // Простая разметка ответа: **жирный**, списки, `код`, абзацы. Всё экранируется до разметки.
@@ -160,7 +162,7 @@ function renderQuick() {
   if (selectedText()) chips.push('<button type="button" class="ai-q" data-ai="ask-sel">Ответь на выделенное</button>');
   chips.push(`<button type="button" class="ai-q ${auto ? 'on' : ''}" data-ai="auto" aria-pressed="${auto}" title="${auto ? 'Действия выполняются сразу, без кнопки подтверждения' : 'Действия, которые меняют базу или запускают поиск, ждут вашей кнопки'}">${auto ? 'Делаю сразу' : 'Спрашивать перед действием'}</button>`);
   quickEl.innerHTML = chips.join('');
-  input.placeholder = replyMode ? 'Вставьте сообщение клиента, напишу ответ…' : 'Спросите или попросите сделать (Ctrl+J)…';
+  if (!rec && !voiceBusy) input.placeholder = replyMode ? 'Вставьте сообщение клиента, напишу ответ…' : 'Спросите или попросите сделать (Ctrl+J)…';
 }
 
 const ACT_STATE = { done: 'Сделано', fail: 'Не вышло', skip: 'Отменено', wait: '' };
@@ -325,6 +327,7 @@ function refresh() {
 }
 
 function toggle(open = !root.classList.contains('open')) {
+  if (!open && rec) voiceStop({ cancel: true });
   root.classList.toggle('open', open);
   root.querySelector('.ai-fab').setAttribute('aria-expanded', String(open));
   clearInterval(tick);
@@ -354,6 +357,123 @@ function trackSelection() {
   if (t.length >= 2) pageSel = { text: t.slice(0, 2000), at: Date.now() };
 }
 
+// ───────── голосовой ввод ─────────
+// Встроенное распознавание браузера в окне программы (WebView2) не работает, поэтому пишем речь сами
+// (WAV 16 кГц моно) и отдаём программе, а она распознаёт через подключённую нейросеть (lib/voice.js).
+// Запись останавливается кнопкой, Enter (сразу отправить), Esc (отмена), после 2,5 с тишины или через 2 минуты.
+const VOICE_MAX = 120e3, VOICE_RATE = 16000, SILENCE_MS = 2500;
+let rec = null; // { stream, ctx, node, chunks, rate, started, spoke, quietSince, timer }
+let voiceBusy = false;
+
+function micState(st) {
+  const b = root.querySelector('#ai-mic');
+  b.classList.toggle('rec', st === 'rec');
+  b.classList.toggle('busy', st === 'busy');
+  b.innerHTML = (st === 'rec' ? ICON_STOP : ICON_MIC) + '<i class="ai-lvl" aria-hidden="true"></i>';
+  b.title = st === 'rec' ? 'Закончить (Enter: закончить и отправить, Esc: отмена)' : st === 'busy' ? 'Распознаю речь…' : 'Голосовой ввод: нажмите и говорите, нажмите ещё раз, чтобы закончить';
+  b.setAttribute('aria-pressed', String(st === 'rec'));
+  input.placeholder = st === 'rec' ? 'Говорите… 0:00' : st === 'busy' ? 'Распознаю речь…' : replyMode ? 'Вставьте сообщение клиента, напишу ответ…' : 'Спросите или попросите сделать (Ctrl+J)…';
+}
+
+async function voiceToggle() {
+  if (voiceBusy) return;
+  if (rec) return voiceStop();
+  if (!navigator.mediaDevices?.getUserMedia) return toast('Микрофон недоступен в этом окне', 'err');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    return toast(e.name === 'NotAllowedError' ? 'Нет доступа к микрофону: разрешите его программе (Windows: Параметры → Конфиденциальность → Микрофон)' : e.name === 'NotFoundError' ? 'Микрофон не найден' : 'Микрофон не включился: ' + e.message, 'err');
+  }
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = ctx.createMediaStreamSource(stream);
+  const node = ctx.createScriptProcessor(4096, 1, 1);
+  const r = rec = { stream, ctx, node, chunks: [], rate: ctx.sampleRate, started: Date.now(), spoke: false, quietSince: 0 };
+  const lvl = root.querySelector('#ai-mic');
+  node.onaudioprocess = (ev) => {
+    if (rec !== r) return;
+    const d = ev.inputBuffer.getChannelData(0);
+    r.chunks.push(new Float32Array(d));
+    let sum = 0;
+    for (let k = 0; k < d.length; k += 4) sum += d[k] * d[k];
+    const rms = Math.sqrt(sum / (d.length / 4));
+    lvl.style.setProperty('--lvl', Math.min(1, rms * 12).toFixed(2));
+    const now = Date.now();
+    if (rms > 0.02) { r.spoke = true; r.quietSince = 0; } else if (r.spoke && !r.quietSince) r.quietSince = now;
+    if (r.spoke && r.quietSince && now - r.quietSince > SILENCE_MS) voiceStop();
+  };
+  src.connect(node);
+  node.connect(ctx.destination); // без подключения к выходу ScriptProcessor не работает; звук он не выдаёт
+  r.timer = setInterval(() => {
+    const t = Math.floor((Date.now() - r.started) / 1000);
+    input.placeholder = `Говорите… ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    if (Date.now() - r.started > VOICE_MAX) voiceStop();
+  }, 250);
+  micState('rec');
+}
+
+function toWav(chunks, rate) {
+  const len = chunks.reduce((a, c) => a + c.length, 0);
+  const ratio = rate / VOICE_RATE;
+  const out = new Int16Array(Math.floor(len / ratio));
+  // уменьшаем частоту усреднением соседних отсчётов
+  let all = new Float32Array(len), o = 0;
+  for (const c of chunks) { all.set(c, o); o += c.length; }
+  for (let k = 0; k < out.length; k++) {
+    const a = Math.floor(k * ratio), b = Math.min(len, Math.floor((k + 1) * ratio));
+    let sum = 0;
+    for (let x = a; x < b; x++) sum += all[x];
+    const v = Math.max(-1, Math.min(1, sum / Math.max(1, b - a)));
+    out[k] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  all = null;
+  const buf = new ArrayBuffer(44 + out.length * 2);
+  const dv = new DataView(buf);
+  const str = (p, s) => { for (let k = 0; k < s.length; k++) dv.setUint8(p + k, s.charCodeAt(k)); };
+  str(0, 'RIFF'); dv.setUint32(4, 36 + out.length * 2, true); str(8, 'WAVE');
+  str(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, VOICE_RATE, true); dv.setUint32(28, VOICE_RATE * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  str(36, 'data'); dv.setUint32(40, out.length * 2, true);
+  new Int16Array(buf, 44).set(out);
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+async function voiceStop({ cancel = false, andSend = false } = {}) {
+  const r = rec;
+  if (!r) return;
+  rec = null;
+  clearInterval(r.timer);
+  try { r.node.disconnect(); } catch {}
+  r.stream.getTracks().forEach((t) => t.stop());
+  r.ctx.close().catch(() => {});
+  root.querySelector('#ai-mic').style.removeProperty('--lvl');
+  if (cancel || !r.spoke || Date.now() - r.started < 500) {
+    micState('');
+    if (!cancel) toast('Речь не услышал. Проверьте микрофон и говорите чуть громче');
+    return;
+  }
+  voiceBusy = true;
+  micState('busy');
+  try {
+    const res = await fetch('/api/assistant/voice', { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: toWav(r.chunks, r.rate) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out.ok) throw new Error(out.message || out.error || 'Не удалось распознать речь');
+    const text = String(out.text || '').trim();
+    if (!text) toast('Речь не разобрал, попробуйте ещё раз');
+    else {
+      input.value = input.value.trim() ? input.value.trimEnd() + ' ' + text : text;
+      fit();
+      if (andSend) { voiceBusy = false; micState(''); return send(input.value); }
+    }
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+  voiceBusy = false;
+  micState('');
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
 export function initAssistant() {
   if (root) return;
   root = document.createElement('div');
@@ -365,6 +485,7 @@ export function initAssistant() {
 <div class="ai-list" id="ai-list"></div>
 <div class="ai-quick" id="ai-quick"></div>
 <form class="ai-form" id="ai-form"><textarea id="ai-in" rows="1" placeholder="Спросите или попросите сделать…" aria-label="Вопрос помощнику"></textarea>
+<button type="button" class="ai-mic" id="ai-mic" data-ai="mic" title="Голосовой ввод: нажмите и говорите, нажмите ещё раз, чтобы закончить">${ICON_MIC}<i class="ai-lvl" aria-hidden="true"></i></button>
 <button type="submit" class="ai-send" id="ai-send" title="Отправить (Enter)">${ICON_SEND}</button></form>
 </section>
 <button type="button" class="ai-fab" data-ai="toggle" aria-expanded="false" title="Помощник (Ctrl+J): спросить про базу и заведение или попросить сделать">${ICON_CHAT}</button>`;
@@ -397,15 +518,16 @@ export function initAssistant() {
       if (where) toast(where);
       else copyText(m.content);
     }
+    else if (act === 'mic') voiceToggle();
     else if (act === 'act') doAction(i, j);
     else if (act === 'act-skip') { const a = msgs[i]?.actions?.[j]; if (a) { a.state = 'skip'; keep(); renderList(); } }
     else if (act === 'act-all') (async () => { for (const [jj, a] of (msgs[i]?.actions || []).entries()) if (a.state === 'wait') await doAction(i, jj); })();
   });
-  root.querySelector('#ai-form').addEventListener('submit', (e) => { e.preventDefault(); send(input.value); });
+  root.querySelector('#ai-form').addEventListener('submit', (e) => { e.preventDefault(); if (rec) voiceStop({ andSend: true }); else send(input.value); });
   input.addEventListener('input', fit);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(input.value); }
-    if (e.key === 'Escape') { e.stopPropagation(); toggle(false); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (rec) voiceStop({ andSend: true }); else send(input.value); }
+    if (e.key === 'Escape') { e.stopPropagation(); if (rec) voiceStop({ cancel: true }); else toggle(false); }
   });
   document.addEventListener('focusin', trackFocus);
   document.addEventListener('selectionchange', trackSelection);

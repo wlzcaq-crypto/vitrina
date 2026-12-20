@@ -91,25 +91,55 @@ const TT_NUMS = [
   ['money', 'Получено, ₽'],
   ['mrr', 'Поддержка в месяц, ₽'],
 ];
-const TT_EXAMPLE = {
-  found: 1240, work: 486, sent: 418, replied: 97, won: 23, waiting: 64, due: 18, money: 412000, mrr: 21780,
-  kinds: [
-    { label: 'Барбершопы', sent: 132, replied: 38, won: 9, money: 171000 },
-    { label: 'Маникюр', sent: 118, replied: 27, won: 6, money: 96000 },
-    { label: 'Кофейни', sent: 84, replied: 17, won: 4, money: 78000 },
-    { label: 'Автосервисы', sent: 52, replied: 9, won: 3, money: 52000 },
-    { label: 'Фитнес', sent: 32, replied: 6, won: 1, money: 15000 },
-  ],
-  tones: [
-    { label: 'Готовое демо', sent: 168, replied: 49, won: 13, money: 236000 },
-    { label: 'Готовое + проблема', sent: 120, replied: 26, won: 6, money: 104000 },
-    { label: 'Проблема', sent: 90, replied: 17, won: 3, money: 57000 },
-    { label: 'Автоматизация', sent: 40, replied: 5, won: 1, money: 15000 },
-  ],
-};
+// Цифры от суммы: вписали, сколько заработали на сайтах, остальное считается по правдоподобной воронке.
+// Средний чек = «Цена сайта от» из настроек (+10%), из ответивших покупает ~22%, отвечает ~18% от отправленных.
+const TT_RATE = { reply: 0.18, close: 0.22, work: 1.2, found: 2.8, waiting: 0.14, due: 0.35, support: 0.4 };
+const TT_KINDS = [['Барбершопы', 30], ['Маникюр', 25], ['Кофейни', 20], ['Автосервисы', 15], ['Фитнес', 10]];
+const TT_TONES = [['Готовое демо', 42], ['Готовое + проблема', 30], ['Проблема', 20], ['Автоматизация', 8]];
+const ttCheck = () => Math.max(1000, Math.round(((Number(state.settings?.priceFrom) || 15000) * 1.1) / 500) * 500);
+
+// Делит целое число по весам так, чтобы сумма сошлась точно
+function split(total, weights) {
+  const sum = weights.reduce((x, y) => x + y, 0) || 1;
+  const raw = weights.map((w) => (total * w) / sum);
+  const out = raw.map(Math.floor);
+  let left = total - out.reduce((x, y) => x + y, 0);
+  raw.map((v, i) => [v - Math.floor(v), i]).sort((x, y) => y[0] - x[0]).forEach(([, i]) => left-- > 0 && out[i]++);
+  return out;
+}
+
+function fromEarned(earned) {
+  earned = Math.max(0, Math.round(Number(earned) || 0));
+  const check = ttCheck();
+  const won = earned ? Math.max(1, Math.round(earned / check)) : 0;
+  const replied = won ? Math.max(won + 1, Math.round(won / TT_RATE.close)) : 0;
+  const sent = replied ? Math.max(replied + 2, Math.round(replied / TT_RATE.reply)) : 0;
+  const work = Math.round(sent * TT_RATE.work);
+  const support = Number(state.settings?.priceSupport) || 990;
+  const rows = (list) => {
+    const w = list.map((x) => x[1]);
+    const W = split(won, w), R = split(replied, w), S = split(sent, w);
+    // деньги там, где сделки, круглыми тысячами; остаток до точной суммы уходит в самую большую строку
+    const M = split(Math.floor(earned / 1000), W.some(Boolean) ? W : w).map((x) => x * 1000);
+    M[M.indexOf(Math.max(...M))] += earned - M.reduce((x, y) => x + y, 0);
+    return list.map(([label], i) => {
+      const wn = W[i], rp = Math.max(wn, R[i]);
+      return { label, sent: Math.max(rp, S[i]), replied: rp, won: wn, money: M[i] };
+    }).filter((r) => r.sent || r.won);
+  };
+  return {
+    earned, found: Math.round(work * TT_RATE.found), work, sent, replied, won,
+    waiting: Math.round(sent * TT_RATE.waiting), due: Math.round(sent * TT_RATE.waiting * TT_RATE.due),
+    money: earned, mrr: Math.round(won * TT_RATE.support) * support,
+    kinds: rows(TT_KINDS), tones: rows(TT_TONES),
+  };
+}
+const TT_DEFAULT_EARNED = 60000;
+// старый пример с большими цифрами (до 20.12) считаем «не заполнено»
+const oldExample = (t) => t.found === 1240 && t.sent === 418 && t.money === 412000;
 const ttData = () => {
   const t = state.settings?.tiktokStats;
-  return t && typeof t === 'object' ? t : structuredClone(TT_EXAMPLE);
+  return t && typeof t === 'object' && !oldExample(t) ? t : fromEarned(TT_DEFAULT_EARNED);
 };
 let ttCur = null; // то, что сейчас в полях
 let saveT = 0;
@@ -141,11 +171,15 @@ ${rows.map((r, i) => `<div class="tt-row" data-i="${i}"><input class="inp" data-
 
 function panelHtml() {
   const t = ttCur || (ttCur = ttData());
+  const ev = t.earned ?? '';
   return `<div class="tt-top"><div><h2>Свои цифры для видео</h2><p class="muted small">Видите их только вы на этой странице. База, Discord и Telegram показывают настоящие. Цифры сохраняются сами.</p></div>
 <div class="tt-acts"><button class="btn" data-tt-act="example">${icon('shuffle', 14)}Пример</button><button class="btn" data-tt-act="real">${icon('download', 14)}Взять мои настоящие</button><button class="btn" data-tt-act="replay">${icon('refresh', 14)}Анимация заново</button><button class="btn pri" data-tt-act="rec">${icon('play', 14)}Кадр для записи</button><button class="btn ghost" data-tt-act="hide" title="Свернуть панель">${icon('chevd', 14)}Свернуть</button></div></div>
-<div class="tt-nums">${TT_NUMS.map(([k, n]) => `<label class="field"><span class="muted small">${n}</span><input class="inp mono" data-k="${k}" type="number" min="0" ${k === 'money' || k === 'mrr' ? 'step="1000"' : ''} value="${Number(t[k]) || 0}"></label>`).join('')}</div>
-<div class="tt-two">${rowsEditor('kinds', 'По нишам', t.kinds || [])}${rowsEditor('tones', 'По подходу', t.tones || [])}</div>`;
+<div class="tt-earn"><label class="field"><span>Заработал всего на сайтах, ₽</span><input class="inp mono" data-earned type="number" min="0" step="1000" value="${ev}" placeholder="например 60000"></label><p class="muted small">Впишите сумму, и остальное посчитается само: сделок = сумма / средний чек ${money(ttCheck())} (цена сайта из настроек), ответов в ~4,5 раза больше сделок, отправлено в ~5,5 раза больше ответов, плюс ниши и подходы. Любую цифру ниже можно поправить руками.</p></div>
+<div data-tt-fields>${fieldsHtml(t)}</div>`;
 }
+
+const fieldsHtml = (t) => `<div class="tt-nums">${TT_NUMS.map(([k, n]) => `<label class="field"><span class="muted small">${n}</span><input class="inp mono" data-k="${k}" type="number" min="0" ${k === 'money' || k === 'mrr' ? 'step="1000"' : ''} value="${Number(t[k]) || 0}"></label>`).join('')}</div>
+<div class="tt-two">${rowsEditor('kinds', 'По нишам', t.kinds || [])}${rowsEditor('tones', 'По подходу', t.tones || [])}</div>`;
 
 function drawPanel() {
   const p = root?.querySelector('[data-tt-panel]');
@@ -171,6 +205,16 @@ function ttSave() {
 function ttInput(e) {
   const el = e.target;
   if (!ttCur || !el.closest('[data-tt-panel]')) return;
+  if ('earned' in el.dataset) {
+    ttCur = fromEarned(el.value);
+    if (el.value === '') ttCur.earned = '';
+    const f = root.querySelector('[data-tt-fields]'); // поле суммы не перерисовываем, чтобы не сбить ввод
+    if (f) f.innerHTML = fieldsHtml(ttCur);
+    ttSave();
+    clearTimeout(drawT);
+    drawT = setTimeout(() => render(true), 400);
+    return;
+  }
   if (el.dataset.k) ttCur[el.dataset.k] = Math.max(0, Number(el.value) || 0);
   const row = el.closest('.tt-row');
   if (row && el.dataset.f) {
@@ -321,7 +365,7 @@ export function mountStats(el) {
     }
     const act = e.target.closest('[data-tt-act]')?.dataset.ttAct;
     if (act === 'example' || act === 'real') {
-      ttCur = act === 'example' ? structuredClone(TT_EXAMPLE) : ttFromReal();
+      ttCur = act === 'example' ? fromEarned(TT_DEFAULT_EARNED) : ttFromReal();
       ttSave();
       drawPanel();
       return render(true);
