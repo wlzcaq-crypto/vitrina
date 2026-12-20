@@ -18,7 +18,11 @@ import { followupMessage, followupDue } from './lib/followup.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { auditHtml, invoiceHtml, contractHtml, phoneCardHtml } from './lib/docs.js';
-import { DEFAULT_PRICELIST, cleanPricelist, pricelistOf, cardHtml as priceCardHtml, pdfHtml as pricePdfHtml } from './lib/pricelist.js';
+import { DEFAULT_PRICELIST, cleanPricelist, pricelistOf, fontCss, cardHtml as priceCardHtml0, pdfHtml as pricePdfHtml0 } from './lib/pricelist.js';
+// шрифт прайса прямо в странице: /demo/ отдаётся в песочнице, и внешний шрифт там не грузится
+const priceFonts = () => fontCss((f) => { try { return readEmbedded('public/vendor/fonts/' + f) || fs.readFileSync(path.join(APP_DIR, 'public', 'vendor', 'fonts', f)); } catch { return null; } });
+const priceCardHtml = (p, s) => priceCardHtml0(p, s, priceFonts());
+const pricePdfHtml = (p, s) => pricePdfHtml0(p, s, priceFonts());
 import { buildXlsx } from './lib/xlsx.js';
 import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
