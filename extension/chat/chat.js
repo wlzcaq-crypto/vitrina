@@ -18,9 +18,11 @@
     vk: { title: ['.ConvoHeader__info a', '[class*="ConvoHeader"] [class*="title"]', '.im-page--title-main-inner', '.im-page--title-main a', '[data-testid="convo-header-title"]'], input: ['.ConvoComposer [contenteditable="true"]', '.im_editable[contenteditable="true"]', '[contenteditable="true"][role="textbox"]'] },
     max: { title: ['header h2', '[class*="chatHeader"] [class*="title"]', '[class*="Header"] [class*="name"]'], input: ['[contenteditable="true"][role="textbox"]', '[contenteditable="true"]'] },
   }[SITE];
+  // видим ли элемент (offsetParent у position:fixed всегда null, поэтому смотрим на размеры)
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const pick = (sels) => {
     for (const s of sels) {
-      for (const el of document.querySelectorAll(s)) if (el.offsetParent !== null && !el.closest('[data-vitrina]')) return el;
+      for (const el of document.querySelectorAll(s)) if (shown(el) && !el.closest('[data-vitrina]')) return el;
     }
     return null;
   };
@@ -31,7 +33,7 @@
     let best = null;
     let y = -1;
     for (const e of document.querySelectorAll('[contenteditable="true"], textarea')) {
-      if (e.closest('[data-vitrina]') || e.offsetParent === null) continue;
+      if (e.closest('[data-vitrina]') || !shown(e)) continue;
       const r = e.getBoundingClientRect();
       if (r.width > 120 && r.bottom > y) (best = e), (y = r.bottom);
     }
@@ -39,9 +41,42 @@
   }
   function chatTitle() {
     const el = pick(Q.title);
-    return el ? (el.getAttribute('title') || el.textContent || '').trim().slice(0, 120) : '';
+    const t = el ? (el.getAttribute('title') || el.textContent || '').trim().slice(0, 120) : '';
+    return t || (SITE === 'max' ? maxHeaderTitle() : '');
+  }
+  // MAX: классы у шапки чата случайные, поэтому ищем имя по виду: жирный текст в верхней полосе
+  // слева (рядом со стрелкой «назад» и аватаркой), не служебные заголовки вроде «Инфо»
+  const MAX_SKIP = /^(инфо|info|чаты|контакты|настройки|профиль|избранное|звонки|поиск|сообщения|новый чат|max)$/i;
+  function maxHeaderTitle() {
+    let best = null;
+    let score = -1;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n = 0;
+    while (walker.nextNode() && n < 4000) {
+      n++;
+      const node = walker.currentNode;
+      const t = node.nodeValue.trim();
+      if (t.length < 2 || t.length > 80 || MAX_SKIP.test(t)) continue;
+      const el = node.parentElement;
+      if (!el || el.closest('[data-vitrina], vitrina-chat, input, textarea, [contenteditable="true"], button, nav')) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || r.top < 0 || r.bottom > 76 || r.left > innerWidth * 0.75) continue;
+      const cs = getComputedStyle(el);
+      const w = parseInt(cs.fontWeight, 10) || 400;
+      if (w < 500 || cs.visibility === 'hidden') continue;
+      // чем жирнее, крупнее и левее, тем вероятнее это имя собеседника
+      const sc = w / 100 + parseFloat(cs.fontSize) / 4 - r.left / 400;
+      if (sc > score) (score = sc), (best = t);
+    }
+    return best || '';
+  }
+  // MAX: номер чата в адресе (web.max.ru/123456 или /-123456): один и тот же у чата и его профиля
+  function maxChatId() {
+    const m = location.pathname.match(/\/(-?\d{4,})(?:\/|$)/) || location.hash.match(/(-?\d{4,})/);
+    return m ? m[1] : '';
   }
   function chatSig() {
+    if (SITE === 'max') return maxChatId() ? 'id:' + maxChatId() : chatTitle();
     if (SITE === 'tg') return location.hash.replace(/^#/, '') || chatTitle();
     if (SITE === 'vk') return (new URLSearchParams(location.search).get('sel') || location.pathname) + '|' + chatTitle();
     return chatTitle();
@@ -196,6 +231,12 @@
     const o = await chrome.storage.local.get('chatMap');
     const map = o.chatMap || {};
     if (sig) map[`${SITE}|${sig}`] = l.id;
+    // MAX: запоминаем и по номеру чата, и по имени — профиль и чат открываются по-разному
+    if (SITE === 'max') {
+      if (maxChatId()) map[`max|id:${maxChatId()}`] = l.id;
+      const t = chatTitle();
+      if (t) map[`max|${t}`] = l.id;
+    }
     const keys = Object.keys(map);
     if (keys.length > 500) for (const k of keys.slice(0, keys.length - 500)) delete map[k];
     await chrome.storage.local.set({ chatMap: map });
@@ -370,6 +411,11 @@
     const o = await chrome.storage.local.get('chatMap');
     const map = o.chatMap || {};
     delete map[`${SITE}|${sig}`];
+    if (SITE === 'max') {
+      if (maxChatId()) delete map[`max|id:${maxChatId()}`];
+      const t = chatTitle();
+      if (t) delete map[`max|${t}`];
+    }
     await chrome.storage.local.set({ chatMap: map });
     lead = kit = null;
     candidates = [];
@@ -407,7 +453,8 @@
     sentWatch = null;
     if (!s) return render();
     const o = await chrome.storage.local.get(['chatMap', 'pending']);
-    const mapped = o.chatMap?.[`${SITE}|${s}`];
+    const t = SITE === 'max' ? chatTitle() : '';
+    const mapped = o.chatMap?.[`${SITE}|${s}`] || (t && o.chatMap?.[`max|${t}`]);
     if (mapped) return loadLead(mapped).then(() => !open && lead && setOpen(true));
     // чат открыли из Витрины или с карты несколько минут назад
     const pend = o.pending?.[SITE];
