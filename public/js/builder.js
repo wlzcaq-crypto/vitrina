@@ -120,7 +120,11 @@ window.addEventListener('message', (e) => {
   const fr = document.getElementById('b-frame');
   if (fr && e.source === fr.contentWindow && typeof e.data?.vScroll === 'number') previewY = e.data.vScroll;
 });
-const scrollKeeper = (y) => `<script>(function(){var y=${Math.max(0, Math.round(Number(y) || 0))};function go(){if(y)scrollTo({top:y,behavior:'instant'})}if(document.readyState==='complete')go();else addEventListener('load',go);var t=0;addEventListener('scroll',function(){if(t)return;t=setTimeout(function(){t=0;parent.postMessage({vScroll:scrollY},'*')},80)},{passive:true})})()</` + `script>`;
+const scrollKeeper = (y) => `<script>(function(){var y=${Math.max(0, Math.round(Number(y) || 0))};function go(){if(y)scrollTo({top:y,behavior:'instant'})}if(document.readyState==='complete')go();else addEventListener('load',go);var t=0;addEventListener('scroll',function(){if(t)return;t=setTimeout(function(){t=0;parent.postMessage({vScroll:scrollY},'*')},80)},{passive:true});` +
+  // srcdoc берёт адрес у страницы программы, поэтому ссылка «#цены» или отправка формы грузили бы в рамку саму Витрину.
+  // Якоря прокручиваем сами, формы не отправляем (сайт сам открывает мессенджер в новом окне).
+  `addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href')||'';if(/^(tel:|mailto:|sms:)/i.test(h))return;if(/^https?:/i.test(h)&&a.target==='_blank')return;e.preventDefault();if(h.charAt(0)==='#'){var id=h.slice(1),el=id&&document.getElementById(id);if(el)el.scrollIntoView({behavior:'smooth'});else scrollTo({top:0,behavior:'smooth'})}else if(/^https?:/i.test(h))window.open(h,'_blank','noopener')});` +
+  `addEventListener('submit',function(e){e.preventDefault()})})()</` + `script>`;
 function preview(replay = false) {
   const fr = $('#b-frame');
   if (!fr) return;
