@@ -29,7 +29,7 @@ import { withBeacon } from './lib/hubsrc.js';
 import { weakPoints } from './lib/weak.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
-import { createOutreachApi, markSource, manualSource } from './lib/outreach.js';
+import { createOutreachApi, markSource, manualSource, autoQueue } from './lib/outreach.js';
 import { updateApi, startUpdateLoop } from './lib/updater.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
 import { startBot, stopBot, restartBot, tgbotApi, event as botEvent } from './lib/tgbot.js';
@@ -594,6 +594,8 @@ async function runSearch(req, res, body) {
   };
 
   const afterKeep = (lead) => {
+    // мессенджеры по номеру: в очередь фоновой проверки (по одной, с паузами, лимит в день; настройка в «Мессенджеры и автоотправка»)
+    if (lead.source !== 'demo') try { autoQueue([lead.id]); } catch {}
     if (lead.source !== 'demo' && siteFilter === 'all' && checkSites && lead.contacts?.website && !lead.site) {
       sites.add(async () => {
         if (signal.aborted) return;
