@@ -414,7 +414,8 @@ function deal(l) {
 <div class="row">
 ${pct > 0 && pct < 100 ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="prepay" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на предоплату</button><button class="btn sm" data-act="doc" data-kind="invoice" data-part="final" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на остаток</button>` : `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="full" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт</button>`}
 ${d.support ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="support" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт за поддержку</button>` : ''}
-<button class="btn sm" data-act="doc" data-kind="contract" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'doc' ? 'refresh' : 'file', 14)}Договор</button></div>
+<button class="btn sm" data-act="doc" data-kind="contract" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'doc' ? 'refresh' : 'file', 14)}Договор</button>
+<button class="btn sm" data-act="price-doc" data-kind="card" ${busy3 ? 'disabled' : ''} title="Карточка с ценами из Настроек: картинка для мессенджера">${icon(busy3 === 'price-card' ? 'refresh' : 'image', 14)}Прайс картинкой</button><button class="btn sm" data-act="price-doc" data-kind="pdf" ${busy3 ? 'disabled' : ''} title="Все услуги, тарифы и условия из Настроек">${icon(busy3 === 'price-pdf' ? 'refresh' : 'file', 14)}Прайс PDF</button></div>
 ${docs.length || d.contractNo ? `<ul class="docs">${d.contractNo ? `<li><span>Договор № ${d.contractNo}</span><span class="muted">${fmtDate(d.contractAt)}</span><a class="btn sm ghost" href="/demo/_docs/contract-${l.id}.${d.contractPdf === false ? 'html' : 'pdf'}" target="_blank" rel="noopener">${d.contractPdf === false ? 'HTML' : 'PDF'}</a></li>` : ''}${docs.map((x) => `<li><span>Счёт № ${x.no}, ${PAY_KIND[x.part] ? PAY_KIND[x.part].toLowerCase() : ''}</span><span class="mono">${money(x.amount)}</span><span class="muted">${fmtDate(x.at)}</span><a class="btn sm ghost" href="/demo/_docs/invoice-${l.id}-${x.no}.${x.pdf === false ? 'html' : 'pdf'}" target="_blank" rel="noopener">${x.pdf === false ? 'HTML' : 'PDF'}</a></li>`).join('')}</ul>` : '<p class="muted small">Счёт и договор собираются из условий выше и ваших реквизитов. Договор это шаблон: прочитайте перед отправкой.</p>'}</div>
 <div class="sect"><h3>Оплаты</h3>
 ${pays.length ? `<ul class="docs">${pays.slice().sort((a, b) => b.at - a.at).map((p) => `<li><span>${PAY_KIND[p.kind]}${p.note ? `, ${esc(p.note)}` : ''}</span><span class="mono">${money(p.amount)}</span><span class="muted">${fmtDate(p.at)}</span><button class="ibtn" data-act="pay-del" data-v="${p.id}" title="Удалить оплату">${icon('x', 12)}</button></li>`).join('')}</ul>` : ''}
@@ -561,6 +562,14 @@ async function onClick(e) {
         busy3 = ''; upsert(out.lead);
         window.open(out.url, '_blank');
         if (!out.pdf) toast('PDF не получился, открыта страница: сохраните её через Ctrl+P', 'err');
+        return;
+      }
+      case 'price-doc': {
+        // прайс общий для всех: собирается из Настроек (lib/pricelist.js)
+        busy3 = 'price-' + b.dataset.kind; render();
+        const out = await api('/api/pricelist/' + b.dataset.kind, { body: {} }).finally(() => { busy3 = ''; render(); });
+        window.open(out.ok ? out.url : out.html, '_blank');
+        if (!out.ok) toast(out.message, 'err');
         return;
       }
       case 'pay-add': {
