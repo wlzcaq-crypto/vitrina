@@ -1,4 +1,5 @@
 // Обновления программы: строка версии внизу боковой панели и плашка «Вышла версия X»
+// (кнопка сразу под заголовком, описание в 3 строки, чтобы кнопку не съедало в маленьком окне)
 // с кнопками «Скачать обновление» → «Установить и перезапустить». Сервер: lib/updater.js.
 import { api, toast, esc } from './util.js';
 
@@ -10,6 +11,8 @@ const CSS = `
 .upd-card{border:1px solid rgba(232,163,61,.35);background:linear-gradient(180deg,rgba(232,163,61,.10),rgba(232,163,61,.03));border-radius:10px;padding:10px 10px 11px;display:grid;gap:8px;animation:updIn .35s var(--ease,ease) both}
 .upd-card b{font-weight:600;color:var(--t1);font-size:13px;line-height:18px}
 .upd-card small{color:var(--t2);font-size:12px;line-height:16px}
+.upd-card .upd-notes{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+@media (max-height:760px){.upd-card .upd-notes{display:none}}
 .upd-card .btn{width:100%}
 .upd-bar{height:6px;border-radius:6px;background:var(--raised);overflow:hidden}
 .upd-bar i{display:block;height:100%;background:var(--accent);border-radius:6px;transition:width .3s ease}
@@ -57,7 +60,7 @@ function render() {
   const l = st.latest;
   let card = '';
   if (st.available && l) {
-    const notes = esc((l.notes || '').replace(/[#*_`>]/g, '').trim().split('\n').map((x) => x.replace(/^\s*[-•+]\s*/, '').trim()).filter(Boolean).slice(0, 3).join(' · '));
+    const notes = esc((l.notes || '').replace(/[#*_`>]/g, '').trim().split('\n').map((x) => x.replace(/^\s*[-•+]\s*/, '').trim()).filter(Boolean)[0] || '');
     let body;
     if (st.installing) body = `<small>Ставлю обновление, Витрина сейчас закроется и откроется снова…</small>`;
     else if (d.state === 'loading') {
@@ -73,7 +76,7 @@ function render() {
       const direct = l.asset?.url ? `<a href="${esc(l.asset.url)}" target="_blank" rel="noopener">Скачать установщик через браузер</a>` : '';
       body = `${d.state === 'error' ? `<small>${esc(d.error)}</small>` : ''}<button class="btn acc sm" data-u="download">${d.state === 'error' ? 'Скачать ещё раз' : 'Скачать обновление'}</button>${d.state === 'error' ? direct : ''}`;
     }
-    card = `<div class="upd-card"><b>Вышла версия ${esc(l.version)}</b>${notes ? `<small>${notes}</small>` : ''}${body}<a href="#" data-u="history">Что нового</a></div>`;
+    card = `<div class="upd-card"><b>Вышла версия ${esc(l.version)}</b>${body}${notes ? `<small class="upd-notes">${notes}</small>` : ''}<a href="#" data-u="history">Что нового</a></div>`;
   }
   const title = st.checking ? 'Проверяю…' : st.error ? st.error : st.checkedAt ? `Проверено в ${new Date(st.checkedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}. Нажмите, чтобы проверить ещё раз` : 'Проверить обновления';
   el.innerHTML = `${card}<button class="upd-ver" data-u="history" title="${esc(title)}. История обновлений">Версия ${esc(st.current)}${st.checking ? ' · проверяю…' : !st.available && st.checkedAt && !st.error ? ' · последняя' : ''} · история</button>`;
