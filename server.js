@@ -400,7 +400,7 @@ function cleanTiktok(t) {
   const n = (v) => Math.min(1e10, Math.max(0, Math.round(Number(v) || 0)));
   const rows = (a) => (Array.isArray(a) ? a : []).slice(0, 12).map((r) => ({ label: String(r?.label || '').trim().slice(0, 40), sent: n(r?.sent), replied: n(r?.replied), won: n(r?.won), money: n(r?.money) })).filter((r) => r.label);
   const out = {};
-  for (const k of ['found', 'work', 'demo', 'sent', 'replied', 'won', 'waiting', 'due', 'money', 'mrr']) out[k] = n(t[k]);
+  for (const k of ['earned', 'found', 'work', 'demo', 'sent', 'replied', 'won', 'waiting', 'due', 'money', 'mrr']) out[k] = n(t[k]);
   out.kinds = rows(t.kinds);
   out.tones = rows(t.tones);
   return out;
