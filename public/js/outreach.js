@@ -230,7 +230,7 @@ ${busy ? `<button class="btn sm pri" data-oc="login-done" title="Нажмите,
 <p class="hint">Программа заходит в веб-версии мессенджеров в своём браузере. Войдите в каждый один раз: откроется окно с QR-кодом, отсканируйте его телефоном (как «Связанные устройства»). Приложения на компьютере для этого не нужны и продолжат работать.</p>
 ${['tg', 'max', 'wa', 'vk'].map(svc).join('')}
 ${lg.message && !lg.running ? `<p class="small ${lg.ok ? 'ok' : 'muted'}">${esc(lg.message)}</p>` : lg.running ? `<p class="small">${esc(lg.message || '')}</p>` : ''}
-<label class="tog"><input type="checkbox" data-oc-set="autoCheck" ${c.autoCheck ? 'checked' : ''}><span class="sw"></span>Искать мессенджеры по номеру у новых карточек (фоном, до ${c.checkDaily} номеров в день)</label>
+<label class="tog"><input type="checkbox" data-oc-set="autoCheck" ${c.autoCheck ? 'checked' : ''}><span class="sw"></span>Искать мессенджеры по номеру сразу во время поиска заведений и у новых карточек (фоном, по одной, до ${c.checkDaily} номеров в день)</label>
 <p class="hint">VK по номеру человека не ищет никто: программа ищет сообщество заведения с этим номером. MAX ищет номер в поиске веб-версии.</p>
 <h3 class="small">Автоотправка</h3>
 <div class="row2"><div class="field"><label for="oa-daily">Сообщений в день, не больше</label><input class="inp mono" id="oa-daily" type="number" min="1" max="50" value="${c.daily}"></div>
