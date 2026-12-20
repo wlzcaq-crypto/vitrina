@@ -103,6 +103,25 @@ export function mountSearch(el) {
 }
 on('settings', () => root?.isConnected && renderParams());
 
+// ───────── помощник: настроить и запустить поиск ─────────
+const SEARCH_KEYS = { site: 'siteFilter', target: 'target', minRating: 'minRating', minReviews: 'minReviews', needMessenger: 'needMessenger' };
+export function applySearch(o = {}) {
+  const p = state.prefs;
+  if (o.cities?.length) p.cities = [...new Set(o.cities)];
+  if (o.queries?.length) applyCategoryQueries(p, o.queries);
+  for (const [k, pk] of Object.entries(SEARCH_KEYS)) if (o[k] !== undefined) p[pk] = o[k];
+  savePrefs();
+  if (root?.isConnected) renderParams();
+}
+export const searchRunning = () => running;
+export const searchFound = () => run$.found || state.session.length;
+export function startSearch() {
+  if (running || !root?.isConnected) return false;
+  if (!state.prefs.cities.length || !state.prefs.queries.length) { toast('Для поиска нужен город и хотя бы один запрос', 'err'); return false; }
+  run();
+  return true;
+}
+
 // ───────── параметры ─────────
 export function renderParams() {
   const p = state.prefs;

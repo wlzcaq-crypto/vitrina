@@ -1,7 +1,9 @@
 // Витрина на Tauri: окно WebView2 и встроенный сервер на Node (sidecar vitrina-server.exe).
 //
 // 1. Показываем заставку (../splash/index.html) и ищем свободный порт, начиная с 4173.
-// 2. Запускаем vitrina-server.exe --sidecar --port=N, данные в папке data рядом с Vitrina.exe.
+// 2. Запускаем vitrina-server.exe --sidecar --port=N. Данные: на Windows папка data рядом с Vitrina.exe
+//    (установщик ставит программу в %LOCALAPPDATA%\Vitrina); на macOS ~/Library/Application Support/Vitrina,
+//    на Linux ~/.local/share/Vitrina (папка программы там только для чтения: .app, AppImage, /usr).
 // 3. Сервер печатает «VITRINA_READY <адрес>»: открываем этот адрес в окне.
 // 4. Окно закрыли: закрываем stdin сервера (он сам закрывает браузер для карт и выходит),
 //    через 4 секунды добиваем процесс, если он ещё жив. Если Vitrina.exe убили целиком,
@@ -99,6 +101,22 @@ fn server_path() -> Option<PathBuf> {
     })
 }
 
+/// Где хранить базу, ключи, демо-сайты и профиль браузера.
+fn data_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(d) = std::env::var("VITRINA_DATA_DIR") {
+        if !d.trim().is_empty() {
+            return PathBuf::from(d);
+        }
+    }
+    if cfg!(windows) {
+        return app_dir().join("data");
+    }
+    app.path()
+        .data_dir()
+        .map(|d| d.join("Vitrina"))
+        .unwrap_or_else(|_| app_dir().join("data"))
+}
+
 fn free_port() -> u16 {
     for port in FIRST_PORT..FIRST_PORT + 40 {
         if BAD_PORTS.contains(&port) {
@@ -157,13 +175,27 @@ fn start_server(app: &AppHandle, win: WebviewWindow) {
         return;
     };
     let port = free_port();
-    let data = app_dir().join("data");
+    let data = data_dir(app);
+    let _ = std::fs::create_dir_all(&data);
+    let log = data.join("vitrina.log");
+    // Mac на Intel: сервер — обычный node, код и интерфейс лежат в Resources/server (см. build-exe.mjs)
+    let plain = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|d| d.join("server"))
+        .filter(|d| d.join("vitrina.cjs").is_file());
     let mut cmd = Command::new(&exe);
+    if let Some(dir) = &plain {
+        cmd.arg(dir.join("vitrina.cjs")).env("VITRINA_APP_DIR", dir);
+    } else {
+        cmd.env("VITRINA_APP_DIR", app_dir());
+    }
     cmd.arg("--sidecar")
         .arg(format!("--port={port}"))
         .env("VITRINA_DATA_DIR", &data)
-        .env("VITRINA_APP_DIR", app_dir())
-        .current_dir(app_dir())
+        .env("VITRINA_PACKAGED", "1")
+        .current_dir(if cfg!(windows) { app_dir() } else { data.clone() })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -207,7 +239,7 @@ fn start_server(app: &AppHandle, win: WebviewWindow) {
             splash(
                 &win,
                 "error",
-                "Сервер Витрины завершился при запуске. Подробности в data\\vitrina.log рядом с программой.",
+                &format!("Сервер Витрины завершился при запуске. Подробности в журнале: {}", log.display()),
             );
         }
     });

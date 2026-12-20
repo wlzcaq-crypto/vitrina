@@ -3,6 +3,7 @@ import { state, emit, bulkDelete } from './state.js';
 import { openAddLead, openImport, confirmModal } from './modals.js';
 import { botCardHtml, mountBotCard } from './tgbot.js';
 import { outreachCardHtml, mountOutreachCard } from './outreach.js';
+import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
 
 let root;
 
@@ -68,6 +69,8 @@ ${hubCard(s)}
 <p class="hint">Пустое поле: кнопки «Опыт» в сообщении не будет. Пишите только настоящую работу, придуманный опыт быстро всплывает.</p>
 <div><button class="btn pri" data-act="save-me">Сохранить</button></div></section>
 
+${pricelistCardHtml()}
+
 <section class="set-card"><h2>Discord: «Играет в Storefront Tycoon»</h2>
 <p class="hint">Пока Витрина открыта, у вас в Discord висит «Играет в Storefront Tycoon» с припиской «Делает деньги прямо сейчас» и счётчиком воронки. Один раз, минута: откройте <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Discord Developer Portal</a>, нажмите New Application, назовите <b>Storefront Tycoon</b>, загрузите иконку, затем в Rich Presence → Art Assets добавьте ту же картинку с именем <b>logo</b>. Скопируйте Application ID со страницы General Information и вставьте сюда. Discord на компьютере должен быть запущен, в его настройках «Активность» → «Показывать текущую активность» включено.</p>
 <div class="field"><label for="discordAppId">Application ID</label><div class="key-row"><input class="inp mono" id="discordAppId" inputmode="numeric" autocomplete="off" value="${esc(s.discordAppId || '')}" placeholder="например 1318512345678901234"><button class="btn" data-act="discord-save">Сохранить</button></div><div class="res" id="discord-res"></div></div>
@@ -95,6 +98,7 @@ ${hubCard(s)}
   loadDiscord();
   mountBotCard(root, s);
   mountOutreachCard(root);
+  mountPricelistCard(root);
   root.addEventListener('input', (e) => { if (e.target.id === 'aiModelSearch') renderModels(); });
   root.addEventListener('change', async (e) => {
     if (e.target.id === 'aiProvider') { aiModels = []; return void ($('#ai-card', root).innerHTML = aiCard(state.settings, e.target.value)); }

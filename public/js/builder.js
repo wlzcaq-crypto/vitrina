@@ -1,7 +1,7 @@
 import { $, $$, esc, icon, api, toast, copyText, debounce } from './util.js';
 import { state, upsert } from './state.js';
 import { renderSite, normalizeConfig } from '/lib/sitegen/render.js';
-import { TEMPLATES, PRESETS, PALETTES, FONT_PAIRS, RADII, BUTTONS, SECTIONS, isHex, autoDesign, palettesFor, templateFor } from '/lib/sitegen/themes.js';
+import { TEMPLATES, PRESETS, PALETTES, FONT_PAIRS, RADII, BUTTONS, SECTIONS, CALM, CALM_FONTS, MOODS, moodOf, isHex, autoDesign, palettesFor, templateFor } from '/lib/sitegen/themes.js';
 import { sectionOrder } from '/lib/sitegen/defaults.js';
 import { openDrawer, invalidateMessage } from './drawer.js';
 
@@ -82,7 +82,7 @@ function draw() {
 <div class="b-body"><div class="b-side"><div class="b-tabs b-tabs4">${TABS.map(([k, n]) => `<button data-act="btab" data-v="${k}" class="${B.tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div class="b-pane" id="b-pane"></div></div>
 <div class="b-view"><div class="b-bar"><div class="seg icons"><button data-act="dev" data-v="desktop" class="${B.device === 'desktop' ? 'on' : ''}" title="Компьютер">${icon('monitor')}</button><button data-act="dev" data-v="mobile" class="${B.device === 'mobile' ? 'on' : ''}" title="Телефон">${icon('phoneui')}</button></div>
 <div class="addr" id="b-addr"></div><button class="btn sm ghost" data-act="replay" title="Проиграть анимации первого экрана">${icon('play', 14)}Анимация</button><a class="btn sm" id="b-open" target="_blank" rel="noopener" href="${B.localUrl || '#'}" ${B.localUrl ? '' : 'hidden'}>${icon('ext', 14)}Открыть</a></div>
-<div class="stage" id="b-stage"><div class="frame-wrap" id="b-fw"><iframe id="b-frame" title="Предпросмотр сайта" sandbox="allow-scripts allow-same-origin allow-modals allow-popups"></iframe></div></div></div></div>`;
+<div class="stage" id="b-stage"><div class="frame-wrap" id="b-fw"><iframe id="b-frame" title="Предпросмотр сайта" sandbox="allow-scripts allow-modals allow-popups allow-forms"></iframe></div></div></div></div>`;
   drawPane();
   preview();
   fit();
@@ -113,14 +113,22 @@ function fit() {
 
 const schedulePreview = debounce(() => preview(), 160);
 // Первый показ с анимациями, дальше без них, чтобы правки не дёргали страницу
+// Предпросмотр живёт в песочнице без доступа к программе (в сайте чужие тексты с карт),
+// поэтому прокрутку он сообщает сам через postMessage, а мы возвращаем её после перерисовки.
+let previewY = 0;
+window.addEventListener('message', (e) => {
+  const fr = document.getElementById('b-frame');
+  if (fr && e.source === fr.contentWindow && typeof e.data?.vScroll === 'number') previewY = e.data.vScroll;
+});
+const scrollKeeper = (y) => `<script>(function(){var y=${Math.max(0, Math.round(Number(y) || 0))};function go(){if(y)scrollTo({top:y,behavior:'instant'})}if(document.readyState==='complete')go();else addEventListener('load',go);var t=0;addEventListener('scroll',function(){if(t)return;t=setTimeout(function(){t=0;parent.postMessage({vScroll:scrollY},'*')},80)},{passive:true})})()</` + `script>`;
 function preview(replay = false) {
   const fr = $('#b-frame');
   if (!fr) return;
-  let y = 0;
-  try { y = fr.contentWindow.scrollY || 0; } catch {}
   const still = B.renders > 0 && !replay;
-  fr.onload = () => { try { if (!replay) fr.contentWindow.scrollTo({ top: y, behavior: 'instant' }); } catch {} };
-  fr.srcdoc = renderSite({ ...B.cfg, _preview: still });
+  if (replay || !B.renders) previewY = 0;
+  const html = renderSite({ ...B.cfg, _preview: still });
+  const keep = scrollKeeper(previewY);
+  fr.srcdoc = /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, keep + '</body>') : html + keep;
   B.renders++;
 }
 
@@ -159,6 +167,11 @@ function parseServicesText(text) {
 // Три стартовых сочетания без подмены композиции и содержимого другой нишей.
 function styleOptions(cfg) {
   const layout = templateFor(cfg.kind).id;
+  if (moodOf(cfg.theme) === 'calm') {
+    const lay = cfg.theme?.layout && CALM[cfg.theme.layout] ? cfg.theme.layout : layout;
+    const cm = CALM[lay];
+    return [[lay, cm.pals[0], cm.fonts[0]], [lay, cm.pals[1], cm.fonts[0]], [lay, cm.pals[0], cm.fonts[1]]];
+  }
   const presets = PRESETS[layout].filter(([id]) => id === layout);
   const preferred = presets.find(([,p]) => p === cfg.theme?.palette) || presets[0];
   const mode = id => PALETTES.find(p => p.id === id)?.mode;
@@ -166,7 +179,8 @@ function styleOptions(cfg) {
   return [...new Set([preferred, opposite, ...presets].filter(Boolean))].slice(0, 3);
 }
 function stylePicker() {
-  return '<div class="grp"><h3>Стиль сайта</h3><div class="pals">' + B.styles.map(([layout, palette, font], i) => {
+  const mood = moodOf(B.cfg.theme);
+  return `<div class="grp"><h3>Стиль сайта</h3><div class="seg">${MOODS.map((m) => `<button data-act="mood" data-v="${m.id}" class="${mood === m.id ? 'on' : ''}" title="${esc(m.desc)}">${esc(m.name)}</button>`).join('')}</div><p class="b-hint">${esc(MOODS.find((m) => m.id === mood).desc)}</p><div class="pals">` + B.styles.map(([layout, palette, font], i) => {
     const p = PALETTES.find(x => x.id === palette), t = B.cfg.theme;
     const active = t.layout === layout && t.palette === palette && t.font === font && !t.accent;
     return `<button class="pal ${active ? 'on' : ''}" aria-pressed="${active}" data-act="style" data-v="${i}" title="${esc(FONT_PAIRS.find(x => x.id === font)?.name || font)}"><i style="background:${p.bg};--ac:${p.accent};--sf:${p.surface};--ink:${p.ink}"></i><span>${esc(p.name)}</span></button>`;
@@ -216,7 +230,9 @@ function photosBlock() {
 function paneDesign() {
   const t = B.cfg.theme;
   const kind = B.cfg.kind;
-  const { own, rest } = palettesFor(kind);
+  const mood = moodOf(t);
+  const { own, rest } = palettesFor(kind, mood);
+  const fonts = FONT_PAIRS.filter((f) => (mood === 'calm' ? CALM_FONTS.has(f.id) : !f.calm));
   const pal = (p) => `<button class="pal ${t.palette === p.id ? 'on' : ''}" data-act="set" data-k="palette" data-v="${p.id}" title="${esc(p.name)}"><i style="background:${p.bg};--ac:${p.accent};--sf:${p.surface};--ink:${p.ink}"></i><span>${esc(p.name)}</span></button>`;
   const fit = templateFor(kind).id;
   return `
@@ -225,7 +241,7 @@ function paneDesign() {
 <p class="b-hint">${esc(TEMPLATES.find((x) => x.id === t.layout)?.desc || '')}</p></div>
 <div class="grp"><h3>Палитра</h3>${own.length ? `<div class="lbl">Подходят нише</div><div class="pals">${own.map(pal).join('')}</div><div class="lbl">Другие</div>` : ''}<div class="pals">${rest.map(pal).join('')}</div>
 <div class="color-row"><input type="color" id="accent-in" value="${isHex(t.accent) ? t.accent : PALETTES.find((p) => p.id === t.palette)?.accent || '#000000'}" aria-label="Свой акцентный цвет"><span class="sec" style="font-size:13px;flex:1">Свой цвет акцента</span>${t.accent ? `<button class="btn sm ghost" data-act="accent-reset">Сбросить</button>` : ''}</div></div>
-<div class="grp"><h3>Шрифты</h3><div class="fonts">${FONT_PAIRS.map((f) => `<button data-act="set" data-k="font" data-v="${f.id}" class="${t.font === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${t.font === f.id ? icon('check', 14) : ''}</button>`).join('')}</div></div>
+<div class="grp"><h3>Шрифты</h3><div class="fonts">${fonts.map((f) => `<button data-act="set" data-k="font" data-v="${f.id}" class="${t.font === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${t.font === f.id ? icon('check', 14) : ''}</button>`).join('')}</div></div>
 <div class="grp"><h3>Скругления</h3><div class="seg">${RADII.map((r) => `<button data-act="set" data-k="radius" data-v="${r.id}" class="${t.radius === r.id ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>
 <div class="grp"><h3>Кнопки</h3><div class="seg">${BUTTONS.map((r) => `<button data-act="set" data-k="button" data-v="${r.id}" class="${t.button === r.id ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>`;
 }
@@ -357,13 +373,30 @@ async function onClick(e) {
       return touch(true);
     }
     case 'set': t[b.dataset.k] = v; B.autoWhy = ''; return touch(true);
+    case 'mood': {
+      // спокойный: родные спокойные палитра и шрифт шаблона; яркий: как было раньше у шаблона
+      B.autoWhy = '';
+      const tpl = templateFor(t.layout || B.cfg.kind);
+      const cm = CALM[tpl.id] || CALM.generic;
+      if (v === 'calm') Object.assign(t, { mood: 'calm', palette: cm.pals[0], font: cm.fonts[0], radius: tpl.radius === 'round' ? 'soft' : tpl.radius, button: tpl.button === 'pill' ? 'solid' : tpl.button, accent: '' });
+      else Object.assign(t, { mood: 'bright', palette: tpl.palette, font: tpl.font, radius: tpl.radius, button: tpl.button, accent: '' });
+      B.styles = styleOptions(B.cfg);
+      drawPane();
+      return touch(true);
+    }
     case 'tpl': {
       B.autoWhy = '';
       const tpl = TEMPLATES.find((x) => x.id === v);
       // своя палитра и шрифт шаблона, если текущие ему не подходят
       const pal = PALETTES.find((p) => p.id === t.palette);
-      Object.assign(t, { layout: v, font: tpl.font, radius: tpl.radius, button: tpl.button });
-      if (!pal?.kinds?.includes(tpl.kind) && !pal?.kinds?.includes(B.cfg.kind)) t.palette = tpl.palette;
+      if (moodOf(t) === 'calm') {
+        const cm = CALM[v] || CALM.generic;
+        Object.assign(t, { layout: v, palette: cm.pals[0], font: cm.fonts[0], radius: tpl.radius === 'round' ? 'soft' : tpl.radius, button: tpl.button === 'pill' ? 'solid' : tpl.button });
+        B.styles = styleOptions(B.cfg);
+      } else {
+        Object.assign(t, { layout: v, font: tpl.font, radius: tpl.radius, button: tpl.button });
+        if (!pal?.kinds?.includes(tpl.kind) && !pal?.kinds?.includes(B.cfg.kind)) t.palette = tpl.palette;
+      }
       B.cfg.order = null;
       return touch(true);
     }
@@ -371,12 +404,12 @@ async function onClick(e) {
       // подбор на сервере: там все данные заведения (рубрики, прайс, описание), варианты от лучшего к худшему
       B.autoBusy = true;
       try {
-        const o = await api(`/api/leads/${B.id}/demo/design`, { body: { kind: B.cfg.kind, current: { layout: t.layout, palette: t.palette, font: t.font } } });
+        const o = await api(`/api/leads/${B.id}/demo/design`, { body: { kind: B.cfg.kind, current: { layout: t.layout, palette: t.palette, font: t.font, mood: moodOf(t) } } });
         const { reason, index, total, score, paletteName, fontName, ...theme } = o;
         Object.assign(t, theme);
         B.autoWhy = `Вариант ${index + 1} из ${total}: ${paletteName}, ${fontName}.${reason ? ' ' + reason + '.' : ''}`;
       } catch {
-        Object.assign(t, autoDesign(B.cfg.kind, t));
+        if (moodOf(t) === 'bright') Object.assign(t, autoDesign(B.cfg.kind, t));
         B.autoWhy = '';
       }
       B.autoBusy = false;
