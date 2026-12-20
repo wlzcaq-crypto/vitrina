@@ -532,3 +532,17 @@ button.chip:hover{border-color:var(--line-2);color:var(--t1)}
 .call-obj summary::after{content:"+";float:right;color:var(--t3)}
 .call-obj details[open] summary::after{content:"−"}
 .call-obj details p{margin:0;padding:0 14px 12px;font-size:13.5px;line-height:20px;color:var(--t2)}
+
+/* Уязвимости сайта: что это, чем грозит, как сказать */
+.vuln{border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.vuln+.vuln{margin-top:8px}
+.vuln summary{cursor:pointer;list-style:none;display:flex;gap:10px;align-items:center;padding:12px 16px;font-size:14px;color:var(--t1)}
+.vuln summary::-webkit-details-marker{display:none}
+.vuln summary i{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}
+.vuln.k-err summary i{background:var(--bad)}
+.vuln summary span{flex:1}
+.vuln dl{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px 14px;margin:0;padding:0 16px 4px;font-size:13px;line-height:19px}
+.vuln dt{color:var(--t3)}
+.vuln dd{margin:0;color:var(--t2);display:grid;gap:2px}
+.vuln dd.say{color:var(--t1)}
+.vuln .row{padding:8px 16px 14px}

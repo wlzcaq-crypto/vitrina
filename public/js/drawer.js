@@ -3,6 +3,7 @@ import { state, patch, upsert, remove, on, emit, enrichLead, CHANNELS } from './
 import { meter, siteBadge, channelHref, channelValue, phoneButtons } from './cards.js';
 import { toast as toast2 } from './util.js';
 import { OBJECTIONS, objectionText } from './objections.js';
+import { vulnsOf, vulnsText } from './vulns.js';
 import { variantsFor, normVariant } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
 import { msgrBlock, srcTag, autoSendButton, drawerAction } from './outreach.js';
@@ -231,6 +232,7 @@ ${audits[l.id] || l.auditAt ? `<div class="link-line"><span>${icon('file', 14)} 
 <a href="${esc(channelHref('website', c))}" target="_blank" rel="noopener" class="row link">${esc(hostOf(c.website))}${icon('ext', 14)}</a>
 ${s ? `<div class="score"><div class="big ${s.status === 'ok' ? 'good' : s.status === 'unknown' ? '' : 'bad'}">${s.status === 'unknown' ? '?' : s.score}</div><div class="muted small">${s.status === 'dead' ? 'Сайт недоступен' : s.status === 'unknown' ? 'Проверить не удалось' : s.status === 'bad' ? 'Плохой сайт: чем больше число, тем хуже' : 'Сайт в порядке'}${s.timeMs ? ` · ответ ${(s.timeMs / 1000).toFixed(1)} с` : ''}</div></div>${issuesList(s.issues)}` : ''}</div></div>` : ''}
 ${c.website ? mobileBlock(l) : ''}
+${c.website ? vulnsBlock(l) : ''}
 
 <div class="sect"><div class="sect-h"><h3>Товары, цены и фото</h3><span class="grow"></span><button class="btn sm" data-act="enrich" ${busy ? 'disabled' : ''}>${icon(busy ? 'refresh' : 'download', 14)}${busy ? 'Загружаю…' : 'Подтянуть товары и фото с карт'}</button></div>
 <div class="row muted small"><span>${icon('bag', 14)}</span><span>Товаров и услуг: <b class="mono">${goods.length}</b></span><span>${icon('image', 14)}</span><span>Фото: <b class="mono">${photos.length}</b></span></div>
@@ -249,6 +251,19 @@ ${(l.features || []).length ? `<dt>Особенности</dt><dd>${esc(l.featur
 <div class="sect"><h3>Доводы для сообщения</h3>${insightsBlock(l)}</div>
 <div class="sect"><h3>Демо-сайт</h3>${demoBlock(l)}</div>
 <div class="sect"><h3>Заметки</h3><textarea class="txt" id="dr-notes" placeholder="О чём договорились, когда написать снова">${esc(l.notes || '')}</textarea></div>`;
+}
+
+// Уязвимости и ошибки сайта простым языком (public/js/vulns.js): что это, чем грозит, как сказать владельцу
+function vulnsBlock(l) {
+  const list = vulnsOf(l);
+  if (!l.site) return '';
+  const body = list.length
+    ? list.map((v, i) => `<details class="vuln k-${v.k}" ${i === 0 ? 'open' : ''}><summary><i></i><span>${esc(v.title)}</span><small class="muted">${v.k === 'err' ? 'ошибка' : 'уязвимость'}</small></summary>
+<dl><dt>Что это</dt><dd>${esc(v.what)}${v.t && v.t !== v.title ? `<small class="muted">Найдено: ${esc(v.t)}</small>` : ''}</dd><dt>Чем грозит</dt><dd>${esc(v.risk)}</dd><dt>Как сказать</dt><dd class="say">«${esc(v.say)}»</dd></dl>
+<div class="row"><button class="btn sm" data-act="vuln-copy" data-v="${v.id}">${icon('copy', 14)}Копировать для клиента</button></div></details>`).join('')
+    : '<p class="muted small">Уязвимостей и ошибок, которые видно снаружи, не нашёл.</p>';
+  return `<div class="sect"><div class="sect-h"><h3>Уязвимости</h3><span class="grow"></span>${list.length > 1 ? `<button class="btn sm" data-act="vuln-copy-all">${icon('copy', 14)}Всё одним сообщением</button>` : ''}</div>
+${body}<p class="muted small">Проверка только того, что видит любой посетитель: адрес, сертификат, код страницы, версии программ. Программа сайт не взламывает. Это риски, а не доказательство взлома: так и говорите владельцу.</p></div>`;
 }
 
 // Проблемы сайта по группам: что ломает работу, уязвимости, остальное
@@ -374,7 +389,8 @@ function touchesBlock(l) {
   const late = due && due <= Date.now();
   return `<div class="sect"><div class="touches ${late ? 'late' : ''}">
 <div class="tc-h">${icon('bell', 16)}<b>${due ? (late ? 'Пора написать ещё раз' : 'Следующее напоминание ' + dueText(due)) : l.status === 'sent' ? 'Напоминаний больше не будет' : 'Ответили, напоминания остановлены'}</b>${late && variant !== 'followup' ? `<button class="btn sm" data-act="variant" data-v="followup">Текст напоминания</button>` : ''}</div>
-<ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : 'Первое сообщение'}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
+${l.reply?.text ? `<div class="tc-reply ${l.reply.kind === 'no' ? 'no' : ''}"><b>${l.reply.kind === 'no' ? 'Отказ' : 'Ответ'}${l.reply.ch ? ` · ${({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[l.reply.ch] || ''}` : ''}</b> <span class="muted">${fmtDate(l.reply.at)}</span><div>${esc(l.reply.text)}</div></div>` : ''}
+<ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : 'Первое сообщение'}${x.ch ? ` <span class="muted small">· ${esc(String(x.ch).split('+').map((c) => ({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[c] || c).join(' + '))}${x.auto ? ', сам' : ''}</span>` : ''}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
 }
 
 // ───────── сделка: цена, предоплата, документы, оплаты, абонплата ─────────
@@ -600,6 +616,8 @@ async function onClick(e) {
         return loadMessage(variant !== 'followup' && state.settings.has.ai && msg[id]?.ai);
       }
       case 'copy-msg': return copyText(curText());
+      case 'vuln-copy': return copyText(vulnsOf(l).find((x) => x.id === v)?.say || '');
+      case 'vuln-copy-all': return copyText(vulnsText(vulnsOf(l), l.name));
       case 'call-copy': return copyText(calls.get(callKey(l))?.text || '');
       case 'call-reload': calls.delete(callKey(l)); return render();
       case 'obj': objSel = objSel === v ? '' : v; return rerenderObj(l);

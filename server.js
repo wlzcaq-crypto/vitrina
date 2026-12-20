@@ -1108,6 +1108,29 @@ async function runBulkDemo() {
   bulkDemo.finishedAt = Date.now();
 }
 
+// Демо для авторассылки (lib/outreach.js): как «Демо всем» — прайс и фото с карт, автоподбор стиля под заведение,
+// тексты нейросети, публикация на Vercel (если есть ключ), чтобы в сообщении была живая ссылка.
+async function makeDemoFor(id, { onStep = () => {} } = {}) {
+  let lead = store.getLead(id);
+  if (!lead) throw new Error('Карточки нет в базе');
+  if (lead.demo?.slug) return lead;
+  const s = store.settings();
+  if (!lead.detailsAt && !(lead.goods || []).length && lead.source === '2gis' && s.dgisKey) {
+    onStep(`Подтягиваю прайс и фото «${lead.name}»`);
+    try { await enrichLead(lead); lead = store.getLead(id) || lead; } catch {}
+  }
+  onStep(hasAi(s) ? `Нейросеть пишет тексты сайта «${lead.name}»` : `Собираю сайт «${lead.name}»`);
+  const r = await ensureConfig(lead, { regenerate: true, ai: true });
+  onStep(s.vercelToken ? `Публикую демо «${lead.name}»` : `Сохраняю демо «${lead.name}»`);
+  const saved = await saveDemo(lead, r.config, { publish: !!s.vercelToken });
+  return saved.lead;
+}
+
+// Ответ заведения (lib/outreach.js нашёл его в переписке): уведомление в Telegram-пульт
+function onLeadReply(lead, reply) {
+  return botEvent('reply', { id: lead.id, name: lead.name, ...reply }).catch(() => {});
+}
+
 function writeSiteFiles(lead, config) {
   const slug = lead.demo?.slug || slugify(lead.name, lead.id);
   const html = renderSite(config);
@@ -1134,7 +1157,7 @@ async function api(req, res, url) {
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
   // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
-  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo }))(req, res, url);
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -1946,7 +1969,7 @@ export const ready = new Promise((resolve, reject) => {
     console.log(`Витрина запущена: ${url}`);
     if (process.env.NO_OPEN !== '1' && process.platform === 'win32') exec(`start "" ${url}`);
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
-    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo }); // фоновая проверка мессенджеров по номеру
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply }); // фоновая проверка мессенджеров по номеру
     resolve(url);
   });
 });
