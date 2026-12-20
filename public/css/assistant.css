@@ -54,6 +54,14 @@ body:has(.builder.on) .ai-chat{display:none}
 .ai-form{display:flex;align-items:flex-end;gap:8px;padding:10px 12px 12px;border-top:1px solid var(--line);flex:none}
 .ai-form textarea{flex:1;resize:none;min-height:38px;max-height:140px;padding:9px 12px;border-radius:10px;background:var(--input);border:1px solid var(--line);line-height:20px;font-size:13.5px}
 .ai-form textarea:focus{outline:none;border-color:rgba(232,163,61,.5)}
+.ai-mic{position:relative;width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:var(--t2);border:1px solid var(--line-2);flex:none;overflow:hidden}
+.ai-mic:hover{color:var(--t1);border-color:rgba(232,163,61,.5)}
+.ai-mic .ic{position:relative;z-index:1}
+/* громкость: полоска снизу кнопки растёт, пока вы говорите */
+.ai-lvl{position:absolute;left:0;right:0;bottom:0;height:calc(var(--lvl,0) * 100%);background:rgba(229,72,77,.22);transition:height .08s linear}
+.ai-mic.rec{color:var(--bad);border-color:rgba(229,72,77,.6)}
+.ai-mic.busy{pointer-events:none;color:var(--accent)}
+.ai-mic.busy .ic{animation:ai-dot 1s infinite ease-in-out}
 .ai-send{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);flex:none}
 .ai-send:hover{background:#f0b052}
 .ai-send[disabled]{opacity:.45;pointer-events:none}
