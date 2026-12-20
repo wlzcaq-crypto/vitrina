@@ -97,5 +97,22 @@ function route() {
   on('leads', counts);
   on('settings', counts);
   window.addEventListener('hashchange', route);
+  // WebView2 в окне программы иногда не перерисовывает часть окна после разворачивания на весь экран
+  // (справа остаётся пустая полоса, меню «обрезано»). После изменения размера заставляем перерисовать всё.
+  let rpT = 0;
+  const repaint = () => {
+    clearTimeout(rpT);
+    rpT = setTimeout(() => {
+      const a = document.querySelector('.app');
+      if (!a) return;
+      a.style.transform = 'translateZ(0)';
+      void a.offsetWidth;
+      requestAnimationFrame(() => requestAnimationFrame(() => { a.style.transform = ''; }));
+    }, 150);
+  };
+  window.__vitrinaRepaint = repaint;
+  window.addEventListener('resize', repaint);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && repaint());
+  window.addEventListener('focus', repaint);
   route();
 })();
