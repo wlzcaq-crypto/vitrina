@@ -2,11 +2,12 @@
 // и с голыми (без фото и товаров). Результат: data/sites/_samples/<шаблон>-rich.html и -bare.html + index.html.
 //   node scripts/sample-sites.mjs            все шаблоны
 //   node scripts/sample-sites.mjs barber     один шаблон
+//   MOOD=bright node scripts/sample-sites.mjs  яркий стиль вместо спокойного (файлы с суффиксом -bright)
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildConfig } from '../lib/sitegen/content.js';
 import { renderSite } from '../lib/sitegen/render.js';
-import { TEMPLATES } from '../lib/sitegen/themes.js';
+import { TEMPLATES, templateFor } from '../lib/sitegen/themes.js';
 
 const U = (id) => `https://images.unsplash.com/photo-${id}?w=1600&q=75&auto=format&fit=crop`;
 const PHOTOS = {
@@ -72,8 +73,11 @@ const links = [];
 for (const t of TEMPLATES) {
   if (only && only !== t.id) continue;
   for (const rich of [true, false]) {
+    if (!GOODS[t.id]) continue;
     const cfg = buildConfig(lead(t.id, rich), { senderName: 'Тимур', senderContact: '@timur', showRibbon: true });
-    const file = `${t.id}-${rich ? 'rich' : 'bare'}.html`;
+    const bright = process.env.MOOD === 'bright';
+    if (bright) Object.assign(cfg.theme, { mood: 'bright', palette: templateFor(t.id).palette, font: templateFor(t.id).font, radius: templateFor(t.id).radius, button: templateFor(t.id).button });
+    const file = `${t.id}-${rich ? 'rich' : 'bare'}${bright ? '-bright' : ''}.html`;
     fs.writeFileSync(path.join(out, file), renderSite(cfg));
     links.push(`<li><a href="${file}">${t.name}: ${rich ? 'с фото и прайсом' : 'без фото и товаров'}</a></li>`);
     console.log(file, cfg.theme.layout, cfg.theme.palette, cfg.theme.font, cfg.services.length + ' позиций');
