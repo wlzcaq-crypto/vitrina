@@ -208,5 +208,5 @@ jobs:
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Витрина $V" --notes-file RELEASE_NOTES.md --latest
+              --title "Витрина $V" --notes-file RELEASE_NOTES.md --latest=false
           fi
