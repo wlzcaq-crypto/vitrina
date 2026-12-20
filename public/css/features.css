@@ -116,6 +116,12 @@
 .tt-top { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 .tt-top > div:first-child { flex: 1; min-width: 240px; display: grid; gap: 4px; }
 .tt-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.tt-earn { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 16px; align-items: end; padding: 14px 16px; border: 1px solid rgba(232,163,61,.35); border-radius: 10px; background: rgba(232,163,61,.06); }
+.tt-earn .field { display: grid; gap: 6px; margin: 0; }
+.tt-earn .field span { font-size: 13px; color: var(--t1); }
+.tt-earn .inp { font-size: 18px; height: 40px; }
+.tt-earn p { margin: 0; }
+@media (max-width: 800px) { .tt-earn { grid-template-columns: 1fr; } }
 .tt-nums { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 12px; }
 .tt-nums .field { display: grid; gap: 4px; margin: 0; }
 .tt-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
