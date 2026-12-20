@@ -1227,9 +1227,14 @@ async function api(req, res, url) {
       if (act === 'setup') {
         const r = await setupHub();
         const st = await checkHub({ redeploy: false }).catch((e) => ({ error: e.message }));
+        restartBot().catch(() => {}); // бот переезжает в сборщик на Vercel
         return json(res, 200, { ok: true, url: r.url, state: st, settings: publicSettings() });
       }
-      if (act === 'check') return json(res, 200, { ok: true, state: await checkHub(), settings: publicSettings() });
+      if (act === 'check') {
+        const st = await checkHub();
+        restartBot().catch(() => {});
+        return json(res, 200, { ok: true, state: st, settings: publicSettings() });
+      }
       if (act === 'pull') { const r = await pullEvents(); return json(res, 200, { ok: true, events: r.events, opens: r.opens || 0, inq: r.leads || 0, news: r.news || [], leads: (r.ids || []).map((x) => store.getLead(x)).filter(Boolean).map(withDemoInfo) }); }
       if (act === 'test') return json(res, 200, await hubNotify('Проверка связи из Витрины. Уведомления работают.'));
       if (act === 'seen') {
@@ -1845,7 +1850,8 @@ export async function shutdown() {
   if (quitting) return;
   quitting = true;
   stopDiscord();
-  stopBot();
+  // бот на Vercel должен сразу узнать, что компьютер выключается
+  try { await withTimeout(Promise.resolve(stopBot()), 2500); } catch {}
   const br = (await loadBrowser()).mod;
   try {
     if (br?.closeBrowser) await withTimeout(Promise.resolve(br.closeBrowser()), 3000);
