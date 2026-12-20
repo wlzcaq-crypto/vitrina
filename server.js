@@ -4,7 +4,7 @@ import path from 'node:path';
 import { exec, execFile, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import * as store from './lib/store.js';
-import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts } from './lib/analyze.js';
+import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts, isBotHandle } from './lib/analyze.js';
 import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, detectKind, groupOfKind } from './lib/taxonomy.js';
 import { writeMessage, writeSiteContent, templateMessage } from './lib/ai.js';
 import { AI_PROVIDERS, AI_KEY_FIELDS, aiConfig, hasAi, pingAi, listModels } from './lib/aiprov.js';
@@ -1970,6 +1970,13 @@ export const ready = new Promise((resolve, reject) => {
     if (process.env.NO_OPEN !== '1' && process.platform === 'win32') exec(`start "" ${url}`);
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
     outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply }); // фоновая проверка мессенджеров по номеру
+    // боты в контактах (Telegram на «bot», ссылки ?start=) из старых карточек: убрать из мессенджеров
+    try {
+      for (const l of store.allLeads()) {
+        const t = l.contacts?.telegram, mx = l.contacts?.max;
+        if ((t && isBotHandle(t)) || (mx && /max\.ru\//i.test(mx) && isBotHandle(mx))) store.patchLead(l.id, { contacts: sanitizeContacts(l.contacts) });
+      }
+    } catch (e) { console.error('Боты в контактах:', e.message); }
     resolve(url);
   });
 });
