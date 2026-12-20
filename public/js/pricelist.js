@@ -56,7 +56,8 @@ const planHtml = (r, i) => `<div class="pl-plan" data-k="plans" data-i="${i}">
 function render() {
   const group = (k) => `<div class="pl-group"><div class="pl-gh"><h3>${ROWS[k].title}</h3><button class="btn sm" data-pl="add" data-k="${k}">${icon('plus', 14)}Строка</button></div><p class="hint">${ROWS[k].hint}</p>${pl[k].map((r, i) => rowHtml(k, r, i)).join('')}</div>`;
   box.innerHTML = `<h2>Прайс: карточка и PDF</h2>
-<p class="hint">Картинка с ценами для мессенджера и PDF со всеми услугами, тарифами и условиями. Сначала стоят примерные цены частного разработчика по рынку, поменяйте под себя. Имя и контакт берутся из блока «Вы и ваши цены».</p>
+<p class="hint">Картинка с ценами для мессенджера и PDF со всеми услугами, тарифами и условиями. Сначала стоят акционные цены для первых клиентов (рынок в 2–3 раза дороже), поменяйте под себя. Имя и контакт берутся из блока «Вы и ваши цены».</p>
+<div class="field"><label for="pl-badge">Плашка над заголовком</label><input class="inp" id="pl-badge" data-top="badge" value="${esc(pl.badge || '')}" placeholder="например: Акция для первых клиентов (пусто: без плашки)"></div>
 <div class="field"><label for="pl-title">Заголовок</label><input class="inp" id="pl-title" data-top="title" value="${esc(pl.title)}"></div>
 <div class="field"><label for="pl-sub">Подзаголовок</label><input class="inp" id="pl-sub" data-top="subtitle" value="${esc(pl.subtitle)}"></div>
 <div class="row2"><div class="field"><label for="pl-theme">Карточка</label><select class="sel" id="pl-theme" data-top="theme"><option value="dark" ${pl.theme !== 'light' ? 'selected' : ''}>Тёмная</option><option value="light" ${pl.theme === 'light' ? 'selected' : ''}>Светлая</option></select></div>
@@ -69,7 +70,7 @@ ${group('edits')}
 ${group('extras')}
 <div class="field"><label for="pl-terms">Условия (в PDF)</label><textarea class="txt" id="pl-terms" data-top="terms" rows="3">${esc(pl.terms)}</textarea></div>
 <div class="field"><label for="pl-footer">Строка внизу карточки</label><input class="inp" id="pl-footer" data-top="footer" value="${esc(pl.footer)}" placeholder="Напишите, пришлю черновик сайта для вас"></div>
-<div class="row pl-actions"><button class="btn pri" data-pl="card" ${busy ? 'disabled' : ''}>${icon(busy === 'card' ? 'refresh' : 'image', 14)}${busy === 'card' ? 'Рисую…' : 'Сделать карточку'}</button><button class="btn" data-pl="pdf" ${busy ? 'disabled' : ''}>${icon(busy === 'pdf' ? 'refresh' : 'file', 14)}${busy === 'pdf' ? 'Собираю…' : 'Сделать PDF'}</button><button class="btn ghost" data-pl="save">Сохранить</button><span class="grow"></span><button class="btn ghost sm" data-pl="reset">Примерные цены</button></div>
+<div class="row pl-actions"><button class="btn pri" data-pl="card" ${busy ? 'disabled' : ''}>${icon(busy === 'card' ? 'refresh' : 'image', 14)}${busy === 'card' ? 'Рисую…' : 'Сделать карточку'}</button><button class="btn" data-pl="pdf" ${busy ? 'disabled' : ''}>${icon(busy === 'pdf' ? 'refresh' : 'file', 14)}${busy === 'pdf' ? 'Собираю…' : 'Сделать PDF'}</button><button class="btn ghost" data-pl="save">Сохранить</button><span class="grow"></span><button class="btn ghost sm" data-pl="reset">Цены по умолчанию</button></div>
 <div class="pl-files" id="pl-files">${filesHtml()}</div>
 <div class="pl-prev"><div class="pl-tabs" role="tablist"><button role="tab" aria-selected="${view === 'card'}" data-pl="view" data-v="card">Карточка</button><button role="tab" aria-selected="${view === 'pdf'}" data-pl="view" data-v="pdf">PDF</button><span class="muted small">предпросмотр, меняется сразу</span></div><div class="pl-frame ${view}"><iframe id="pl-iframe" title="Предпросмотр прайса"></iframe></div></div>`;
   preview();
@@ -152,7 +153,7 @@ async function onClick(e) {
     } else if (act === 'reset') {
       pl = structuredClone(defaults);
       render();
-      toast('Вернул примерные цены. Нажмите «Сохранить», чтобы оставить их');
+      toast('Вернул цены по умолчанию. Нажмите «Сохранить», чтобы оставить их');
     } else if (act === 'save') {
       await save();
       toast('Прайс сохранён');
