@@ -18,6 +18,7 @@ import { followupMessage, followupDue } from './lib/followup.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { auditHtml, invoiceHtml, contractHtml, phoneCardHtml } from './lib/docs.js';
+import { DEFAULT_PRICELIST, cleanPricelist, pricelistOf, cardHtml as priceCardHtml, pdfHtml as pricePdfHtml } from './lib/pricelist.js';
 import { buildXlsx } from './lib/xlsx.js';
 import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
@@ -1148,6 +1149,7 @@ async function api(req, res, url) {
     if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
     if ('tiktokMode' in patch) patch.tiktokMode = !!patch.tiktokMode;
     if ('tiktokStats' in patch) patch.tiktokStats = cleanTiktok(patch.tiktokStats);
+    if ('pricelist' in patch) patch.pricelist = cleanPricelist(patch.pricelist);
     if ('discordAppId' in patch) patch.discordAppId = String(patch.discordAppId || '').replace(/\D/g, '').slice(0, 24);
     if ('provider' in patch && !PROVIDER_IDS.includes(patch.provider)) delete patch.provider;
     if ('browser' in patch && !['auto', 'edge', 'chrome'].includes(patch.browser)) delete patch.browser;
@@ -1163,6 +1165,38 @@ async function api(req, res, url) {
   }
 
   if (p === '/api/discord' && m === 'GET') return json(res, 200, discordStatus());
+
+  // ───────── прайс: карточка-картинка и PDF (lib/pricelist.js) ─────────
+  if (p === '/api/pricelist' && m === 'GET') {
+    const dir = path.join(store.SITES_DIR, '_docs');
+    const at = (f) => { try { return fs.statSync(path.join(dir, f)).mtimeMs; } catch { return 0; } };
+    return json(res, 200, { pricelist: pricelistOf(store.settings()), custom: !!store.settings().pricelist, defaults: DEFAULT_PRICELIST, cardAt: at('pricelist-card.png'), pdfAt: at('pricelist.pdf') });
+  }
+  // предпросмотр без сохранения: { pricelist, kind: 'card' | 'pdf' } → HTML
+  if (p === '/api/pricelist/preview' && m === 'POST') {
+    const b = await readBody(req);
+    const pl = cleanPricelist(b.pricelist) || pricelistOf(store.settings());
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    return res.end(b.kind === 'pdf' ? pricePdfHtml(pl, store.settings()) : priceCardHtml(pl, store.settings()));
+  }
+  if ((p === '/api/pricelist/card' || p === '/api/pricelist/pdf') && m === 'POST') {
+    const b = await readBody(req);
+    if (b.pricelist) store.updateSettings({ pricelist: cleanPricelist(b.pricelist) });
+    const s = store.settings();
+    const pl = pricelistOf(s);
+    const card = p.endsWith('/card');
+    const file = card ? 'pricelist-card' : 'pricelist';
+    fs.writeFileSync(path.join(DOCS_DIR(), file + '.html'), card ? priceCardHtml(pl, s) : pricePdfHtml(pl, s));
+    const html = `/demo/_docs/${file}.html`;
+    try {
+      const pr = await printer();
+      const buf = card ? await pr.screenshot(selfUrl(html), { width: 1080, height: 1350, scale: 2, fullHeight: true, maxHeight: 4000 }) : await pr.pdf(selfUrl(html));
+      fs.writeFileSync(path.join(DOCS_DIR(), file + (card ? '.png' : '.pdf')), buf);
+      return json(res, 200, { ok: true, url: `/demo/_docs/${file}${card ? '.png' : '.pdf'}?t=${Date.now()}`, html });
+    } catch (e) {
+      return json(res, 200, { ok: false, message: `Браузер для снимков не запустился (${e.message}). Откройте страницу и сохраните через Ctrl+P или снимок экрана.`, html });
+    }
+  }
 
   if (p === '/api/test/dgis' && m === 'POST') {
     try {
