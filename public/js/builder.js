@@ -82,7 +82,7 @@ function draw() {
 <div class="b-body"><div class="b-side"><div class="b-tabs b-tabs4">${TABS.map(([k, n]) => `<button data-act="btab" data-v="${k}" class="${B.tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div class="b-pane" id="b-pane"></div></div>
 <div class="b-view"><div class="b-bar"><div class="seg icons"><button data-act="dev" data-v="desktop" class="${B.device === 'desktop' ? 'on' : ''}" title="Компьютер">${icon('monitor')}</button><button data-act="dev" data-v="mobile" class="${B.device === 'mobile' ? 'on' : ''}" title="Телефон">${icon('phoneui')}</button></div>
 <div class="addr" id="b-addr"></div><button class="btn sm ghost" data-act="replay" title="Проиграть анимации первого экрана">${icon('play', 14)}Анимация</button><a class="btn sm" id="b-open" target="_blank" rel="noopener" href="${B.localUrl || '#'}" ${B.localUrl ? '' : 'hidden'}>${icon('ext', 14)}Открыть</a></div>
-<div class="stage" id="b-stage"><div class="frame-wrap" id="b-fw"><iframe id="b-frame" title="Предпросмотр сайта" sandbox="allow-scripts allow-same-origin allow-modals allow-popups"></iframe></div></div></div></div>`;
+<div class="stage" id="b-stage"><div class="frame-wrap" id="b-fw"><iframe id="b-frame" title="Предпросмотр сайта" sandbox="allow-scripts allow-modals allow-popups allow-forms"></iframe></div></div></div></div>`;
   drawPane();
   preview();
   fit();
@@ -113,14 +113,22 @@ function fit() {
 
 const schedulePreview = debounce(() => preview(), 160);
 // Первый показ с анимациями, дальше без них, чтобы правки не дёргали страницу
+// Предпросмотр живёт в песочнице без доступа к программе (в сайте чужие тексты с карт),
+// поэтому прокрутку он сообщает сам через postMessage, а мы возвращаем её после перерисовки.
+let previewY = 0;
+window.addEventListener('message', (e) => {
+  const fr = document.getElementById('b-frame');
+  if (fr && e.source === fr.contentWindow && typeof e.data?.vScroll === 'number') previewY = e.data.vScroll;
+});
+const scrollKeeper = (y) => `<script>(function(){var y=${Math.max(0, Math.round(Number(y) || 0))};function go(){if(y)scrollTo({top:y,behavior:'instant'})}if(document.readyState==='complete')go();else addEventListener('load',go);var t=0;addEventListener('scroll',function(){if(t)return;t=setTimeout(function(){t=0;parent.postMessage({vScroll:scrollY},'*')},80)},{passive:true})})()</` + `script>`;
 function preview(replay = false) {
   const fr = $('#b-frame');
   if (!fr) return;
-  let y = 0;
-  try { y = fr.contentWindow.scrollY || 0; } catch {}
   const still = B.renders > 0 && !replay;
-  fr.onload = () => { try { if (!replay) fr.contentWindow.scrollTo({ top: y, behavior: 'instant' }); } catch {} };
-  fr.srcdoc = renderSite({ ...B.cfg, _preview: still });
+  if (replay || !B.renders) previewY = 0;
+  const html = renderSite({ ...B.cfg, _preview: still });
+  const keep = scrollKeeper(previewY);
+  fr.srcdoc = /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, keep + '</body>') : html + keep;
   B.renders++;
 }
 
