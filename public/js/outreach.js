@@ -223,7 +223,7 @@ function renderCard() {
     const on = !!c.logged[k];
     const busy = lg.running && lg.key === k;
     return `<div class="msgr-svc"><i class="dot" style="background:var(--${k})"></i><b>${NAMES[k]}</b><span class="res ${on ? 'ok' : ''}">${busy ? 'Жду вход в окне браузера…' : on ? 'вход выполнен' : 'не подключён'}</span><span class="grow"></span>
-${busy ? `<button class="btn sm pri" data-oc="login-done" title="Нажмите, если уже вошли, а программа этого не заметила">Я вошёл</button><button class="btn sm ghost" data-oc="login-cancel">Отмена</button>` : `<button class="btn sm" data-oc="login" data-k="${k}" ${lg.running ? 'disabled' : ''}>${on ? 'Войти заново' : 'Войти'}</button>`}${on ? `<button class="btn sm ghost" data-oc="logout" data-k="${k}" title="Забыть вход в программе">Отключить</button>` : ''}</div>`;
+${busy ? `<button class="btn sm pri" data-oc="login-done" title="Нажмите, если уже вошли, а программа этого не заметила">Я вошёл</button><button class="btn sm ghost" data-oc="show-win" data-k="${k}" title="Вывести окно браузера на экран">Показать окно</button><button class="btn sm ghost" data-oc="login-cancel">Отмена</button>` : `<button class="btn sm" data-oc="login" data-k="${k}" ${lg.running ? 'disabled' : ''}>${on ? 'Войти заново' : 'Войти'}</button>`}${on ? `<button class="btn sm ghost" data-oc="logout" data-k="${k}" title="Забыть вход в программе">Отключить</button>` : ''}</div>`;
   };
   const order = c.order.map((k) => NAMES[k]).join(' → ');
   box.innerHTML = `<h2>Мессенджеры и автоотправка</h2>
@@ -257,6 +257,7 @@ async function onCardClick(e) {
       toast(`Окно ${NAMES[k]} открыто: войдите по QR-коду`);
       renderCard();
     }
+    if (a === 'show-win') { await api('/api/outreach/show', { body: { on: true, service: k } }); return; }
     if (a === 'login-done' || a === 'login-cancel') { apply(await api('/api/outreach/' + a, { body: {} })); setTimeout(refreshOutreach, 800); return; }
     if (a === 'logout') apply(await api('/api/outreach/logout', { body: { service: k } }));
     if (a === 'save') {
