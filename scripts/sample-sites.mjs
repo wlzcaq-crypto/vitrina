@@ -53,7 +53,7 @@ function lead(kind, rich) {
   return {
     id: 'sample', name: NAMES[kind], kind, city: 'Казань', address: 'ул. Баумана, 24', rating: 4.8, reviews: 152, source: 'yandex',
     point: rich ? { lat: 55.7887, lon: 49.1221 } : null,
-    links: { yandex: 'https://yandex.ru/maps/', dgis: '' },
+    links: rich ? { yandex: 'https://yandex.ru/maps/org/sample/1234567890/', dgis: 'https://2gis.ru/kazan/firm/70000001000000' } : { yandex: '', dgis: '' },
     contacts: { phones: ['79000001234'], telegram: 'demo_user', whatsapp: '79000001234', vk: 'https://vk.com/demo', max: rich ? 'https://max.ru/demo' : '', instagram: '', other: [], website: '', email: '' },
     contactsKnown: true,
     hours: rich ? 'пн-пт 10:00–21:00; сб, вс 11:00–20:00' : '',
