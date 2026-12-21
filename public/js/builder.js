@@ -9,20 +9,24 @@ import { openDrawer, invalidateMessage } from './drawer.js';
 let B = null, resizeObs = null, openGeneration = 0;
 
 // Схемы шаблонов для выбора: у каждого свой первый экран
+// миниатюры в цветах самих шаблонов: композиция первого экрана в пять-шесть фигур
 const TPL_SVG = (() => {
-  const W = (body, bg = '#232325') => `<svg width="64" height="44" viewBox="0 0 64 44" aria-hidden="true"><rect width="64" height="44" rx="4" fill="${bg}"/>${body}</svg>`;
-  const t = '#a1a1a6', m = '#5a5a5e', a = '#e8a33d';
+  const W = (bg, body) => `<svg width="64" height="44" viewBox="0 0 64 44" aria-hidden="true"><rect width="64" height="44" fill="${bg}"/>${body}</svg>`;
+  const r = (x, y, w, h, f, rx = 0) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f}"${rx ? ` rx="${rx}"` : ''}/>`;
+  const c = (x, y, q, f) => `<circle cx="${x}" cy="${y}" r="${q}" fill="${f}"/>`;
+  const nail = (x, f) => `<path d="M${x} 40v-5a2.5 3 0 0 1 5 0v5z" fill="${f}"/>`;
   return {
-    barber: W(`<rect width="64" height="30" fill="#3a3a3d"/><rect x="5" y="12" width="34" height="6" fill="#ededed"/><rect x="5" y="20" width="26" height="6" fill="#ededed"/><rect y="30" width="64" height="5" fill="${a}"/><rect x="5" y="38" width="22" height="2" fill="${t}"/><rect x="37" y="38" width="22" height="2" fill="${t}"/>`, '#161412'),
-    nails: W(`<rect x="5" y="10" width="22" height="5" rx="1" fill="${t}"/><rect x="5" y="18" width="16" height="2" fill="${m}"/><rect x="5" y="25" width="10" height="4" rx="2" fill="${a}"/><path d="M38 40V18a9 9 0 0 1 18 0v22z" fill="${m}"/><circle cx="38" cy="36" r="5" fill="#77777b" stroke="#232325" stroke-width="2"/>`),
-    beauty: W(`<rect x="5" y="5" width="34" height="8" rx="1" fill="${t}"/><rect x="44" y="7" width="15" height="2" fill="${m}"/><rect x="44" y="11" width="9" height="3" fill="${a}"/><rect x="3" y="18" width="58" height="18" rx="2" fill="${m}"/><rect x="5" y="39" width="54" height="1" fill="${t}"/>`),
-    cafe: W(`<rect x="5" y="12" width="20" height="5" rx="1" fill="${t}"/><rect x="5" y="20" width="16" height="2" fill="${m}"/><rect x="5" y="26" width="12" height="4" rx="1" fill="${a}"/><rect x="32" y="0" width="32" height="44" fill="${m}"/>`),
-    bakery: W(`<rect x="4" y="4" width="56" height="36" rx="7" fill="${m}"/><rect x="8" y="18" width="26" height="18" rx="3" fill="#ededed"/><rect x="11" y="22" width="16" height="4" fill="#5a5a5e"/><rect x="11" y="29" width="9" height="3" rx="1.5" fill="${a}"/><circle cx="52" cy="12" r="5" fill="${a}"/>`),
-    fitness: W(`<rect width="64" height="34" fill="#0d0d0e"/><rect x="5" y="7" width="30" height="5" fill="#ededed"/><rect x="5" y="14" width="24" height="5" fill="#ededed"/><rect x="5" y="22" width="10" height="4" fill="${a}"/><rect x="43" y="7" width="15" height="20" fill="${a}"/><rect x="41" y="5" width="15" height="20" fill="${m}"/><rect y="34" width="64" height="6" fill="${a}"/>`),
-    yoga: W(`<circle cx="32" cy="12" r="11" fill="#3a3a3d"/><rect x="22" y="9" width="20" height="4" rx="1" fill="${t}"/><rect x="27" y="16" width="10" height="3" rx="1.5" fill="${a}"/><path d="M6 44V38A26 14 0 0 1 58 38V44z" fill="${m}"/>`),
-    auto: W(`<rect x="5" y="9" width="26" height="5" rx="1" fill="${t}"/><rect x="5" y="16" width="20" height="5" rx="1" fill="${t}"/><rect x="5" y="25" width="12" height="4" fill="${a}"/><rect x="38" y="6" width="20" height="24" fill="${m}"/><path d="M36 4h4M36 4v4M60 4h-4M60 4v4M36 32h4M36 32v-4M60 32h-4M60 32v-4" stroke="${a}" stroke-width="1"/><rect x="5" y="35" width="54" height="5" fill="none" stroke="${m}"/>`),
-    relief: W(`<rect x="5" y="7" width="24" height="3" fill="${t}"/><rect x="5" y="15" width="24" height="7" fill="${t}"/><rect x="5" y="28" width="14" height="3" fill="${m}"/><path d="M33 5h26v34H33z" fill="${m}"/><path d="M34 34 57 9m-23 31L58 14m-18 25 18-19" stroke="${a}"/>`),
-    generic: W(`<rect x="5" y="6" width="32" height="10" rx="1" fill="${t}"/><rect x="44" y="8" width="15" height="2" fill="${m}"/><rect x="44" y="12" width="9" height="3" fill="${a}"/><rect x="5" y="19" width="54" height="1" fill="${t}"/><rect x="5" y="23" width="34" height="17" rx="2" fill="${m}"/><rect x="44" y="24" width="15" height="1" fill="${m}"/><rect x="44" y="29" width="15" height="1" fill="${m}"/><rect x="44" y="34" width="15" height="1" fill="${m}"/>`),
+    barber: W('#14223A', r(0, 0, 57, 24, '#4A5A76') + r(57, 0, 7, 24, '#F7F9F9') + '<path d="M57 6l7-5v5l-7 5zM57 18l7-5v5l-7 5z" fill="#CF3A29"/>' + r(5, 20, 50, 9, '#F3F0E7') + r(5, 34, 20, 2, '#A9B3C4') + r(5, 38, 12, 3, '#CF3A29')),
+    nails: W('#F1DAD7', r(5, 8, 27, 7, '#4A0E1E') + r(5, 18, 18, 2, '#80485A') + r(5, 23, 11, 4, '#9B1B34', 1) + r(41, 5, 18, 22, '#80485A', 9) + nail(5, '#9B1B34') + nail(14, '#D8362B') + nail(23, '#F0705E') + nail(32, '#5B1F4B') + nail(41, '#1E2A52') + nail(50, '#3E5A40')),
+    beauty: W('#DDD5DD', r(5, 5, 54, 8, '#2B1228') + r(21, 17, 24, 27, '#8F6A86') + r(49, 17, 10, 13, '#B79FB4') + r(5, 32, 12, 2, '#655064') + r(5, 37, 9, 3, '#6A2460')),
+    cafe: W('#FFFFFF', r(12, 6, 40, 8, '#1D4A2B') + r(22, 17, 20, 2, '#55735D') + r(0, 24, 64, 20, '#DDE7DD') + [0, 1, 2, 3, 4, 5].map((i) => r(i * 12, 24, 6, 20, '#8FAE97')).join('') + r(0, 29, 64, 5, '#1D4A2B55') + r(0, 39, 64, 5, '#1D4A2B55') + r(18, 27, 28, 17, '#1D4A2B')),
+    bakery: W('#F7DC94', r(5, 5, 50, 8, '#42210F') + r(5, 18, 23, 16, '#8A5A2E', 1) + r(30, 21, 17, 13, '#A8713C', 1) + r(49, 24, 11, 10, '#C08A4E', 1) + r(0, 34, 64, 3, '#42210F') + r(6, 37, 12, 5, '#FFF4D3') + r(31, 37, 11, 5, '#FFF4D3')),
+    fitness: W('#1E2FD0', r(0, 0, 64, 25, '#5D69E8') + c(32, 11, 6, '#C9CFFF') + r(22, 17, 20, 8, '#C9CFFF', 3) + r(5, 29, 52, 7, '#FFFFFF') + r(5, 39, 18, 2, '#CDD2FA')),
+    yoga: W('#D5E0E2', r(5, 12, 24, 8, '#17343B') + r(5, 24, 17, 2, '#4B666C') + r(5, 30, 11, 4, '#17545F', 1) + c(47, 21, 15, '#E8EFF0') + c(47, 21, 11, '#7FA2A8')),
+    auto: W('#232628', r(5, 5, 50, 11, '#F1F2EF') + r(0, 20, 38, 24, '#5A6165') + r(38, 20, 26, 24, '#FFC400') + r(42, 25, 14, 3, '#16191B') + r(42, 32, 18, 1, '#16191B') + r(42, 35, 18, 1, '#16191B') + r(42, 39, 9, 3, '#16191B')),
+    generic: W('#FFFFFF', r(5, 5, 52, 8, '#131416') + r(5, 17, 17, 21, '#D0361A') + r(25, 17, 34, 21, '#9AA0A6')),
+    relief: W('#BFB8AE', r(0, 0, 42, 25, '#7C7468') + r(42, 0, 22, 25, '#D3CDC4') + `<g fill="none" stroke="#211D18">${[4, 8, 12].map((q) => `<circle cx="64" cy="0" r="${q}"/>`).join('')}</g>` + r(5, 29, 48, 9, '#211D18')),
+    showroom: W('#1F1F20', r(0, 0, 64, 36, '#4B4743') + '<path d="M53 5h6M53 8h6" stroke="#F2F0EC"/>' + r(5, 14, 44, 8, '#F2F0EC') + r(5, 26, 10, 3, '#CC9468') + '<path d="M5 33h12M20 33h12M35 33h12M50 33h9" stroke="#F2F0EC"/>' + r(0, 38, 64, 6, '#6A625A')),
   };
 })();
 const UP = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>';
@@ -300,7 +304,7 @@ function panePub() {
   const l = lead();
   const hasTok = state.settings?.has?.vercelToken;
   return `
-<div class="grp"><h3>Подпись на демо</h3>${check('meta.ribbon', 'Плашка «Демо-версия» сверху')}${inp('meta.author', 'Ваше имя', 'Тимур')}${inp('meta.authorContact', 'Как с вами связаться', '@telegram или телефон')}</div>
+<div class="grp"><h3>Подпись на демо</h3>${check('meta.ribbon', 'Плашка «Демо-версия» сверху')}${check('meta.styles', 'Три вида на выбор: клиент переключает прямо на демо')}${inp('meta.author', 'Ваше имя', 'Тимур')}${inp('meta.authorContact', 'Как с вами связаться', '@telegram или телефон')}</div>
 <div class="pub-box"><b style="font-weight:500">Куда выложить</b>
 <div class="row"><button class="btn" data-act="save-local">${icon('check')}Сохранить локально</button><a class="btn" href="/api/leads/${B.id}/demo/html" ${l.demo?.config || B.localUrl ? '' : 'hidden'}>${icon('download')}Скачать HTML</a></div>
 <button class="btn pri" data-act="publish" ${B.busy ? 'disabled' : ''}>${icon('upload')}Опубликовать на Vercel</button>
