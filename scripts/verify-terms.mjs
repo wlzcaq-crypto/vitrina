@@ -54,7 +54,7 @@ try {
   await page.waitForTimeout(500);
   assert.equal(await page.locator('#terms').count(), 0, 'второй раз не спрашиваем');
   // посмотреть условия из настроек
-  await page.goto(base + '/#/settings?s=data');
+  await page.goto(base + '/#/settings?s=app');
   await page.click('[data-act=terms]');
   await open().waitFor();
   await page.keyboard.press('Escape');
