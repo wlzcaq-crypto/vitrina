@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { orderState, careInfo, orderTodos, addMonths, addWorkdays, defaultItems, stepMessage, careMessage, DAY } from '../public/js/order-math.js';
 import { supportInfo } from '../public/js/deal-math.js';
+import { buildToday } from '../public/js/today-rules.js';
 import { createCare, probe } from '../lib/care.js';
 import { cleanCare, cleanOrder, cleanClient } from '../lib/order.js';
 
@@ -90,6 +91,21 @@ test('обслуживание: оплата двигает срок, смена
   deal.care.on = false;
   assert.equal(careInfo(deal, t), null);
   assert.equal(supportInfo(deal, at(2027, 5, 2)), null);
+});
+
+test('экран «Сегодня»: заказ не путается с ответом, оплаты и поломки видны', () => {
+  const now = at(2026, 12, 21), base = { name: 'x', touches: [{ at: now - 9 * DAY }], contacts: {} };
+  const order = { startedAt: now - DAY, docsAt: now - DAY, items: defaultItems() };
+  const a = { ...base, id: 'a', status: 'replied', statusAt: now - DAY, deal: { price: 100, order } };
+  let t = buildToday([a], {}, now);
+  assert.equal(t.urgent, 0); // клиент думает второй день, рано
+  t = buildToday([a], {}, now + 3 * DAY);
+  assert.deepEqual([t.order.length, t.reply.length], [1, 0]);
+  t = buildToday([{ ...a, reply: { at: now, text: 'привет' } }], {}, now + 60e3);
+  assert.equal(t.reply.length, 1); // написал уже после начала заказа
+  const care = { on: true, from: now, since: 1, url: 'https://a.ru/' };
+  const b = { ...base, id: 'b', status: 'deal', deal: { support: 490, care }, uptime: { url: care.url, ok: false, since: now, error: 'e' } };
+  assert.deepEqual(buildToday([b], {}, now).order.map((x) => x.rule), ['down', 'care']);
 });
 
 test('чистка полей', () => {

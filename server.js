@@ -17,6 +17,7 @@ import { renderSite } from './lib/sitegen/render.js';
 import { templateFor } from './lib/sitegen/themes.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
+import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { auditHtml, invoiceHtml, contractHtml, materialsHtml, phoneCardHtml } from './lib/docs.js';
@@ -1689,6 +1690,12 @@ async function api(req, res, url) {
     if (sub === 'touch' && m === 'DELETE') {
       const touches = (lead.touches || []).slice(0, -1);
       return json(res, 200, withDemoInfo(store.patchLead(id, { touches, sentVariant: touches[0]?.variant || '' })));
+    }
+
+    // Экран «Сегодня»: ответил, написал, позвонил, отложил, вернуть (lib/duty.js)
+    if (sub === 'duty' && m === 'POST') {
+      const r = dutyPatch(lead, await readBody(req));
+      return r.error ? json(res, 400, { error: r.error }) : json(res, 200, withDemoInfo(store.patchLead(id, r.patch)));
     }
 
     // Аудит сайта в PDF: проверка, снимки компьютера и телефона, демо как альтернатива
