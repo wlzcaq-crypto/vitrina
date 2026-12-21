@@ -596,6 +596,8 @@ async function runSearch(req, res, body) {
   };
 
   const afterKeep = (lead) => {
+    // A confirmed remote search is discovery only: never implicitly enqueue post-search jobs.
+    if (body.plannedSearch === true) return;
     // мессенджеры по номеру: в очередь фоновой проверки (по одной, с паузами, лимит в день; настройка в «Мессенджеры и автоотправка»)
     if (lead.source !== 'demo') try { autoQueue([lead.id]); } catch {}
     if (lead.source !== 'demo' && siteFilter === 'all' && checkSites && lead.contacts?.website && !lead.site) {
