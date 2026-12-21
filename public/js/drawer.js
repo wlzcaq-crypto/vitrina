@@ -8,6 +8,7 @@ import { vulnsOf, vulnsText } from './vulns.js';
 import { variantsFor, normVariant } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
 import { msgrBlock, srcTag, autoSendButton, drawerAction } from './outreach.js';
+import { replyBlock, replyAction } from './reply.js';
 
 let objSel = ''; // выбранное возражение во вкладке «Сообщение»
 
@@ -377,6 +378,7 @@ function message(l) {
   const hasLink = !!l.demo?.publishedUrl;
   const wa = c.whatsapp, tg = c.telegram;
   return `
+${replyBlock(l)}
 ${touchesBlock(l)}
 <div class="sect"><div class="row"><div class="seg">${[...variantsFor(state.settings).map((v) => [v.id, `${v.label}${v.rate ? ` <span class="rate">${v.rate}%</span>` : ''}`, v.hint]), ...((l.touches || []).length ? [['followup', 'Напоминание <span class="rate">10%</span>', 'Писал на прошлой неделе, заметил ещё одну вещь, могу рассказать']] : [])].map(([k, n, t]) => `<button data-act="variant" data-v="${k}" class="${variant === k ? 'on' : ''}" title="${esc(t)}">${n}</button>`).join('')}</div><span class="grow"></span>
 <button class="btn sm ${state.settings.shortMsg ? 'on' : ''}" data-act="short" aria-pressed="${state.settings.shortMsg ? 'true' : 'false'}" title="Короткие сообщения и ответы: одна-две фразы вместо трёх-четырёх">${state.settings.shortMsg ? 'Коротко: вкл' : 'Коротко'}</button>
@@ -422,7 +424,6 @@ function touchesBlock(l) {
   const late = due && due <= Date.now();
   return `<div class="sect"><div class="touches ${late ? 'late' : ''}">
 <div class="tc-h">${icon('bell', 16)}<b>${due ? (late ? 'Пора написать ещё раз' : 'Следующее напоминание ' + dueText(due)) : l.status === 'sent' ? 'Напоминаний больше не будет' : 'Ответили, напоминания остановлены'}</b>${late && variant !== 'followup' ? `<button class="btn sm" data-act="variant" data-v="followup">Текст напоминания</button>` : ''}</div>
-${l.reply?.text ? `<div class="tc-reply ${l.reply.kind === 'no' ? 'no' : ''}"><b>${l.reply.kind === 'no' ? 'Отказ' : 'Ответ'}${l.reply.ch ? ` · ${({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[l.reply.ch] || ''}` : ''}</b> <span class="muted">${fmtDate(l.reply.at)}</span><div>${esc(l.reply.text)}</div></div>` : ''}
 <ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : 'Первое сообщение'}${x.ch ? ` <span class="muted small">· ${esc(String(x.ch).split('+').map((c) => ({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[c] || c).join(' + '))}${x.auto ? ', сам' : ''}</span>` : ''}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
 }
 
@@ -687,6 +688,7 @@ async function onClick(e) {
         tab = 'overview'; render();
         return;
       }
+      case 'rp-send': case 'rp-draft': case 'rp-done': case 'rp-copy': return void (await replyAction(act, l));
       case 'msgr-check': return void (await drawerAction(act, l));
       case 'auto-send-one': return void (await drawerAction(act, l, { text: curText() }));
     }

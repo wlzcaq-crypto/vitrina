@@ -4,7 +4,7 @@
 //  • в выделении списка: «Проверить мессенджеры» и «Автоотправка» (с планом и подтверждением);
 //  • в настройках: вход в WhatsApp, Telegram, MAX и VK, лимиты, паузы, порядок мессенджеров;
 //  • плашка внизу экрана, пока идёт автоотправка.
-import { $, esc, icon, api, toast, plural } from './util.js';
+import { $, esc, icon, api, toast, toastAction, plural } from './util.js';
 import { state, upsert } from './state.js';
 import { variantsFor, VARIANT_LABEL } from './pitch.js';
 function draftOptions(selected='') {
@@ -39,7 +39,8 @@ function announce(list) {
     if (seenNews.has(key)) continue;
     seenNews.add(key);
     const head = n.kind === 'no' ? `Отказ: «${n.name}»` : n.kind === 'yes' ? `Ответили с интересом: «${n.name}»` : `Ответили: «${n.name}»`;
-    toast(`${head}${n.ch ? ` (${NAMES[n.ch] || n.ch})` : ''}${n.text ? `: ${n.text.slice(0, 120)}` : ''}`, n.kind === 'no' ? '' : 'ok');
+    // кнопка ведёт сразу к переписке и черновику ответа (drawer.js сам импортирует этот файл, поэтому грузим по нажатию)
+    toastAction(`${head}${n.ch ? ` (${NAMES[n.ch] || n.ch})` : ''}${n.text ? `: ${n.text.slice(0, 120)}` : ''}`, 'Открыть ответ', async () => (await import('./drawer.js')).openDrawer(n.id, 'msg'), 15000);
     try {
       if ('Notification' in window && Notification.permission === 'granted') new Notification(head, { body: (n.text || '').slice(0, 200) });
     } catch {}
