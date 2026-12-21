@@ -19,7 +19,9 @@ import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
-import { auditHtml, invoiceHtml, contractHtml, phoneCardHtml } from './lib/docs.js';
+import { auditHtml, invoiceHtml, contractHtml, materialsHtml, phoneCardHtml } from './lib/docs.js';
+import { cleanClient, cleanOrder, cleanCare, newOrder, orderDir, removeOrderDir } from './lib/order.js';
+import { createCare } from './lib/care.js';
 import { DEFAULT_PRICELIST, cleanPricelist, pricelistOf, fontCss, cardHtml as priceCardHtml0, pdfHtml as pricePdfHtml0 } from './lib/pricelist.js';
 // шрифт прайса прямо в странице: /demo/ отдаётся в песочнице, и внешний шрифт там не грузится
 const priceFonts = () => fontCss((f) => { try { return readEmbedded('public/vendor/fonts/' + f) || fs.readFileSync(path.join(APP_DIR, 'public', 'vendor', 'fonts', f)); } catch { return null; } });
@@ -413,7 +415,7 @@ function cleanDeal(d = {}, prev = {}) {
   const s = store.settings();
   const num = (v, def = 0) => (v === '' || v == null || Number.isNaN(Number(v)) ? def : Math.max(0, Math.round(Number(v))));
   const pays = (Array.isArray(d.payments) ? d.payments : prev?.payments || [])
-    .map((x) => ({ id: String(x.id || Math.random().toString(36).slice(2, 8)), at: Number(x.at) || Date.now(), amount: num(x.amount), kind: ['prepay', 'final', 'full', 'support', 'other'].includes(x.kind) ? x.kind : 'other', note: String(x.note || '').slice(0, 200) }))
+    .map((x) => ({ id: String(x.id || Math.random().toString(36).slice(2, 8)), at: Number(x.at) || Date.now(), amount: num(x.amount), kind: ['prepay', 'final', 'full', 'support', 'other'].includes(x.kind) ? x.kind : 'other', note: String(x.note || '').slice(0, 200), ...(num(x.months) ? { months: Math.min(120, num(x.months)) } : {}) }))
     .filter((x) => x.amount > 0);
   return {
     price: num(d.price, num(prev?.price, s.priceFrom)),
@@ -425,7 +427,74 @@ function cleanDeal(d = {}, prev = {}) {
     contractNo: d.contractNo || prev?.contractNo || null,
     contractAt: d.contractAt || prev?.contractAt || null,
     contractPdf: d.contractPdf ?? prev?.contractPdf ?? true,
+    // путь заказа, данные заказчика и обслуживание (lib/order.js); старые вызовы их не присылают, тогда остаётся прежнее
+    order: cleanOrder('order' in d ? d.order : prev?.order),
+    client: cleanClient('client' in d ? d.client : prev?.client),
+    care: cleanCare('care' in d ? d.care : prev?.care),
   };
+}
+
+const ORDERS_DIR = path.join(store.DATA_DIR, 'orders');
+const ordering = new Set(); // заказы, для которых сейчас собираются документы
+const care = createCare({ store, notify: (kind, data) => botEvent('care', { ...data, what: kind }) });
+
+/** Собрать документ сделки. reuse: тот же счёт на ту же сумму не выставлять второй раз. */
+async function makeDoc(id, b) {
+  const s = store.settings();
+  const lead = store.getLead(id);
+  const deal = cleanDeal(lead.deal || {}, lead.deal);
+  let html, file, nice, inv = null;
+  if (b.kind === 'contract') {
+    if (!deal.contractNo) Object.assign(deal, { contractNo: store.nextDocNo(), contractAt: Date.now() });
+    html = contractHtml(withDemoInfo(lead), deal, s);
+    file = `contract-${id}`;
+    nice = `Договор № ${deal.contractNo}`;
+  } else if (b.kind === 'materials') {
+    html = materialsHtml(withDemoInfo(lead), deal, s);
+    file = `materials-${id}`;
+    nice = 'Что нужно для сайта';
+  } else {
+    const price = deal.price || s.priceFrom || 0;
+    const pct = deal.prepay;
+    const prepay = Math.round((price * pct) / 100);
+    const part = ['prepay', 'final', 'full', 'support'].includes(b.part) ? b.part : pct > 0 && pct < 100 ? 'prepay' : 'full';
+    const amount = part === 'prepay' ? prepay : part === 'final' ? price - prepay : part === 'support' ? deal.support || s.priceSupport : price;
+    const title = { prepay: `Предоплата ${pct}% за создание сайта`, final: 'Окончательный расчёт за создание сайта', full: 'Создание сайта', support: `Поддержка сайта за ${new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}` }[part];
+    inv = b.reuse && deal.invoices.findLast((x) => x.part === part && x.amount === amount);
+    if (!inv) {
+      inv = { no: store.nextDocNo(), at: Date.now(), part, amount };
+      deal.invoices = [...deal.invoices, inv];
+    }
+    html = invoiceHtml(withDemoInfo(lead), { ...inv, title, client: deal.client?.name || lead.name, clientInn: deal.client?.inn, clientAddress: deal.client?.address, items: [{ name: title, qty: 1, price: amount }] }, s);
+    file = `invoice-${id}-${inv.no}`;
+    nice = `Счёт № ${inv.no}, ${{ prepay: 'предоплата', final: 'остаток', full: 'оплата', support: 'обслуживание' }[part]}`;
+  }
+  // номера записываем до печати: пока браузер делает PDF, сделку могут изменить
+  store.patchLead(id, { deal });
+  const write = (ext, data) => fs.writeFileSync(path.join(DOCS_DIR(), `${file}.${ext}`), data);
+  write('html', html);
+  let pdf = false, folder = false;
+  try {
+    const pr = await printer();
+    write('pdf', await pr.pdf(selfUrl(`/demo/_docs/${file}.html`)));
+    pdf = true;
+  } catch (e) {
+    console.error('PDF не получился, отдаю страницу для печати:', e.message);
+  }
+  const fresh = store.getLead(id);
+  if (!fresh) throw new Error('Карточку удалили, пока собирались документы');
+  try {
+    const dir = orderDir(ORDERS_DIR, fresh);
+    const ext = pdf ? 'pdf' : 'html';
+    fs.copyFileSync(path.join(DOCS_DIR(), `${file}.${ext}`), path.join(dir, `${nice}.${ext}`));
+    fs.rmSync(path.join(dir, `${nice}.${pdf ? 'html' : 'pdf'}`), { force: true });
+    folder = true;
+  } catch (e) {
+    console.error('Файл не попал в папку заказа:', e.message); // чаще всего открыт в другой программе
+  }
+  if (b.kind === 'contract') store.patchLead(id, { deal: { ...fresh.deal, contractPdf: pdf } });
+  else if (inv) store.patchLead(id, { deal: { ...fresh.deal, invoices: (fresh.deal.invoices || []).map((x) => (x.no === inv.no ? { ...x, pdf } : x)) } });
+  return { url: `/demo/_docs/${file}.${pdf ? 'pdf' : 'html'}`, html: `/demo/_docs/${file}.html`, pdf, folder };
 }
 
 function removeSiteDir(lead) {
@@ -443,13 +512,16 @@ function removeLeadFiles(lead) {
   if (!lead) return;
   removeSiteDir(lead);
   try {
+    removeOrderDir(ORDERS_DIR, lead.id);
+  } catch {}
+  try {
     fs.rmSync(CHECKS_DIR(lead.id), { recursive: true, force: true });
   } catch {}
   try {
     const safe = String(lead.id).replace(/[^\w-]/g, '');
     const dir = path.join(store.SITES_DIR, '_docs');
     for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-      if (new RegExp(`^(audit|contract|invoice)-${safe}(\\.|-)`).test(f)) fs.rmSync(path.join(dir, f), { force: true });
+      if (new RegExp(`^(audit|contract|invoice|materials)-${safe}(\\.|-)`).test(f)) fs.rmSync(path.join(dir, f), { force: true });
     }
   } catch {}
   const d = lead.demo || {};
@@ -1565,6 +1637,9 @@ async function api(req, res, url) {
     return json(res, 200, scStatus(Date.now()));
   }
 
+  // Обслуживание: какие сайты клиентов открываются (интерфейс спрашивает раз в пару минут)
+  if (p === '/api/care' && m === 'GET') return json(res, 200, { uptime: care.uptimes() });
+
   // /api/leads/:id[/...]
   if (parts[1] === 'leads' && parts[2]) {
     const id = parts[2];
@@ -1639,43 +1714,43 @@ async function api(req, res, url) {
       return json(res, 200, { lead: withDemoInfo(upd), url: `/demo/_docs/${file}.pdf`, html: `/demo/_docs/${file}.html`, shots: Object.keys(shots) });
     }
 
-    // Счёт и договор: { kind: 'invoice' | 'contract', part: 'prepay' | 'final' | 'full' | 'support' }
+    // Счёт, договор и список материалов: { kind: 'invoice' | 'contract' | 'materials', part: 'prepay' | 'final' | 'full' | 'support' }
     if (sub === 'doc' && m === 'POST') {
       const b = await readBody(req);
-      const s = store.settings();
-      const deal = cleanDeal(lead.deal || {}, lead.deal);
-      let html, file, patch = {};
-      if (b.kind === 'contract') {
-        if (!deal.contractNo) Object.assign(deal, { contractNo: store.nextDocNo(), contractAt: Date.now() });
-        html = contractHtml(withDemoInfo(lead), deal, s);
-        file = `contract-${id}`;
-      } else {
-        const price = deal.price || s.priceFrom || 0;
-        const pct = deal.prepay;
-        const prepay = Math.round((price * pct) / 100);
-        const part = ['prepay', 'final', 'full', 'support'].includes(b.part) ? b.part : pct > 0 && pct < 100 ? 'prepay' : 'full';
-        const amount = part === 'prepay' ? prepay : part === 'final' ? price - prepay : part === 'support' ? deal.support || s.priceSupport : price;
-        const title = { prepay: `Предоплата ${pct}% за создание сайта`, final: 'Окончательный расчёт за создание сайта', full: 'Создание сайта', support: `Поддержка сайта за ${new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}` }[part];
-        const inv = { no: store.nextDocNo(), at: Date.now(), part, amount, title, client: lead.name, items: [{ name: title, qty: 1, price: amount }] };
-        deal.invoices = [...(deal.invoices || []), { no: inv.no, at: inv.at, part, amount }];
-        html = invoiceHtml(withDemoInfo(lead), inv, s);
-        file = `invoice-${id}-${inv.no}`;
-      }
-      patch.deal = deal;
-      fs.writeFileSync(path.join(DOCS_DIR(), file + '.html'), html);
-      let url = `/demo/_docs/${file}.html`, pdfOk = false;
+      const out = await makeDoc(id, b);
+      return json(res, 200, { ...out, lead: withDemoInfo(store.getLead(id)) });
+    }
+
+    // Клиент согласен: договор, счёт и список материалов одной кнопкой. Повторный вызов обновляет файлы и не плодит номера.
+    if (sub === 'order' && !parts[4] && m === 'POST') {
+      if (ordering.has(id)) return json(res, 409, { error: 'Документы уже собираются' });
+      ordering.add(id);
       try {
-        const pr = await printer();
-        fs.writeFileSync(path.join(DOCS_DIR(), file + '.pdf'), await pr.pdf(selfUrl(`/demo/_docs/${file}.html`)));
-        url = `/demo/_docs/${file}.pdf`;
-        pdfOk = true;
-      } catch (e) {
-        console.error('PDF не получился, отдаю страницу для печати:', e.message);
+        const deal = cleanDeal(lead.deal || {}, lead.deal);
+        if (!deal.price) return json(res, 400, { error: 'Сначала укажите цену сайта' });
+        deal.order ||= newOrder(lead);
+        // пока оплаты нет, это «Ответили»; в «Сделку» переводит первая оплата
+        store.patchLead(id, { deal, ...(['replied', 'deal'].includes(lead.status) ? {} : statusPatch(lead, 'replied')) });
+        const files = [];
+        for (const kind of ['contract', 'invoice', 'materials']) files.push(await makeDoc(id, { kind, reuse: true }));
+        return json(res, 200, { lead: withDemoInfo(store.getLead(id)), pdf: files.every((f) => f.pdf), folder: files.every((f) => f.folder) });
+      } finally {
+        ordering.delete(id);
       }
-      if (b.kind === 'contract') deal.contractPdf = pdfOk;
-      else deal.invoices.at(-1).pdf = pdfOk;
-      const upd = store.patchLead(id, patch);
-      return json(res, 200, { lead: withDemoInfo(upd), url, html: `/demo/_docs/${file}.html`, pdf: pdfOk });
+    }
+    // Папка с файлами заказа в проводнике
+    if (sub === 'order' && parts[4] === 'reveal' && m === 'POST') {
+      const dir = orderDir(ORDERS_DIR, lead);
+      if (process.platform === 'win32') execFile('explorer.exe', [dir], () => {});
+      else spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [dir], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+      return json(res, 200, { ok: true, path: dir });
+    }
+    // Проверить сайт клиента на обслуживании прямо сейчас
+    if (sub === 'care' && m === 'POST') {
+      const r = await care.check(id, { quick: true });
+      if (!r) return json(res, 400, { error: 'Укажите адрес сайта клиента' });
+      if (r.offline) return json(res, 503, { error: 'Нет интернета, проверить не получилось' });
+      return json(res, 200, withDemoInfo(store.getLead(id)));
     }
     if (!sub && m === 'DELETE') {
       const gone = store.removeLead(id);
@@ -1985,6 +2060,7 @@ export const ready = new Promise((resolve, reject) => {
   startHubLoop();
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
   startUpdateLoop(); // проверка новой версии на GitHub раз в 6 часов
+  care.start(); // сайты клиентов на обслуживании и напоминания об оплате (lib/care.js)
   startDiscord(); // статус «Играет в Storefront Tycoon» в Discord (lib/discord.js)
   server.listen(PORT, '127.0.0.1', () => {
     server.off('error', reject);
