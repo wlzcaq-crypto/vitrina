@@ -1883,7 +1883,7 @@ async function api(req, res, url) {
       }
       if (act === 'publish' && m === 'POST') {
         const s = store.settings();
-        if (!s.vercelToken) return json(res, 400, { error: 'Нужен токен Vercel: Настройки, Публикация' });
+        if (!s.vercelToken) return json(res, 400, { error: 'Нужен токен Vercel: Настройки, «Демо-сайты»' });
         if (!lead.demo?.config) return json(res, 400, { error: 'Сначала сохраните демо' });
         const { slug, html } = writeSiteFiles(lead, lead.demo.config);
         try {

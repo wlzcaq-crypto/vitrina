@@ -16,7 +16,7 @@ import { initCare, ordersCount } from './order.js';
 const closeBuilder = () => import('./builder.js').then((m) => m.closeBuilder()).catch(() => {});
 
 const ROUTES = { today: 'Сегодня', search: 'Поиск', crm: 'Воронка', orders: 'Заказы', stats: 'Статистика', phone: 'Сайты на телефоне', settings: 'Настройки' };
-const HINTS = { today: 'Кому ответить, позвонить и напомнить', search: 'Найти заведения без сайта', crm: 'Статусы, демо и переписка', orders: 'Путь от согласия до оплаты и клиенты на обслуживании', stats: 'Что продаёт лучше: ниши, тексты, деньги', phone: 'Как сайты заведений работают на телефоне: проблемы по всем', settings: 'Источник, ключи, реквизиты' };
+const HINTS = { today: 'Кому ответить, позвонить и напомнить', search: 'Найти заведения без сайта', crm: 'Статусы, демо и переписка', orders: 'Путь от согласия до оплаты и клиенты на обслуживании', stats: 'Что продаёт лучше: ниши, тексты, деньги', phone: 'Как сайты заведений работают на телефоне: проблемы по всем', settings: 'Реквизиты, поиск, рассылка, бот, ключи' };
 
 function shell() {
   $('#app').innerHTML = `<div class="app"><aside class="side">
@@ -86,7 +86,7 @@ function route() {
   else if (r === 'orders') import('./orders.js').then((m) => m.mountOrders(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Заказы не загрузились</h2><p>${esc(e.message)}</p></div>`));
   else if (r === 'stats') import('./stats.js').then((m) => m.mountStats(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Статистика не загрузилась</h2><p>${esc(e.message)}</p></div>`));
   else if (r === 'phone') import('./sitecheck.js').then((m) => m.mountProblems(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Страница не загрузилась</h2><p>${esc(e.message)}</p></div>`));
-  else mountSettings(fresh);
+  else mountSettings(fresh, params.get('s') || '');
   enterView(fresh);
   document.title = `${ROUTES[r]}: Витрина`;
   // ссылка из расширения: #/crm?lead=<id>&tab=msg открывает карточку
@@ -132,6 +132,9 @@ function route() {
   window.addEventListener('resize', repaint);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && repaint());
   window.addEventListener('focus', repaint);
+  // Esc при раскрытом списке закрывает только список, а не карточку или окно под ним (вид списков: css/select.css)
+  const listOpen = CSS.supports('selector(select:open)') ? () => document.querySelector('select:open') : () => null;
+  window.addEventListener('keydown', (e) => e.key === 'Escape' && listOpen() && e.stopImmediatePropagation(), true);
   route();
   // напоминания наступают по часам, а не только от событий
   setInterval(counts, 60e3);
