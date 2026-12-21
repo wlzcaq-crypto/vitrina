@@ -1,5 +1,6 @@
 import { $, $$, esc, icon, api, toast, copyText, plural, hostOf, fmtPhone, verificationFields, readVerification, BOOKING_LABELS } from './util.js';
 import { state, patch, upsert, remove, on, emit, enrichLead, CHANNELS } from './state.js';
+import { expireLine } from './demo-expire.js';
 import { supportInfo } from './deal-math.js';
 export { supportInfo };
 import { verifiedDemoUrl } from './public-demo-link.js';
@@ -320,6 +321,7 @@ function demoBlock(l) {
 <div style="display:grid;gap:8px"><div class="row"><button class="btn sm" data-act="demo">${icon('pen', 14)}Редактировать</button><a class="btn sm" href="${demoUrl(l)}" target="_blank" rel="noopener">${icon('eye', 14)}Открыть</a></div>
 <div class="muted" style="font-size:12px;line-height:16px">${checkedUrl ? 'Публичная ссылка проверена' : l.demo.publishedUrl ? 'Старая ссылка не подтверждена. Опубликуйте заново, чтобы получить публичную ссылку.' : 'Пока только на этом компьютере. Опубликуйте, чтобы получить ссылку.'}</div></div></div>
 ${checkedUrl ? `<div class="link-line"><span>${esc(checkedUrl)}</span><button class="ibtn" data-act="copy-url" title="Копировать ссылку">${icon('copy', 14)}</button><a class="ibtn" href="${esc(checkedUrl)}#v-owner" target="_blank" rel="noopener" title="Открыть. Ваши открытия не считаются">${icon('ext', 14)}</a></div>${hubInfo(l)}` : `<div class="row"><button class="btn sm" data-act="publish" ${busy3 ? 'disabled' : ''} title="${state.settings.has.vercelToken ? 'Выложить на Vercel и получить ссылку' : 'Нужен бесплатный токен Vercel: Настройки, Публикация'}">${icon(busy3 === 'publish' ? 'refresh' : 'upload', 14)}${busy3 === 'publish' ? 'Публикую…' : l.demo.publishedUrl ? 'Опубликовать заново' : 'Опубликовать и получить ссылку'}</button></div>`}
+${expireLine(l)}
 <div class="phone-shot">${l.demo.shotAt ? `<a href="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" target="_blank" rel="noopener" class="ps-img"><img src="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" alt="Демо на телефоне"></a>` : ''}
 <div class="ps-t"><b>Картинка для мессенджера</b><p class="muted small">Сайт на экране телефона. Отправьте её вместе со ссылкой: так сообщение заметнее.</p><div class="row"><button class="btn sm" data-act="shot" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'shot' ? 'refresh' : 'phoneui', 14)}${busy3 === 'shot' ? 'Снимаю…' : l.demo.shotAt ? 'Снять заново' : 'Сделать картинку'}</button>${l.demo.shotAt ? `<button class="btn sm" data-act="copy-shot">${icon('copy', 14)}Копировать</button>` : ''}</div></div></div>
 ${videoBlock(l)}</div>`;
@@ -587,6 +589,10 @@ async function onClick(e) {
         }
         return;
       }
+      case 'demo-keep': case 'demo-unkeep':
+        upsert(await api(`/api/leads/${id}/demo/keep`, { body: { on: act === 'demo-keep' } }));
+        toast(act === 'demo-keep' ? 'Оставлено, само не удалится' : 'Автоудаление включено');
+        return;
       case 'publish': {
         busy3 = 'publish'; render();
         const out = await api(`/api/leads/${id}/demo/publish?verifyPublic=1`, { body: {} });

@@ -3,6 +3,7 @@ import { state, emit, bulkDelete } from './state.js';
 import { openAddLead, openImport, confirmModal } from './modals.js';
 import { botCardHtml, mountBotCard } from './tgbot.js';
 import { outreachCardHtml, mountOutreachCard } from './outreach.js';
+import { expireCardHtml, mountExpireCard } from './demo-expire.js';
 import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
 
 let root;
@@ -34,6 +35,8 @@ ${keyField('dgisKey', 'Ключ API', s.has.dgisKey, s.masked.dgisKey, 'Вста
 <p class="hint">Для публикации нужен <a href="https://vercel.com/account/tokens" target="_blank" rel="noopener">токен Vercel</a>. Перед публикацией проверьте содержимое сайта и условия своего тарифа. Удаление из базы не снимает опубликованный сайт.</p>
 ${keyField('vercelToken', 'Токен Vercel', s.has.vercelToken, s.masked.vercelToken, 'Вставьте токен')}
 <label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish === true ? 'checked' : ''}><span class="sw"></span>Публиковать демо при нажатии «Сохранить»: ссылка сама попадёт в сообщение</label></section>
+
+${expireCardHtml(s)}
 
 ${botCardHtml()}
 
@@ -98,6 +101,7 @@ ${pricelistCardHtml()}
   loadDiscord();
   mountBotCard(root, s);
   mountOutreachCard(root);
+  mountExpireCard(root);
   mountPricelistCard(root);
   root.addEventListener('input', (e) => { if (e.target.id === 'aiModelSearch') renderModels(); });
   root.addEventListener('change', async (e) => {

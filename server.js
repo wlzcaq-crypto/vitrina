@@ -17,6 +17,7 @@ import { renderSite } from './lib/sitegen/render.js';
 import { templateFor } from './lib/sitegen/themes.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
+import { createExpire, expireAt } from './lib/demo-expire.js';
 import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
@@ -33,10 +34,10 @@ import { withBeacon } from './lib/hubsrc.js';
 import { weakPoints } from './lib/weak.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
-import { createOutreachApi, markSource, manualSource, autoQueue } from './lib/outreach.js';
+import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo } from './lib/outreach.js';
 import { updateApi, startUpdateLoop } from './lib/updater.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
-import { startBot, stopBot, restartBot, tgbotApi, event as botEvent } from './lib/tgbot.js';
+import { startBot, stopBot, restartBot, tgbotApi, event as botEvent, takeOffline } from './lib/tgbot.js';
 import { assistantApi } from './lib/assistant.js';
 // Для локальных тестов исполняемой сборки. Не разрешаем внешние запросы
 // даже если в тестовую карточку случайно внесён интернет-адрес.
@@ -144,7 +145,7 @@ const msgInfo = (lead) => {
   try { d.rivals = competitors(lead, { extra: store.allLeads() }); } catch { d.rivals = []; }
   return d;
 };
-const withDemoInfo = (lead) => ({ ...decorate(lead), followupAt: followupDue(lead, store.settings()) });
+const withDemoInfo = (lead) => ({ ...decorate(lead), followupAt: followupDue(lead, store.settings()), demoExpire: expireAt(lead, store.settings()) });
 
 // ───────── модули других частей программы (грузим осторожно: сервер работает и без них) ─────────
 
@@ -500,6 +501,21 @@ async function drainVercelTrash() {
 
 // время действия из бота, сделанного при выключенном компьютере: только прошлое, не старше двух месяцев
 const pastTime = (t) => (Number.isFinite(t) && t > Date.now() - 60 * 864e5 && t < Date.now() ? t : Date.now());
+
+// Автоудаление демо: клиент молчит или отказал (lib/demo-expire.js)
+const demoExpire = createExpire({
+  store,
+  unpublish: (token, slug, project) => withTimeout(unpublishFromVercel(token, slug, project), 20000),
+  warn: (batch) => botEvent('expire', { what: 'warn', batch }),
+  done: (leads) => botEvent('expire', { what: 'done', leads }),
+  // заявка с демо или кнопка «Оставить», нажатая без компьютера, важнее срока
+  ready: async () => {
+    const s = store.settings();
+    if (s.hubUrl && s.hubSecret && s.hubState?.redis) await pullEvents();
+    return takeOffline();
+  },
+  busy: holdsDemo,
+});
 
 function statusPatch(lead, status, at = Date.now()) {
   const patch = status === lead.status ? {} : { status, statusAt: at };
@@ -1208,6 +1224,8 @@ async function api(req, res, url) {
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
+    if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
+    if ('demoExpireDays' in patch) patch.demoExpireDays = Math.min(60, Math.max(1, Math.round(Number(patch.demoExpireDays)) || 3));
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
@@ -1229,6 +1247,8 @@ async function api(req, res, url) {
     }
     return json(res, 200, { ...publicSettings(), browserRestart: 'browser' in patch && modCache.has('lib/browser/cdp.js') });
   }
+
+  if (p === '/api/demo-expire' && m === 'GET') return json(res, 200, { items: demoExpire.list() });
 
   if (p === '/api/discord' && m === 'GET') return json(res, 200, discordStatus());
 
@@ -1799,6 +1819,12 @@ async function api(req, res, url) {
         if (!pick) return json(res, 404, { error: 'Нет вариантов' });
         return json(res, 200, pick);
       }
+      // «Оставить»: само с Vercel не снимется. { on: false } возвращает обычный срок
+      if (act === 'keep' && m === 'POST') {
+        if (!lead.demo?.slug) return json(res, 400, { error: 'Демо ещё не создано' });
+        const b = await readBody(req);
+        return json(res, 200, withDemoInfo(demoExpire.keep(id, b.on !== false)));
+      }
       if (act === 'publish' && m === 'POST') {
         const s = store.settings();
         if (!s.vercelToken) return json(res, 400, { error: 'Нужен токен Vercel: Настройки, Публикация' });
@@ -2001,6 +2027,7 @@ export const ready = new Promise((resolve, reject) => {
   setInterval(() => store.autoBackup(), 3 * 3600e3).unref();
   startHubLoop();
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
+  demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)
   startUpdateLoop(); // проверка новой версии на GitHub раз в 6 часов
   startDiscord(); // статус «Играет в Storefront Tycoon» в Discord (lib/discord.js)
   server.listen(PORT, '127.0.0.1', () => {
