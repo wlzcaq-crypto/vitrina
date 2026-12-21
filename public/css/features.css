@@ -66,6 +66,8 @@
 .map-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .map-legend i { width: 8px; height: 8px; border-radius: 50%; }
 .lmap.leaflet-container { font-family: var(--sans); background: #0e0e0f; }
+.map-offline-hint { position: absolute; z-index: 450; inset: 12px 12px auto auto; max-width: calc(100% - 68px); pointer-events: none; }
+.map-offline-hint:not(:empty) { padding: 7px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); color: var(--t1); font: 12px/1.35 var(--sans); }
 .leaflet-control-zoom a { background: var(--raised) !important; color: var(--t1) !important; border-color: var(--line-2) !important; }
 .leaflet-control-attribution { background: rgba(20,20,21,.7) !important; color: var(--t3) !important; }
 .leaflet-control-attribution a { color: var(--t2) !important; }

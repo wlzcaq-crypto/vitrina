@@ -3,6 +3,7 @@
 import { esc, icon, plural, api, toast } from './util.js';
 import { VARIANT_LABEL } from './pitch.js';
 import { state, on } from './state.js';
+import { supportInfo } from './deal-math.js';
 import { setNum } from './fx.js';
 import { ENOUGH, isTouched as touched, isReplied as replied, byChannel, compareVariants, range } from './reply-stats.js';
 
@@ -17,14 +18,6 @@ const won = (l) => l.status === 'deal';
 const firstAt = (l) => (l.touches || [])[0]?.at || l.statusAt || l.updatedAt || l.createdAt;
 const tone = l => l.touches?.[0]?.variant || (l.sentVariant === 'followup' ? '' : l.sentVariant) || '';
 
-function supportOf(d) {
-  const pays = (d?.payments || []).filter((p) => p.kind === 'support').sort((a, b) => a.at - b.at);
-  if (!d?.support || !pays.length) return null;
-  const until = new Date(pays[0].at);
-  until.setMonth(until.getMonth() + pays.reduce((a, p) => a + Math.max(1, Math.round(p.amount / d.support)), 0));
-  return { until: until.getTime(), overdue: until.getTime() < Date.now() };
-}
-
 function compute() {
   const from = period === 'all' ? 0 : Date.now() - Number(period) * DAY;
   const all = [...state.leads.values()];
@@ -33,8 +26,9 @@ function compute() {
   const found = cohort.length;
   const pays = all.flatMap((l) => (l.deal?.payments || []).map((p) => ({ ...p, lead: l }))).filter((p) => p.at >= from);
   const deals = all.filter((l) => l.status === 'deal' || (l.deal?.payments || []).length);
-  const mrr = deals.reduce((a, l) => a + (l.deal?.support && supportOf(l.deal) && !supportOf(l.deal).overdue ? l.deal.support : 0), 0);
-  const overdue = deals.filter((l) => supportOf(l.deal)?.overdue);
+  const subscriptions = deals.map(l => ({ lead: l, info: supportInfo(l.deal) })).filter(x => x.info);
+  const mrr = subscriptions.reduce((sum, {lead, info}) => sum + (info.overdue ? 0 : Number(lead.deal.support)), 0);
+  const overdue = subscriptions.filter(x => x.info.overdue).map(x => x.lead);
   const group = (keyFn, labelFn) => {
     const m = new Map();
     for (const l of sentL) {
@@ -65,7 +59,7 @@ function compute() {
     won: sentL.filter(won).length,
     waiting: all.filter((l) => l.status === 'sent').length,
     due: all.filter((l) => l.followupAt && l.followupAt <= Date.now()).length,
-    money: pays.reduce((a, p) => a + p.amount, 0),
+    money: pays.reduce((a, p) => a + (Number(p.amount) || 0), 0),
     mrr,
     overdue,
     byKind: group((l) => l.kind || 'generic', (k) => state.kinds[k] || 'Другое'),

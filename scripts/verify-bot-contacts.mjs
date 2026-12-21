@@ -84,6 +84,7 @@ test('Компьютер выключен: бот на Vercel выдаёт то�
   const key = 'k', sig = crypto.createHash('sha256').update(key + ':tg').digest('hex');
   const H = { TG: 'https://fixture.invalid', body: async (r) => r.body, send: (r, status) => { r.status = status; }, redis: async (cs) => cs.map(([c, k, f]) => {
     if (c === 'GET' || c === 'DEL') return null;
+    if (c === 'LRANGE') return []; if (c === 'LLEN') return 0;
     if (c === 'HGETALL') return Object.entries(li).flat();
     if (c === 'HGET') return k === 'cfg' ? { tgToken: 'fixture', tgChat: '42', tz: 'UTC' }[f] : k === 'lc' ? lc[f] : null;
     throw Error('неожиданная команда ' + c);
