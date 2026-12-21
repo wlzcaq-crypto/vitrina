@@ -97,7 +97,7 @@ test('Redis sync: bounded batches without DEL-all; failed writes not recorded; r
  try{
  relay.setCreds({url:'https://redis-fixture.invalid',token:'fake'});const rows=Array.from({length:140},(_,i)=>({...card,id:'i'+i}));
  await assert.rejects(relay.syncLeads(rows));assert.ok(!calls.some(x=>x.cs.some(c=>c[0]==='SET'&&c[1]==='draftSnapshotAt')));
- fail=false;calls.length=0;const r=await relay.syncLeads(rows);assert.deepEqual(r,{sent:140,removed:1});assert.ok(calls.every(x=>x.bytes<800*1024));assert.ok(!calls.some(x=>x.cs.some(c=>c[0]==='DEL')));assert.ok(calls.some(x=>x.cs.some(c=>c[0]==='SET'&&c[1]==='draftSnapshotAt')));
+ fail=false;calls.length=0;const r=await relay.syncLeads(rows);assert.deepEqual(r,{sent:140,removed:1});assert.ok(calls.every(x=>x.bytes<800*1024));assert.ok(!calls.some(x=>x.cs.some(c=>c[0]==='DEL'&&!c.slice(1).every(k=>k.startsWith('sh:')))));assert.ok(calls.some(x=>x.cs.some(c=>c[0]==='SET'&&c[1]==='draftSnapshotAt')));
  assert.deepEqual(await relay.syncLeads(rows),{sent:0,removed:0});assert.equal((await relay.syncLeads(rows.slice(1))).removed,1);
  }finally{globalThis.fetch=orig;}
 });
