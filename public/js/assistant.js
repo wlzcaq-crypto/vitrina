@@ -16,6 +16,8 @@ const TAB_NAMES = { overview: 'Обзор', contacts: 'Контакты', msg: '
 
 let msgs = load();
 let busy = false;
+let photo = null; // Только в памяти до отправки или удаления.
+let photoUrl = '';
 let replyMode = false;
 let auto = localStorage.getItem(KEY_AUTO) === '1';
 let root, list, input, ctxEl, sendBtn, quickEl;
@@ -33,6 +35,7 @@ function keep() {
 const svg = (w, d, extra = '') => `<svg class="ic" width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${d}</svg>`;
 const ICON_CHAT = svg(22, '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 3 13.5"/><path d="M8.5 9.5h7M8.5 12.5h4"/>');
 const ICON_X = svg(18, '<path d="M6 6l12 12M18 6 6 18"/>');
+const ICON_PHOTO = svg(18, '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m3 17 5-5 3 3 3-4 7 6"/>');
 const ICON_SEND = svg(18, '<path d="M12 19V5M6 11l6-6 6 6"/>');
 const ICON_TRASH = svg(16, '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>');
 const ICON_COPY = svg(14, '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>');
@@ -162,7 +165,7 @@ function renderQuick() {
   if (selectedText()) chips.push('<button type="button" class="ai-q" data-ai="ask-sel">Ответь на выделенное</button>');
   chips.push(`<button type="button" class="ai-q ${auto ? 'on' : ''}" data-ai="auto" aria-pressed="${auto}" title="${auto ? 'Действия выполняются сразу, без кнопки подтверждения' : 'Действия, которые меняют базу или запускают поиск, ждут вашей кнопки'}">${auto ? 'Делаю сразу' : 'Спрашивать перед действием'}</button>`);
   quickEl.innerHTML = chips.join('');
-  if (!rec && !voiceBusy) input.placeholder = replyMode ? 'Вставьте сообщение клиента, напишу ответ…' : 'Спросите или попросите сделать (Ctrl+J)…';
+  if (!rec && !voiceBusy) input.placeholder = replyMode ? 'Текст клиента…' : 'Сообщение…';
 }
 
 const ACT_STATE = { done: 'Сделано', fail: 'Не вышло', skip: 'Отменено', wait: '' };
@@ -277,6 +280,55 @@ async function doAction(i, j) {
   renderList();
 }
 
+function showPhoto(file) {
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  photo = file || null;
+  photoUrl = photo ? URL.createObjectURL(photo) : '';
+  const row = root.querySelector('#ai-photo-row');
+  const img = row.querySelector('img');
+  row.hidden = !photo;
+  if (photo) img.src = photoUrl;
+  else img.removeAttribute('src');
+  root.querySelector('#ai-photo').setAttribute('aria-pressed', String(!!photo));
+}
+
+function encodePhoto(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.readAsDataURL(file);
+  });
+}
+
+async function sendPhoto() {
+  if (!photo || busy) return;
+  const file = photo;
+  const question = input.value.trim().slice(0, 6000);
+  busy = true;
+  sendBtn.disabled = true;
+  renderList();
+  try {
+    const selected = await api('/api/assistant/info');
+    if (!selected.photo) throw new Error('В текущих настройках фото недоступны. Выберите модель ChatGPT, Claude или Gemini с поддержкой изображений.');
+    const r = await api('/api/assistant/photo', { body: { question, photo: { mime: file.type, base64: await encodePhoto(file) } } });
+    if (!r.ok) throw new Error(r.message || 'Не удалось прочитать фото');
+    // Сохраняем только текст; фото и его имя не попадают в историю.
+    msgs.push({ role: 'user', content: question || '[Фото] Опиши изображение и прочитай видимый текст.' });
+    msgs.push({ role: 'assistant', content: r.text || '' });
+    if (input.value.trim().slice(0, 6000) === question) input.value = '';
+    showPhoto(null);
+    fit();
+    keep();
+  } catch (e) { toast(e.message, 'err'); }
+  finally { busy = false; sendBtn.disabled = false; renderList(); if (root.classList.contains('open')) input.focus(); }
+}
+
+function sendInput() {
+  if (photo) return sendPhoto();
+  return send(input.value);
+}
+
 async function send(text, { reply = replyMode } = {}) {
   text = String(text || '').trim();
   if (!text || busy) return;
@@ -312,12 +364,14 @@ async function send(text, { reply = replyMode } = {}) {
   keep();
   sendBtn.disabled = false;
   renderList();
-  input.focus();
+  if (root.classList.contains('open')) input.focus();
 }
 
 function fit() {
-  input.style.height = 'auto';
-  input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+  input.style.height = '0px';
+  const style = getComputedStyle(input);
+  const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+  input.style.height = Math.ceil(input.scrollHeight + borders) + 'px';
 }
 
 function refresh() {
@@ -327,7 +381,10 @@ function refresh() {
 }
 
 function toggle(open = !root.classList.contains('open')) {
-  if (!open && rec) voiceStop({ cancel: true });
+  if (!open) {
+    voiceEpoch++; // запрос доступа к микрофону отменить нельзя: если его разрешат позже, запись не начнётся
+    if (rec) voiceStop({ cancel: true });
+  }
   root.classList.toggle('open', open);
   const panel = root.querySelector('.ai-panel'), fab = root.querySelector('.ai-fab');
   if (!open && panel.contains(document.activeElement)) fab.focus({preventScroll:true});
@@ -340,7 +397,7 @@ function toggle(open = !root.classList.contains('open')) {
     renderList();
     // экран меняется без общих событий: проверяем раз в секунду, пока чат открыт
     tick = setInterval(() => { if (ctxEl.dataset.sig !== sig()) refresh(); }, 1000);
-    setTimeout(() => { if (!panel.inert) input.focus(); }, 60);
+    requestAnimationFrame(() => { if (!panel.inert) { fit(); input.focus(); } });
   }
 }
 
@@ -366,7 +423,7 @@ function trackSelection() {
 // Запись останавливается кнопкой, Enter (сразу отправить), Esc (отмена), после 2,5 с тишины или через 2 минуты.
 const VOICE_MAX = 120e3, VOICE_RATE = 16000, SILENCE_MS = 2500;
 let rec = null; // { stream, ctx, node, chunks, rate, started, spoke, quietSince, timer }
-let voiceBusy = false;
+let voiceBusy = false, acquiring = false, voiceEpoch = 0;
 
 function micState(st) {
   const b = root.querySelector('#ai-mic');
@@ -379,19 +436,35 @@ function micState(st) {
 }
 
 async function voiceToggle() {
-  if (voiceBusy) return;
+  if (voiceBusy || acquiring) return;
   if (rec) return voiceStop();
   if (!navigator.mediaDevices?.getUserMedia) return toast('Микрофон недоступен в этом окне', 'err');
-  let stream;
+  let stream, ctx, src, node;
+  const epoch = voiceEpoch;
+  acquiring = true;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch (e) {
+    if (epoch !== voiceEpoch) return;
     return toast(e.name === 'NotAllowedError' ? 'Нет доступа к микрофону: разрешите его программе (Windows: Параметры → Конфиденциальность → Микрофон)' : e.name === 'NotFoundError' ? 'Микрофон не найден' : 'Микрофон не включился: ' + e.message, 'err');
+  } finally { acquiring = false; }
+  if (epoch !== voiceEpoch || !root.classList.contains('open')) {
+    stream.getTracks().forEach(t => t.stop());
+    return;
   }
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  const src = ctx.createMediaStreamSource(stream);
-  const node = ctx.createScriptProcessor(4096, 1, 1);
-  const r = rec = { stream, ctx, node, chunks: [], rate: ctx.sampleRate, started: Date.now(), spoke: false, quietSince: 0 };
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    src = ctx.createMediaStreamSource(stream);
+    node = ctx.createScriptProcessor(4096, 1, 1);
+    src.connect(node);
+    node.connect(ctx.destination);
+  } catch (e) {
+    try { src?.disconnect(); node?.disconnect(); } catch {}
+    stream.getTracks().forEach(t => t.stop());
+    ctx?.close().catch(() => {});
+    return toast('Не удалось запустить микрофон: ' + e.message, 'err');
+  }
+  const r = rec = { stream, ctx, src, node, chunks: [], rate: ctx.sampleRate, started: Date.now(), spoke: false, quietSince: 0 };
   const lvl = root.querySelector('#ai-mic');
   node.onaudioprocess = (ev) => {
     if (rec !== r) return;
@@ -405,8 +478,6 @@ async function voiceToggle() {
     if (rms > 0.02) { r.spoke = true; r.quietSince = 0; } else if (r.spoke && !r.quietSince) r.quietSince = now;
     if (r.spoke && r.quietSince && now - r.quietSince > SILENCE_MS) voiceStop();
   };
-  src.connect(node);
-  node.connect(ctx.destination); // без подключения к выходу ScriptProcessor не работает; звук он не выдаёт
   r.timer = setInterval(() => {
     const t = Math.floor((Date.now() - r.started) / 1000);
     input.placeholder = `Говорите… ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
@@ -446,7 +517,8 @@ async function voiceStop({ cancel = false, andSend = false } = {}) {
   if (!r) return;
   rec = null;
   clearInterval(r.timer);
-  try { r.node.disconnect(); } catch {}
+  r.node.onaudioprocess = null;
+  try { r.src?.disconnect(); r.node.disconnect(); } catch {}
   r.stream.getTracks().forEach((t) => t.stop());
   r.ctx.close().catch(() => {});
   root.querySelector('#ai-mic').style.removeProperty('--lvl');
@@ -466,13 +538,15 @@ async function voiceStop({ cancel = false, andSend = false } = {}) {
     else {
       input.value = input.value.trim() ? input.value.trimEnd() + ' ' + text : text;
       fit();
-      if (andSend) { voiceBusy = false; micState(''); return send(input.value); }
+      if (andSend) { voiceBusy = false; micState(''); return sendInput(); }
     }
   } catch (e) {
     toast(e.message, 'err');
   }
   voiceBusy = false;
   micState('');
+  // чат свернули, пока речь распознавалась: текст остаётся в поле, фокус не отбираем
+  if (!root.classList.contains('open')) return;
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
 }
@@ -481,17 +555,22 @@ export function initAssistant() {
   if (root) return;
   root = document.createElement('div');
   root.className = 'ai-chat';
-  root.innerHTML = `<section class="ai-panel" inert role="dialog" aria-label="Помощник">
+  root.innerHTML = `<section class="ai-panel" id="ai-panel" inert role="dialog" aria-label="Помощник">
 <header class="ai-head"><div><div class="ai-t">Помощник</div><div class="ai-ctx" id="ai-ctx"></div></div>
-<button type="button" class="ai-ib" data-ai="clear" title="Очистить переписку">${ICON_TRASH}</button>
-<button type="button" class="ai-ib" data-ai="close" title="Свернуть (Esc)">${ICON_X}</button></header>
+<button type="button" class="ai-ib" data-ai="clear" aria-label="Очистить переписку" title="Очистить переписку">${ICON_TRASH}</button>
+<button type="button" class="ai-ib" data-ai="close" aria-label="Свернуть помощника" title="Свернуть (Esc)">${ICON_X}</button></header>
 <div class="ai-list" id="ai-list"></div>
-<div class="ai-quick" id="ai-quick"></div>
-<form class="ai-form" id="ai-form"><textarea id="ai-in" rows="1" placeholder="Спросите или попросите сделать…" aria-label="Вопрос помощнику"></textarea>
-<button type="button" class="ai-mic" id="ai-mic" data-ai="mic" title="Голосовой ввод: нажмите и говорите, нажмите ещё раз, чтобы закончить">${ICON_MIC}<i class="ai-lvl" aria-hidden="true"></i></button>
-<button type="submit" class="ai-send" id="ai-send" title="Отправить (Enter)">${ICON_SEND}</button></form>
+<div class="ai-compose"><div class="ai-quick" id="ai-quick" role="group" aria-label="Режимы помощника"></div>
+<div class="ai-photo-row" id="ai-photo-row" hidden>
+<img alt="Предпросмотр вложенного фото"><span>Фото уйдёт выбранной нейросети только после отправки.</span>
+<button type="button" class="ai-ib" data-ai="photo-remove" title="Удалить фото" aria-label="Удалить фото">${ICON_X}</button></div>
+<input type="file" id="ai-photo-file" accept="image/jpeg,image/png,image/webp" hidden aria-label="Выбрать фото">
+<form class="ai-form" id="ai-form"><textarea id="ai-in" rows="1" placeholder="Сообщение…" aria-label="Вопрос помощнику"></textarea>
+<button type="button" class="ai-mic ai-photo" id="ai-photo" data-ai="photo" aria-label="Прикрепить фото" aria-pressed="false" title="Прикрепить фото">${ICON_PHOTO}</button>
+<button type="button" class="ai-mic" id="ai-mic" data-ai="mic" aria-label="Голосовой ввод" title="Голосовой ввод: нажмите и говорите, нажмите ещё раз, чтобы закончить">${ICON_MIC}<i class="ai-lvl" aria-hidden="true"></i></button>
+<button type="submit" class="ai-send" id="ai-send" aria-label="Отправить" title="Отправить (Enter)">${ICON_SEND}</button></form></div>
 </section>
-<button type="button" class="ai-fab" data-ai="toggle" aria-expanded="false" title="Помощник (Ctrl+J): спросить про базу и заведение или попросить сделать">${ICON_CHAT}</button>`;
+<button type="button" class="ai-fab" data-ai="toggle" aria-controls="ai-panel" aria-label="Помощник" aria-expanded="false" title="Помощник (Ctrl+J): спросить про базу и заведение или попросить сделать">${ICON_CHAT}</button>`;
   document.body.appendChild(root);
   list = root.querySelector('#ai-list');
   input = root.querySelector('#ai-in');
@@ -512,7 +591,7 @@ export function initAssistant() {
     else if (act === 'ask-sel') send(selectedText(), { reply: true });
     else if (act === 'reply') { replyMode = !replyMode; renderQuick(); input.focus(); }
     else if (act === 'auto') { auto = !auto; localStorage.setItem(KEY_AUTO, auto ? '1' : '0'); renderQuick(); toast(auto ? 'Помощник будет делать сразу, без подтверждения' : 'Помощник будет спрашивать перед действием'); }
-    else if (act === 'clear') { if (busy) return; msgs = []; keep(); renderList(); input.focus(); }
+    else if (act === 'clear') { if (busy) return; showPhoto(null); msgs = []; keep(); renderList(); input.focus(); }
     else if (act === 'copy') { const m = msgs[i]; if (m) copyText(m.content); }
     else if (act === 'paste') {
       const m = msgs[i];
@@ -521,17 +600,33 @@ export function initAssistant() {
       if (where) toast(where);
       else copyText(m.content);
     }
+    else if (act === 'photo' && !busy) root.querySelector('#ai-photo-file').click();
+    else if (act === 'photo-remove' && !busy) { showPhoto(null); input.focus(); }
     else if (act === 'mic') voiceToggle();
     else if (act === 'act') doAction(i, j);
     else if (act === 'act-skip') { const a = msgs[i]?.actions?.[j]; if (a) { a.state = 'skip'; keep(); renderList(); } }
     else if (act === 'act-all') (async () => { for (const [jj, a] of (msgs[i]?.actions || []).entries()) if (a.state === 'wait') await doAction(i, jj); })();
   });
-  root.querySelector('#ai-form').addEventListener('submit', (e) => { e.preventDefault(); if (rec) voiceStop({ andSend: true }); else send(input.value); });
+  root.querySelector('#ai-photo-file').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || busy) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > 4 * 1024 * 1024) {
+      return toast('Выберите JPEG, PNG или WebP размером до 4 МБ', 'err');
+    }
+    showPhoto(file);
+    input.focus();
+  });
+  root.querySelector('#ai-form').addEventListener('submit', (e) => { e.preventDefault(); if (rec) voiceStop({ andSend: true }); else sendInput(); });
   input.addEventListener('input', fit);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (rec) voiceStop({ andSend: true }); else send(input.value); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (rec) voiceStop({ andSend: true }); else sendInput(); }
     if (e.key === 'Escape') { e.stopPropagation(); if (rec) voiceStop({ cancel: true }); else toggle(false); }
   });
+  root.querySelector('.ai-panel').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); if (rec) voiceStop({ cancel: true }); else toggle(false); }
+  });
+  window.addEventListener('resize', () => { if (root.classList.contains('open')) fit(); });
   document.addEventListener('focusin', trackFocus);
   document.addEventListener('selectionchange', trackSelection);
   // Ctrl+J: открыть или свернуть помощника из любого места программы

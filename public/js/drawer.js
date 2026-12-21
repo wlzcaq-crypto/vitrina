@@ -1,5 +1,7 @@
 import { $, $$, esc, icon, api, toast, copyText, plural, hostOf, fmtPhone, verificationFields, readVerification, BOOKING_LABELS } from './util.js';
 import { state, patch, upsert, remove, on, emit, enrichLead, CHANNELS } from './state.js';
+import { supportInfo } from './deal-math.js';
+export { supportInfo };
 import { verifiedDemoUrl } from './public-demo-link.js';
 import { meter, siteBadge, channelHref, channelValue, phoneButtons } from './cards.js';
 import { toast as toast2 } from './util.js';
@@ -429,22 +431,13 @@ function touchesBlock(l) {
 
 // ───────── сделка: цена, предоплата, документы, оплаты, абонплата ─────────
 const PAY_KIND = { prepay: 'Предоплата', final: 'Остаток', full: 'Полная оплата', support: 'Поддержка', other: 'Другое' };
-export function supportInfo(d) {
-  // поддержка оплачена до: первая оплата поддержки + число оплаченных месяцев
-  const pays = (d?.payments || []).filter((p) => p.kind === 'support').sort((a, b) => a.at - b.at);
-  if (!d?.support || !pays.length) return null;
-  const until = new Date(pays[0].at);
-  const months = pays.reduce((a, p) => a + Math.max(1, Math.round(p.amount / d.support)), 0);
-  until.setMonth(until.getMonth() + months);
-  return { until: until.getTime(), overdue: until.getTime() < Date.now(), months };
-}
 function deal(l) {
   const s = state.settings;
   const d = l.deal || {};
   const price = d.price ?? s.priceFrom;
   const pct = d.prepay ?? s.prepayPercent ?? 50;
   const pays = d.payments || [];
-  const paid = pays.filter((p) => p.kind !== 'support').reduce((a, p) => a + p.amount, 0);
+  const paid = pays.filter((p) => p.kind !== 'support').reduce((a, p) => a + (Number(p.amount) || 0), 0);
   const left = Math.max(0, price - paid);
   const sup = supportInfo(d);
   const docs = (d.invoices || []).slice().reverse();
