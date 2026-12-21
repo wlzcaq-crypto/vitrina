@@ -67,6 +67,10 @@ body:has(.builder.on) .ai-chat{display:none}
 .ai-mic.rec{color:var(--bad);border-color:rgba(229,72,77,.6)}
 .ai-mic.busy{pointer-events:none;color:var(--accent)}
 .ai-mic.busy .ic{animation:ai-dot 1s infinite ease-in-out}
+.field-mic{position:fixed;z-index:70;width:30px;height:30px;border-radius:8px;background:var(--raised)}
+.field-mic[hidden]{display:none}
+.voice-bar{height:4px;border-radius:2px;background:var(--raised);overflow:hidden}
+.voice-bar i{display:block;height:100%;background:var(--accent);transition:width .6s linear}
 .ai-send{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);flex:none}
 .ai-send:hover{background:#f0b052}
 .ai-send[disabled]{opacity:.45;pointer-events:none}
