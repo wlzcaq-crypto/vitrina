@@ -12,10 +12,11 @@ import { initBulkDemo } from './bulkdemo.js';
 import { initUpdate } from './update.js';
 import { initAssistant } from './assistant.js';
 import { initOutreach } from './outreach.js';
+import { initCare, ordersCount } from './order.js';
 const closeBuilder = () => import('./builder.js').then((m) => m.closeBuilder()).catch(() => {});
 
-const ROUTES = { today: 'Сегодня', search: 'Поиск', crm: 'Воронка', stats: 'Статистика', phone: 'Сайты на телефоне', settings: 'Настройки' };
-const HINTS = { today: 'Кому ответить, позвонить и напомнить', search: 'Найти заведения без сайта', crm: 'Статусы, демо и переписка', stats: 'Что продаёт лучше: ниши, тексты, деньги', phone: 'Как сайты заведений работают на телефоне: проблемы по всем', settings: 'Источник, ключи, реквизиты' };
+const ROUTES = { today: 'Сегодня', search: 'Поиск', crm: 'Воронка', orders: 'Заказы', stats: 'Статистика', phone: 'Сайты на телефоне', settings: 'Настройки' };
+const HINTS = { today: 'Кому ответить, позвонить и напомнить', search: 'Найти заведения без сайта', crm: 'Статусы, демо и переписка', orders: 'Путь от согласия до оплаты и клиенты на обслуживании', stats: 'Что продаёт лучше: ниши, тексты, деньги', phone: 'Как сайты заведений работают на телефоне: проблемы по всем', settings: 'Реквизиты, поиск, рассылка, бот, ключи' };
 
 function shell() {
   $('#app').innerHTML = `<div class="app"><aside class="side">
@@ -23,6 +24,7 @@ function shell() {
 <a class="nav-i" href="#/today" data-r="today" title="${HINTS.today}">${icon('today', 18)}<span>Сегодня</span><span class="n" id="n-today"></span></a>
 <a class="nav-i" href="#/search" data-r="search" title="${HINTS.search}">${icon('search', 18)}<span>Поиск</span></a>
 <a class="nav-i" href="#/crm" data-r="crm" title="${HINTS.crm}">${icon('board', 18)}<span>Воронка</span><span class="n" id="n-all"></span></a>
+<a class="nav-i" href="#/orders" data-r="orders" title="${HINTS.orders}">${icon('wallet', 18)}<span>Заказы</span><span class="n" id="n-orders"></span></a>
 <a class="nav-i" href="#/stats" data-r="stats" title="${HINTS.stats}">${icon('chart', 18)}<span>Статистика</span></a>
 <a class="nav-i" href="#/phone" data-r="phone" title="${HINTS.phone}">${icon('phoneui', 18)}<span>Сайты на телефоне</span></a>
 <a class="nav-i due-i" href="#/crm?due=1" data-r="due" title="Не ответили на сообщение: пора написать ещё раз" hidden>${icon('bell', 18)}<span>Напомнить</span><span class="n" id="n-due"></span></a>
@@ -50,6 +52,13 @@ function counts() {
     di.hidden = !due;
     setNum($('#n-due'), due);
   }
+  const no = $('#n-orders');
+  if (no) {
+    const o = ordersCount();
+    setNum(no, o.urgent || o.total || '');
+    no.classList.toggle('hot', !!o.urgent);
+    no.title = o.urgent ? 'Требуют внимания' : 'Заказы и клиенты на обслуживании';
+  }
   const s = state.settings;
   const foot = $('#side-foot');
   const prov = providerInfo(s.provider || 'yandex');
@@ -74,9 +83,10 @@ function route() {
   if (r === 'today') mountToday(fresh);
   else if (r === 'search') mountSearch(fresh);
   else if (r === 'crm') mountCrm(fresh, { status: params.get('status') || '', due: params.get('due') === '1' });
+  else if (r === 'orders') import('./orders.js').then((m) => m.mountOrders(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Заказы не загрузились</h2><p>${esc(e.message)}</p></div>`));
   else if (r === 'stats') import('./stats.js').then((m) => m.mountStats(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Статистика не загрузилась</h2><p>${esc(e.message)}</p></div>`));
   else if (r === 'phone') import('./sitecheck.js').then((m) => m.mountProblems(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Страница не загрузилась</h2><p>${esc(e.message)}</p></div>`));
-  else mountSettings(fresh);
+  else mountSettings(fresh, params.get('s') || '');
   enterView(fresh);
   document.title = `${ROUTES[r]}: Витрина`;
   // ссылка из расширения: #/crm?lead=<id>&tab=msg открывает карточку
@@ -99,6 +109,7 @@ function route() {
   initAssistant();
   initBulkDemo();
   initOutreach();
+  initCare();
   bindGlobalActions();
   on('lead', counts);
   on('leads', counts);
@@ -121,6 +132,9 @@ function route() {
   window.addEventListener('resize', repaint);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && repaint());
   window.addEventListener('focus', repaint);
+  // Esc при раскрытом списке закрывает только список, а не карточку или окно под ним (вид списков: css/select.css)
+  const listOpen = CSS.supports('selector(select:open)') ? () => document.querySelector('select:open') : () => null;
+  window.addEventListener('keydown', (e) => e.key === 'Escape' && listOpen() && e.stopImmediatePropagation(), true);
   route();
   // напоминания наступают по часам, а не только от событий
   setInterval(counts, 60e3);
