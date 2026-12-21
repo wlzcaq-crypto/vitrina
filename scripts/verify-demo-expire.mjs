@@ -64,6 +64,7 @@ const seed = { leads: Object.fromEntries([
   lead('aaaa0006', 'Платил и отказался', { status: 'rejected', statusAt: now - 9 * DAY, deal: { payments: [{ amount: 5000, at: now }] }, demo: W }),
   lead('aaaa0007', 'Ответил', { status: 'replied', demo: W }),
   lead('aaaa0008', 'Прислал заявку без компьютера', { demo: W }),
+  lead('aaaa0009', 'Доставка не подтверждена', { demo: W, touches: [{ at: now - 30 * DAY, auto: true, ch: 'tg' }, { at: now - 20 * DAY, auto: true, ch: 'tg' }], replyCheck: { at: now, ch: 'tg', status: 'ok', mine: false } }),
 ]), settings: { vercelToken: 'fake', tgToken: 'fixture', tgOwner: '42', tgApi: base + '/tg', hubUrl: base, hubSecret: SECRET, hubState: { redis: true, tg: true }, hubVersion: HUB_VERSION, tgDigestHour: (new Date().getHours() + 5) % 24, tgVercel: true, discordRpc: false } };
 fs.writeFileSync(FILE, JSON.stringify(seed));
 
@@ -102,13 +103,13 @@ test('Включился: снят только молчащий, остальн
   const w = await wait('предупреждение', () => said(/Скоро сниму/));
   assert.match(w.text, /Новое в списке.*молчит/); assert.match(w.text, /Второе в списке.*отказ/);
   const d = await wait('снято', () => said(/Демо снято с Vercel/));
-  assert.match(d.text, /Молчит &lt;А&gt;/); assert.doesNotMatch(d.text, /Оставлен|Купил|Платил|Ответил|Прислал/);
+  assert.match(d.text, /Молчит &lt;А&gt;/); assert.doesNotMatch(d.text, /Оставлен|Купил|Платил|Ответил|Прислал|Доставка/);
   await new Promise((r) => setTimeout(r, 4000)); // ещё пара проверок подряд ничего не добавляет
   assert.deepEqual(removed(), ['DELETE /v9/projects/prj_aaaa0001']);
   assert.equal(calls.filter((c) => /Скоро сниму/.test(c.v.text || '')).length, 1);
   const l = await leads();
   assert.equal(l.aaaa0001.demo.publishedUrl, ''); assert.equal(l.aaaa0001.demo.slug, 'demo-aaaa0001');
-  for (const id of ['aaaa0002', 'aaaa0003', 'aaaa0005', 'aaaa0006', 'aaaa0007', 'aaaa0008']) assert.ok(l[id].demo.publishedUrl, l[id].name);
+  for (const id of ['aaaa0002', 'aaaa0003', 'aaaa0005', 'aaaa0006', 'aaaa0007', 'aaaa0008', 'aaaa0009']) assert.ok(l[id].demo.publishedUrl, l[id].name);
   assert.ok(l.aaaa0002.demo.keep);
 });
 test('Кнопки: оставить одного, оставить всех, срок в настройках', async () => {

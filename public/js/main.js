@@ -42,7 +42,7 @@ function counts() {
   const td = $('#n-today');
   if (td) setNum(td, todayCount() || '');
   const f = $('#funnel');
-  const list = state.statuses.filter((s) => s.id !== 'rejected');
+  const list = state.statuses;
   if (f && f.children.length !== list.length)
     f.innerHTML = list.map((s) => `<a class="fun ${s.id}" href="#/crm?status=${s.id}" data-s="${s.id}"><i></i>${s.name}<span class="n"></span></a>`).join('');
   if (f) for (const a of f.children) setNum(a.querySelector('.n'), by[a.dataset.s] || 0);

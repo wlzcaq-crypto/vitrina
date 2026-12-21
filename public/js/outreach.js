@@ -4,11 +4,12 @@
 //  • в выделении списка: «Проверить мессенджеры» и «Автоотправка» (с планом и подтверждением);
 //  • в настройках: вход в WhatsApp, Telegram, MAX и VK, лимиты, паузы, порядок мессенджеров;
 //  • плашка внизу экрана, пока идёт автоотправка.
-import { $, esc, icon, api, toast, plural } from './util.js';
+import { $, esc, icon, api, toast, toastAction, plural } from './util.js';
 import { state, upsert } from './state.js';
-import { variantsFor, VARIANT_LABEL } from './pitch.js';
+import { variantsFor, VARIANT_LABEL, ROTATE } from './pitch.js';
+import { ENOUGH } from './reply-stats.js';
 function draftOptions(selected='') {
-  return [['','По карточке (обычно «Покажу готовое»)'],...variantsFor(state.settings || {}).map(x=>[x.id,x.label]),['followup','Напоминание']].map(([id,label])=>`<option value="${id}" ${selected===id?'selected':''}>${esc(label)}</option>`).join('');
+  return [[ROTATE,'По очереди: сравнить, на какой текст отвечают'],['','По карточке (обычно «Покажу готовое»)'],...variantsFor(state.settings || {}).map(x=>[x.id,x.label]),['followup','Напоминание']].map(([id,label])=>`<option value="${id}" ${selected===id?'selected':''}>${esc(label)}</option>`).join('');
 }
 
 const NAMES = { wa: 'WhatsApp', tg: 'Telegram', max: 'MAX', vk: 'VK' };
@@ -39,7 +40,8 @@ function announce(list) {
     if (seenNews.has(key)) continue;
     seenNews.add(key);
     const head = n.kind === 'no' ? `Отказ: «${n.name}»` : n.kind === 'yes' ? `Ответили с интересом: «${n.name}»` : `Ответили: «${n.name}»`;
-    toast(`${head}${n.ch ? ` (${NAMES[n.ch] || n.ch})` : ''}${n.text ? `: ${n.text.slice(0, 120)}` : ''}`, n.kind === 'no' ? '' : 'ok');
+    // кнопка ведёт сразу к переписке и черновику ответа (drawer.js сам импортирует этот файл, поэтому грузим по нажатию)
+    toastAction(`${head}${n.ch ? ` (${NAMES[n.ch] || n.ch})` : ''}${n.text ? `: ${n.text.slice(0, 120)}` : ''}`, 'Открыть ответ', async () => (await import('./drawer.js')).openDrawer(n.id, 'msg'), 15000);
     try {
       if ('Notification' in window && Notification.permission === 'granted') new Notification(head, { body: (n.text || '').slice(0, 200) });
     } catch {}
@@ -180,10 +182,19 @@ async function runTest(body, onStep, alive = () => true) {
   }
   return Object.entries(ost.test.results);
 }
+// Что будет при «По очереди»: сколько заведений получит каждый текст и кто в сравнение не попадёт
+function rotateHint(p) {
+  if (runOpts.variant !== ROTATE || !p.go.length) return '';
+  const n = {};
+  for (const x of p.go) if (x.variant) n[x.variant] = (n[x.variant] || 0) + 1;
+  const rest = p.go.filter((x) => !x.variant && !x.followup).length;
+  const parts = Object.entries(n).map(([k, v]) => `${VARIANT_LABEL[k]} ${v}`).join(', ');
+  return `<p class="hint">${parts ? `Тексты разойдутся поровну между похожими заведениями: ${esc(parts)}. Итог в «Статистике», уверенно сравнивать можно от ${ENOUGH} отправок на каждый текст.` : 'Сравнивать пока не на ком.'}${rest ? ` Ещё ${rest} получат текст по карточке и в сравнение не войдут: у них нет демо-сайта или видимой проблемы, подойдёт не каждый текст.` : ''}</p>`;
+}
 export async function bulkSend(ids) {
   await refreshOutreach();
   const saved=ost?.settings?.variant || '';
-  runOpts.variant=saved==='followup' || variantsFor(state.settings || {}).some(x=>x.id===saved) ? saved : '';
+  runOpts.variant=saved==='followup' || saved===ROTATE || variantsFor(state.settings || {}).some(x=>x.id===saved) ? saved : '';
   const { show, close } = await import('./modals.js');
   let revision=0, tested = false, warn = [];
   const draw = async (r) => {
@@ -199,7 +210,7 @@ export async function bulkSend(ids) {
     $('.m-body', r).innerHTML = `
 ${warn.length ? `<div class="m-text warn" role="alert"><b>Проверка нашла проблему, рассылка не запущена.</b><ul class="small">${warn.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p class="small">Ниже план уже без этих мессенджеров. Можно запустить так или сначала исправить.</p></div>` : ''}
 <div class="field m-text"><label for="queue-variant">Текст сообщения</label><select class="sel" id="queue-variant">${draftOptions(runOpts.variant)}</select>
-<p class="hint">Тем, кому пора напомнить, останется напоминание. Предпросмотр ничего не отправляет.</p></div>
+${rotateHint(p)}<p class="hint">Тем, кому пора напомнить, останется напоминание. Предпросмотр ничего не отправляет.</p></div>
 ${p.go.length ? '<details class="m-text" id="queue-preview"><summary>Предпросмотр шаблона для первой карточки</summary><p class="small" style="white-space:pre-wrap;overflow-wrap:anywhere" data-preview></p></details>' : ''}
 <label class="tog m-text"><input type="checkbox" data-ro="demo" ${runOpts.demo ? 'checked' : ''}><span class="sw"></span>Сделать демо-сайт тем, у кого его нет${p.needDemo ? ` (${p.needDemo})` : ''}: стиль подберётся под заведение сам${p.ai ? ', тексты напишет нейросеть' : ''}${p.vercel ? ', сайт сразу выложу на Vercel' : ''}</label>
 <label class="tog m-text"><input type="checkbox" data-ro="check" ${runOpts.check ? 'checked' : ''}><span class="sw"></span>Найти мессенджеры по номеру, если ещё не искали</label>
@@ -210,7 +221,7 @@ ${p.go.length ? `<p class="sec m-text">Напишу ${p.go.length} ${plural(p.go
 ${Object.entries(p.guard || {}).map(([k, g]) => `<p class="small m-text warn">${NAMES[k]}: ${esc(g.why)}. Берегу аккаунт: ${g.level === 'pause' ? 'сейчас туда не пишу' : 'пишу туда вдвое реже'} до ${new Date(g.until).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}.</p>`).join('')}
 ${!p.prioLogged ? `<p class="small m-text warn">Приоритетный мессенджер ${NAMES[p.prioWanted]} не подключён (нет отметки входа), поэтому пишу в следующий. Войдите в ${NAMES[p.prioWanted]}: Настройки → «Мессенджеры и автоотправка».</p>` : ''}
 ${p.go.length && p.prioHit < p.go.length ? `<p class="small m-text">Приоритет ${NAMES[p.prio]}: туда уйдёт ${p.prioHit} из ${p.go.length}.${p.prioCheck ? ` Ещё у ${p.prioCheck} ${NAMES[p.prio]} по номеру не искали: перед отправкой поищу, найдётся — напишу туда.` : ''} У остальных ${NAMES[p.prio]} не найден, им пишу в запасной.</p>` : ''}
-<p class="muted small m-text">Пауза между сообщениями ${dur(p.gapMin)}–${dur(p.gapMax)}, ${p.breakEvery ? `каждые ${p.breakEvery} сообщ. перерыв ${mins(p.breakMin, p.breakMax)}` : 'без длинных перерывов'}, только с ${p.from}:00 до ${p.to}:00. Кто ответил, отмечу сам («Ответили» или «Отказ») и сообщу.</p>` : '<p class="sec m-text">Писать некому.</p>'}
+<p class="muted small m-text">Пауза между сообщениями ${dur(p.gapMin)}–${dur(p.gapMax)}, ${p.breakEvery ? `каждые ${p.breakEvery} сообщ. перерыв ${mins(p.breakMin, p.breakMax)}` : 'без длинных перерывов'}, только с ${p.from}:00 до ${p.to}:00. Кто ответил, отмечу сам («Ответили» или «Отказали») и сообщу.</p>` : '<p class="sec m-text">Писать некому.</p>'}
 ${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.length}</summary><ul class="small">${Object.entries(groups).map(([why, names]) => `<li><b>${esc(why)}</b>: ${esc(names.slice(0, 6).join(', '))}${names.length > 6 ? ` и ещё ${names.length - 6}` : ''}</li>`).join('')}</ul></details>` : ''}
 <p class="muted small m-text">Холодные рассылки мессенджеры замечают: при жалобах на спам номер могут ограничить. Держите лимиты небольшими. Остановить можно в любой момент.</p>
 <div class="row m-actions"><button class="btn" data-close>Отмена</button>${p.go.length ? `<button class="btn pri" id="m-ok">${icon('send', 16)}Запустить</button>` : ''}</div>`;
@@ -244,7 +255,7 @@ ${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.leng
       if (!details.open || details.dataset.loading==='1') return;
       details.dataset.loading='1';
       const box=$('[data-preview]',details); box.textContent='Готовлю предпросмотр…';
-      try {const id=encodeURIComponent(p.go[0].id); const v=await api('/api/leads/'+id+'/queue-draft-preview?variant='+encodeURIComponent(runOpts.variant)); if(box.isConnected) box.textContent=(VARIANT_LABEL[v.variant] || '')+' · '+p.go[0].name+'\n\n'+v.text; } catch(e){box.textContent=e.message;delete details.dataset.loading;}
+      try {const id=encodeURIComponent(p.go[0].id); const v=await api('/api/leads/'+id+'/queue-draft-preview?variant='+encodeURIComponent(runOpts.variant===ROTATE ? p.go[0].variant || '' : runOpts.variant)); if(box.isConnected) box.textContent=(VARIANT_LABEL[v.variant] || '')+' · '+p.go[0].name+'\n\n'+v.text; } catch(e){box.textContent=e.message;delete details.dataset.loading;}
     });
     r.querySelectorAll('[data-ro]').forEach((x) => x.addEventListener('change', () => { runOpts[x.dataset.ro] = x.checked; draw(r).catch((e) => toast(e.message, 'err')); }));
   };
@@ -356,7 +367,7 @@ ${Object.entries(ost.guard || {}).map(([k, g]) => `<p class="hint"><span class="
 <p class="hint">${c.breakEvery ? `Сейчас каждые ${c.breakEvery} сообщ. перерыв ${mins(c.breakMin, c.breakMax)}, он добавляется к обычной паузе.` : 'Сейчас без длинных перерывов, только обычная пауза.'} 0 сообщений выключает перерыв. С перерывами рассылка меньше похожа на спам.</p>
 <div class="row2"><div class="field"><label for="oa-from">Писать с, часов</label><input class="inp mono" id="oa-from" type="number" min="0" max="23" value="${c.from}"></div><div class="field"><label for="oa-to">до, часов</label><input class="inp mono" id="oa-to" type="number" min="1" max="24" value="${c.to}"></div></div>
 <label class="tog"><input type="checkbox" data-oc-set="show" ${c.show ? 'checked' : ''}><span class="sw"></span>Показывать окно браузера во время отправки</label>
-<label class="tog"><input type="checkbox" data-oc-set="watch" ${c.watch ? 'checked' : ''}><span class="sw"></span>Следить за ответами: открывать переписки с теми, кому писали, и отмечать «Ответили» или «Отказ» (с уведомлением)</label>
+<label class="tog"><input type="checkbox" data-oc-set="watch" ${c.watch ? 'checked' : ''}><span class="sw"></span>Следить за ответами: открывать переписки с теми, кому писали, и отмечать «Ответили» или «Отказали» (с уведомлением)</label>
 <p class="hint">При каждом запуске программы проверяю всех, кто ещё не ответил. Дальше каждую переписку смотрю не чаще раза в ${c.watchEvery} мин, ${c.watchDays} ${plural(c.watchDays, 'день', 'дня', 'дней')} после последнего сообщения. ${ost.watch?.lastRun ? `Последняя проверка ${new Date(ost.watch.lastRun).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}, ждут ответа ${ost.watch.waiting}.` : ''} <button class="btn sm ghost" data-oc="watch-now" ${ost.watch?.running ? 'disabled' : ''}>${ost.watch?.running ? 'Проверяю…' : 'Проверить ответы сейчас'}</button></p>
 <label class="tog"><input type="checkbox" data-oc-set="maxFolder" ${c.maxFolder ? 'checked' : ''}><span class="sw"></span>В MAX складывать всех, кому написала программа, в папку «Лиды» (создам сама)</label>
 <p class="hint">Сегодня отправлено ${c.sentLog.n} из ${c.daily}, проверено номеров ${c.checkLog.n}. Порядок: ${esc(order)}${c.mode === 'all' ? ', во все сразу' : ''}. Запуск: выделите заведения в списке и нажмите «Авторассылка». Что-то пошло не так: снимки экрана лежат в папке data\\msgr-debug.</p>

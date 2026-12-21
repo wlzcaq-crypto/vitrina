@@ -80,3 +80,12 @@ test('нет связи с ботом: ждём двое суток сверх �
   const b = rig([old('a')], { busy: () => true }); await b.go(now); await b.go(now + 9 * DAY); assert.deepEqual(b.log.removed, []);
   const w = rig([old('a')]); await w.e.sweep(now); await w.e.sweep(now + 60e3 + DAY - DAY); assert.deepEqual(w.log.removed, []);
 });
+
+test('автоотправка: без подтверждённой доставки не снимаем', () => {
+  const touches = [{ at: ago(20), auto: true, ch: 'tg' }, { at: ago(10), auto: true, ch: 'tg' }];
+  const c = (x) => dueIn({ touches, replyCheck: { at: ago(0), ch: 'tg', status: 'ok', mine: true, ...x } });
+  assert.equal(c({}), -7);
+  for (const x of [{ mine: false }, { mine: undefined }, { status: 'error' }, { lost: true }, { at: ago(11) }, { ch: 'max' }]) assert.equal(c(x), null);
+  assert.equal(dueIn({ touches }), null);
+  assert.equal(dueIn({ ...sent(20, 10), lost: { at: ago(1), ch: 'tg' } }), null);
+});
