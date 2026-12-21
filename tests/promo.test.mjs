@@ -63,7 +63,7 @@ test('низкую оценку не показываем, цена только
 test('список «Что в ролике» и текст к видео', () => {
   const p = promoPlan(L(), {}, { now });
   const site = (r) => promoLines(p, r).find(([k]) => k === 'Новый сайт')[1];
-  assert.doesNotMatch(site({ marks: ['hero', 'services'] }), /заявка/);
-  assert.match(site({ marks: ['hero', 'booking'], order: true }), /записывается сам.*заявка/);
+  assert.doesNotMatch(site({ marks: ['hero', 'services'] }), /заявка/i);
+  assert.match(site({ marks: ['hero', 'booking'], order: true }), /записывается сам.*Заявка придёт в удобный вам мессенджер/);
   assert.match(promoMessage(L(), 31.4, p), /«Усач» короткое видео, 31 секунда/);
 });
