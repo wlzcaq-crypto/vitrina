@@ -245,8 +245,15 @@ button.phone-copy:focus-visible { outline: 2px solid currentColor; outline-offse
 .outreach-bar>.ic{color:var(--accent)}
 .outreach-bar .grow{min-width:0}
 .outreach-bar .small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tc-reply { margin: 6px 0 8px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--good) 12%, transparent); font-size: 13px; line-height: 1.4; }
-.tc-reply.no { background: color-mix(in srgb, var(--t3) 14%, transparent); }
-.tc-reply div { margin-top: 4px; white-space: pre-wrap; }
 /* плашка авторассылки не закрывает панель выделения внизу */
 body:has(.selbar) .outreach-bar { bottom: 112px; }
+/* ───────── ответ клиенту: переписка и черновик (public/js/reply.js) ───────── */
+.rp-talk { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; line-height: 18px; }
+.rp-talk li { justify-self: start; max-width: 85%; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--good) 12%, transparent); }
+.rp-talk li.out { justify-self: end; background: color-mix(in srgb, var(--t3) 16%, transparent); }
+.rp-talk b { display: block; font-weight: 500; color: var(--t3); }
+.rp-talk span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rp .msg-ta { min-height: 96px; }
+.rp-again { display: flex; gap: 8px; align-items: flex-start; }
+.rp-again .txt { flex: 1; min-width: 0; min-height: 36px; padding: 7px 12px; }
+.rp-again .btn { flex: none; }
