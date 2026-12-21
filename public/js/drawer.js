@@ -29,6 +29,7 @@ import { confirmModal } from './modals.js';
 let tabAnim = false;
 let id = null, tab = 'overview', variant = 'demo', msg = {}, busy2 = false;
 let busy3 = ''; // что сейчас готовится: 'audit' | 'shot' | 'doc' | 'publish'
+const packing = new Set(); // чьи карточки сейчас выгружаются
 const audits = {}; // id лида -> адрес PDF аудита
 const DAY = 864e5;
 const fmtDate = (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
@@ -290,6 +291,8 @@ ${c.website ? vulnsBlock(l) : ''}
 ${photos.length ? `<div class="photos">${photos.slice(0, 8).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
 ${goods.length ? `<ul class="goods">${goods.slice(0, 8).map((g) => `<li><span>${esc(g.name)}</span><span class="mono">${esc(g.price || '')}</span></li>`).join('')}${goods.length > 8 ? `<li class="muted">и ещё ${goods.length - 8}</li>` : ''}</ul>` : `<p class="muted small">Демо-сайт покажет реальные услуги и цены, если подтянуть их с карт.</p>`}</div>
 
+${packBlock(l)}
+
 <div class="sect"><h3>О заведении</h3><dl class="kv">
 ${l.address ? `<dt>Адрес</dt><dd>${esc(l.address)}</dd>` : ''}
 ${l.hours ? `<dt>Часы</dt><dd>${esc(l.hours)}</dd>` : ''}
@@ -302,6 +305,14 @@ ${(l.features || []).length ? `<dt>Особенности</dt><dd>${esc(l.featur
 <div class="sect"><h3>Доводы для сообщения</h3>${insightsBlock(l)}</div>
 <div class="sect"><h3>Демо-сайт</h3>${demoBlock(l)}</div>
 <div class="sect"><h3>Заметки</h3><textarea class="txt" id="dr-notes" placeholder="О чём договорились, когда написать снова">${esc(l.notes || '')}</textarea></div>`;
+}
+
+// Всё о заведении одним архивом: для настоящего сайта, который делается отдельно от демо
+function packBlock(l) {
+  const on = packing.has(l.id);
+  return `<div class="sect"><h3>Карточка для сайта</h3><div class="box"><p class="sec small">Всё о заведении одним архивом: все фото с карт, весь прайс, контакты, часы, описание и отзывы. Отдайте его нейросети или тому, кто делает сайт, цены и фото уже внутри.</p>
+<div class="row"><button class="btn" data-act="pack" ${on ? 'disabled' : ''}>${icon(on ? 'refresh' : 'download', 14)}${on ? 'Выгружаю, до пары минут…' : l.packAt ? 'Выгрузить заново' : 'Выгрузить карточку'}</button>${l.packAt && !on ? '<button class="btn ghost" data-act="ord-folder">Открыть папку</button>' : ''}</div>
+${l.packAt && !on ? `<p class="muted small">Выгружено ${fmtDate(l.packAt)}. <a class="link" href="/api/leads/${l.id}/pack/file" download>Скачать архив</a></p>` : ''}</div></div>`;
 }
 
 // Уязвимости и ошибки сайта простым языком (public/js/vulns.js): что это, чем грозит, как сказать владельцу
@@ -561,6 +572,24 @@ async function onClick(e) {
         busy3 = ''; audits[id] = out.url; upsert(out.lead);
         if (!out.shots.includes('desktop') || !out.shots.includes('mobile')) toast('Аудит создан, часть снимков сайта недоступна', 'err');
         window.open(out.url, '_blank');
+        return;
+      }
+      case 'pack': {
+        const lid = id; // пока идёт выгрузка, могут открыть другую карточку
+        if (packing.has(lid)) return;
+        packing.add(lid); render();
+        toast('Открываю карты и собираю фото и цены');
+        try {
+          const out = await api(`/api/leads/${lid}/pack`, { body: {} });
+          packing.delete(lid);
+          upsert(out.lead);
+          toast(`«${l.name}»: ${out.photos} фото, ${out.goods} ${plural(out.goods, 'услуга', 'услуги', 'услуг')} с ценами в архиве`);
+          if (out.lost) toast(`Не скачалось фото: ${out.lost}. Ссылки на них есть в архиве`, 'err');
+          if (out.note) toast(out.note, 'err');
+          await api(`/api/leads/${lid}/order/reveal`, { body: {} });
+        } finally {
+          if (packing.delete(lid) && id === lid) render();
+        }
         return;
       }
       case 'shot': {
