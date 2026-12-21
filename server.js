@@ -22,6 +22,7 @@ import { normVariant } from './public/js/pitch.js';
 import { cleanPay } from './public/js/pay.js';
 import { auditHtml } from './lib/docs.js';
 import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
+import { leadOps } from './lib/cloud/ops.js';
 import { composeDemo } from './lib/demo-compose.js';
 import { buildPack, packName } from './lib/leadpack.js';
 import { newOrder, orderDir, removeOrderDir } from './lib/order.js';
@@ -33,7 +34,7 @@ const priceCardHtml = (p, s) => priceCardHtml0(p, s, priceFonts());
 const pricePdfHtml = (p, s) => pricePdfHtml0(p, s, priceFonts());
 import { buildXlsx } from './lib/xlsx.js';
 import { parseLeadTable } from './lib/import-table.js';
-import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop } from './lib/hub.js';
+import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop, refreshHubKeys } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
 import { wantOffer } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
@@ -141,6 +142,7 @@ function publicSettings() {
     vercelToken: '',
     tgToken: '',
     hubSecret: '',
+    hubKeysHash: '',
     has: { dgisKey: !!s.dgisKey, ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, !!s[k]])), ai: hasAi(s), vercelToken: !!s.vercelToken, tgToken: !!s.tgToken, hub: !!(s.hubUrl && s.hubSecret) },
     masked: { dgisKey: mask(s.dgisKey), ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, mask(s[k])])), vercelToken: mask(s.vercelToken), tgToken: mask(s.tgToken) },
     ai: { ...(({ key, ...c }) => c)(aiConfig(s)), providers: AI_PROVIDERS.map(({ id, name, keyField, format, url, model, keyUrl, ph }) => ({ id, name, keyField, format, url, model, keyUrl, ph })) },
@@ -461,7 +463,7 @@ async function makeDoc(id, b) {
   }
   if (b.kind === 'contract') store.patchLead(id, { deal: { ...fresh.deal, contractPdf: pdf } });
   else if (inv) store.patchLead(id, { deal: { ...fresh.deal, invoices: (fresh.deal.invoices || []).map((x) => (x.no === inv.no ? { ...x, pdf } : x)) } });
-  return { url: `/demo/_docs/${file}.${pdf ? 'pdf' : 'html'}`, html: `/demo/_docs/${file}.html`, pdf, folder };
+  return { name: nice, url: `/demo/_docs/${file}.${pdf ? 'pdf' : 'html'}`, html: `/demo/_docs/${file}.html`, pdf, folder };
 }
 
 function removeSiteDir(lead) {
@@ -1329,11 +1331,12 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
+    if ('cloudKeys' in patch) patch.cloudKeys = patch.cloudKeys !== false;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
     if ('discordRpc' in patch) patch.discordRpc = !!patch.discordRpc;
@@ -1347,6 +1350,7 @@ async function api(req, res, url) {
     if ('browser' in patch && !['auto', 'edge', 'chrome'].includes(patch.browser)) delete patch.browser;
     store.updateSettings(patch);
     if ('browser' in patch) applyBrowserPref();
+    if (['vercelToken', 'cloudKeys', 'aiProvider', 'aiModels', 'aiUrl', 'aiFormat', ...AI_KEY_FIELDS].some((k) => k in patch)) refreshHubKeys();
     if (patch.vercelToken) scheduleVercelTrash(1000);
     if (['discordRpc', 'discordStats', 'discordAppId'].some((k) => k in patch)) refreshDiscord();
     if (patch.tgToken || (Array.isArray(b.clear) && b.clear.includes('tgToken'))) {
@@ -1752,6 +1756,26 @@ async function api(req, res, url) {
     if (sub === 'touch' && m === 'DELETE') {
       const touches = (lead.touches || []).slice(0, -1);
       return json(res, 200, withDemoInfo(store.patchLead(id, { touches, sentVariant: touches[0]?.variant || '' })));
+    }
+
+    // Правки из бота операциями (lib/cloud/ops.js): { ops, at }. Что в программе успели поменять после, не перетираем
+    if (sub === 'ops' && m === 'POST') {
+      const b = await readBody(req);
+      const at = pastTime(b.at);
+      const r = leadOps(lead, Array.isArray(b.ops) ? b.ops.slice(0, 50) : [], at);
+      const patch = r.patch;
+      if (patch.deal) patch.deal = cleanDeal(patch.deal, lead.deal);
+      if (patch.contacts) {
+        patch.contacts = sanitizeContacts(patch.contacts);
+        const src = manualSource(lead, sanitizeContacts(lead.contacts), patch.contacts);
+        if (src) patch.contactSrc = src;
+      }
+      if (patch.demo) {
+        const { slug } = writeSiteFiles({ ...lead, demo: patch.demo }, patch.demo.config);
+        for (const name of ['phone.png', 'phone.html', 'shot-phone.jpg', 'shot-desktop.jpg']) fs.rmSync(path.join(store.SITES_DIR, slug, name), { force: true });
+        if (patch.demo.publishedUrl) registerSite(slug, lead.name);
+      }
+      return json(res, 200, { lead: withDemoInfo(Object.keys(patch).length ? store.patchLead(id, patch) : lead), skipped: r.skipped.map((x) => ({ why: x.why })) });
     }
 
     // Экран «Сегодня»: ответил, написал, позвонил, отложил, вернуть (lib/duty.js)

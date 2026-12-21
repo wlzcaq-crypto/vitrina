@@ -12,6 +12,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as esbuild from 'esbuild';
 import { syncVersion } from './version.mjs';
+import { sources } from '../lib/cloud-files.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(ROOT, 'build', 'out');
@@ -66,6 +67,8 @@ function walk(dir) {
 }
 const assets = {};
 for (const dir of ['public', 'lib/sitegen']) for (const f of walk(path.join(ROOT, dir))) assets[rel(f)] = f;
+// модули бота, которые программа выкладывает в ваш Vercel (lib/hub.js)
+for (const f of sources((x) => fs.readFileSync(path.join(ROOT, x), 'utf8')).keys()) assets[f] = path.join(ROOT, f);
 console.log(`Встроенных файлов: ${Object.keys(assets).length}`);
 
 // 3. SEA
