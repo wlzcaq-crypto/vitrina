@@ -173,6 +173,7 @@ async function aiAction(act, btn) {
   if (act === 'ai-models') {
     out.className = 'res'; out.textContent = 'Спрашиваю список моделей…';
     const r = await api('/api/ai/models', { body: f });
+    if (!out.isConnected || out !== $('#ai-res', root) || f.provider !== $('#aiProvider', root)?.value) return;
     if (!r.ok) { out.className = 'res err'; out.textContent = 'Список не получен: ' + r.message + '. Название модели можно вписать вручную.'; return; }
     aiModels = r.models;
     out.className = 'res ' + (r.models.length ? 'ok' : 'err');
@@ -367,12 +368,17 @@ async function loadBlacklist() {
   }
 }
 
+let latestSettingsRefresh = 0;
 async function refresh() {
+  const view = root, seq = ++latestSettingsRefresh;
   const s = await api('/api/state');
+  if (seq !== latestSettingsRefresh) return;
   state.settings = s.settings;
   state.leads = new Map(s.leads.map(l => [l.id, l]));
   emit('leads');
   emit('settings');
+  // Refresh shared settings after saving, but never replace the user's new screen.
+  if (view !== root || !view.isConnected) return;
   const y = $('.settings', root)?.scrollTop || 0;
   root.replaceWith(root.cloneNode(false));
   const fresh = $('#main-view');
