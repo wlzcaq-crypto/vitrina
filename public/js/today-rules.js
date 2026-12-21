@@ -62,7 +62,7 @@ function inquiry(l, { now }) {
   const f = q.f || {};
   const quote = q.text || Object.values(f).filter(Boolean).join(', ');
   return { rule: 'inquiry', kind: 'reply', at: q.at, quote, hot: true,
-    why: `Оставили заявку на демо-сайте ${whenText(q.at, now)}${l.touches?.length ? '' : '. Вы этому заведению ещё не писали, проверьте, не ваша ли это проба'}` };
+    why: `${q.want ? 'Нажали «Хочу такой сайт»' : 'Оставили заявку на демо-сайте'} ${whenText(q.at, now)}${l.touches?.length ? '' : '. Вы этому заведению ещё не писали, проверьте, не ваша ли это проба'}` };
 }
 
 function replied(l, { now }) {

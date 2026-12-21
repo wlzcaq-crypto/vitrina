@@ -1,0 +1,22 @@
+/* Настройки: слева разделы и поиск, справа карточки выбранного раздела (public/js/settings.js) */
+.set-wrap{flex:1;min-height:0;display:grid;grid-template-columns:272px minmax(0,1fr)}
+.set-nav{min-height:0;overflow:auto;padding:24px 0 24px 24px;display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-content:start}
+.set-nav .srch{min-width:0}
+.set-nav .srch .inp{height:36px}
+.set-nav [type=search]::-webkit-search-cancel-button{filter:grayscale(1) brightness(1.6);cursor:pointer}
+.set-tabs{display:grid;gap:4px}
+.set-tabs .nav-i{width:100%;text-align:left;white-space:nowrap}
+.set-saved{color:var(--good)}
+.set-sec:not([hidden])~.set-sec:not([hidden]){margin-top:32px}
+.set-sec-h{margin-bottom:16px}
+.set-sec-h h2{font:500 18px/24px var(--sans)}
+.set-sec-h p{color:var(--t3);font-size:13px;line-height:20px}
+.set-card .hit{outline:1px solid rgba(232,163,61,.55);outline-offset:6px;border-radius:6px}
+@media (max-width:1000px){
+  .set-wrap{display:flex;flex-direction:column}
+  .set-nav{flex:none;padding:16px 16px 0;gap:12px}
+  .set-tabs{display:flex;flex-wrap:wrap}
+  .set-tabs .nav-i{width:auto;height:32px;padding:0 10px;font-size:13px}
+  .set-tabs .nav-i.on::before{display:none}
+  .set-tabs .nav-i .ic{display:none}
+}

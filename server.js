@@ -32,6 +32,7 @@ import { buildXlsx } from './lib/xlsx.js';
 import { parseLeadTable } from './lib/import-table.js';
 import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
+import { wantOffer } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
@@ -1047,7 +1048,7 @@ async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
           // выбор нейросети берём, только если он среди лучших вариантов автоподбора:
           // так она уточняет характер, но не ставит кафе чужой шаблон или случайную палитру
           const top = designOptions(decorate(lead), priceLevel(lead.goods, lead.kind), { limit: 4, mood: cfg.theme.mood });
-          const okLayout = new Set([cfg.theme.layout, templateFor(cfg.kind).id]);
+          const okLayout = new Set([cfg.theme.layout, ...(cfg.theme.layout === 'showroom' ? [] : [templateFor(cfg.kind).id])]);
           if (d.palette && top.some((o) => o.palette === d.palette)) {
             cfg.theme.palette = d.palette;
             if (d.font) cfg.theme.font = d.font;
@@ -1079,7 +1080,7 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
   let publishError = '';
   if (s.vercelToken && publish) {
     try {
-      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug)), 45000);
+      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug, wantOffer(lead, s, config))), 45000);
       upd = store.patchLead(lead.id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : upd.demo.publicLink ? { publicLink: null } : {}) } });
       await registerSite(slug, lead.name);
     } catch (e) {
@@ -1106,7 +1107,7 @@ async function recordVideos(lead, modes = ['phone', 'desktop']) {
       videoState.mode = mode;
       videoState.p = 0;
       const r = await withTimeout(
-        pr.scrollVideo(selfUrl(`/demo/${slug}/`), { muxerSrc, device: mode, onProgress: (p) => (videoState.p = p) }),
+        pr.scrollVideo(selfUrl(`/demo/${slug}/?clean`), { muxerSrc, device: mode, onProgress: (p) => (videoState.p = p) }),
         900000,
         'Видео записывалось слишком долго',
       );
@@ -1284,6 +1285,7 @@ async function api(req, res, url) {
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
+    if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
@@ -1881,12 +1883,12 @@ async function api(req, res, url) {
       }
       if (act === 'publish' && m === 'POST') {
         const s = store.settings();
-        if (!s.vercelToken) return json(res, 400, { error: 'Нужен токен Vercel: Настройки, Публикация' });
+        if (!s.vercelToken) return json(res, 400, { error: 'Нужен токен Vercel: Настройки, «Демо-сайты»' });
         if (!lead.demo?.config) return json(res, 400, { error: 'Сначала сохраните демо' });
         const { slug, html } = writeSiteFiles(lead, lead.demo.config);
         try {
           const publisher = url.searchParams.get('verifyPublic') === '1' ? publishPublicDemo : publishToVercel;
-          const r = await publisher(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug));
+          const r = await publisher(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug, wantOffer(lead, s)));
           const upd = store.patchLead(id, { demo: { ...lead.demo, slug, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : lead.demo.publicLink ? { publicLink: null } : {}) } });
           await registerSite(slug, lead.name);
           return json(res, 200, { lead: withDemoInfo(upd), url: r.url });
@@ -1922,7 +1924,7 @@ async function api(req, res, url) {
         if (!lead.demo?.slug) return json(res, 400, { error: 'Сначала сохраните демо' });
         const slug = lead.demo.slug;
         const dir = path.join(store.SITES_DIR, slug);
-        fs.writeFileSync(path.join(dir, 'phone.html'), phoneCardHtml(`/demo/${slug}/`, lead.name));
+        fs.writeFileSync(path.join(dir, 'phone.html'), phoneCardHtml(`/demo/${slug}/?clean`, lead.name));
         const pr = await printer();
         const png = await pr.screenshot(selfUrl(`/demo/${slug}/phone.html`), { width: 560, height: 980, scale: 2 });
         const current = store.getLead(id);
