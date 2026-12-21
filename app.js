@@ -5,6 +5,7 @@
 // 3. Закрыли окно: сервер останавливается, браузер для карт закрывается.
 // Журнал: data/vitrina.log (в exe без консоли это единственный вывод).
 // Ключи: --no-window (только сервер, как start.bat), --port=N,
+//        --voice-worker (служебный: процесс распознавания речи, его запускает сам сервер),
 //        --sidecar (сервер внутри программы на Tauri: без окна, адрес печатается строкой
 //        «VITRINA_READY <адрес>», а когда программа закрывается и stdin обрывается, сервер выключается сам).
 import fs from 'node:fs';
@@ -13,6 +14,7 @@ import net from 'node:net';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { DATA_DIR, IS_EXE, IS_PACKAGED } from './lib/paths.js';
 import { migrateData } from './lib/migrate.js';
+import { runVoiceWorker } from './lib/voice-worker.js';
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
@@ -258,4 +260,6 @@ async function main() {
   }
 }
 
-main();
+// та же программа, запущенная вторым процессом для распознавания речи (lib/voicelocal.js)
+if (flag('voice-worker')) runVoiceWorker();
+else main();
