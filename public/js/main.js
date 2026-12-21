@@ -11,16 +11,18 @@ import { initBulkDemo } from './bulkdemo.js';
 import { initUpdate } from './update.js';
 import { initAssistant } from './assistant.js';
 import { initOutreach } from './outreach.js';
+import { initCare, ordersCount } from './order.js';
 const closeBuilder = () => import('./builder.js').then((m) => m.closeBuilder()).catch(() => {});
 
-const ROUTES = { search: 'Поиск', crm: 'Воронка', stats: 'Статистика', phone: 'Сайты на телефоне', settings: 'Настройки' };
-const HINTS = { search: 'Найти заведения без сайта', crm: 'Статусы, демо и переписка', stats: 'Что продаёт лучше: ниши, тексты, деньги', phone: 'Как сайты заведений работают на телефоне: проблемы по всем', settings: 'Источник, ключи, реквизиты' };
+const ROUTES = { search: 'Поиск', crm: 'Воронка', orders: 'Заказы', stats: 'Статистика', phone: 'Сайты на телефоне', settings: 'Настройки' };
+const HINTS = { search: 'Найти заведения без сайта', crm: 'Статусы, демо и переписка', orders: 'Путь от согласия до оплаты и клиенты на обслуживании', stats: 'Что продаёт лучше: ниши, тексты, деньги', phone: 'Как сайты заведений работают на телефоне: проблемы по всем', settings: 'Источник, ключи, реквизиты' };
 
 function shell() {
   $('#app').innerHTML = `<div class="app"><aside class="side">
 <div class="brand"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#232325"/><path d="M6 10h20v4H6z" fill="#e8a33d"/><rect x="7" y="16" width="18" height="9" fill="none" stroke="#ededed" stroke-width="2"/></svg><span>Витрина</span></div>
 <a class="nav-i" href="#/search" data-r="search" title="${HINTS.search}">${icon('search', 18)}<span>Поиск</span></a>
 <a class="nav-i" href="#/crm" data-r="crm" title="${HINTS.crm}">${icon('board', 18)}<span>Воронка</span><span class="n" id="n-all"></span></a>
+<a class="nav-i" href="#/orders" data-r="orders" title="${HINTS.orders}">${icon('wallet', 18)}<span>Заказы</span><span class="n" id="n-orders"></span></a>
 <a class="nav-i" href="#/stats" data-r="stats" title="${HINTS.stats}">${icon('chart', 18)}<span>Статистика</span></a>
 <a class="nav-i" href="#/phone" data-r="phone" title="${HINTS.phone}">${icon('phoneui', 18)}<span>Сайты на телефоне</span></a>
 <a class="nav-i due-i" href="#/crm?due=1" data-r="due" title="Не ответили на сообщение: пора написать ещё раз" hidden>${icon('bell', 18)}<span>Напомнить</span><span class="n" id="n-due"></span></a>
@@ -46,6 +48,13 @@ function counts() {
     di.hidden = !due;
     setNum($('#n-due'), due);
   }
+  const no = $('#n-orders');
+  if (no) {
+    const o = ordersCount();
+    setNum(no, o.urgent || o.total || '');
+    no.classList.toggle('hot', !!o.urgent);
+    no.title = o.urgent ? 'Требуют внимания' : 'Заказы и клиенты на обслуживании';
+  }
   const s = state.settings;
   const foot = $('#side-foot');
   const prov = providerInfo(s.provider || 'yandex');
@@ -68,6 +77,7 @@ function route() {
   document.querySelectorAll('.fun').forEach((a) => a.classList.toggle('on', r === 'crm' && a.dataset.s === params.get('status')));
   if (r === 'search') mountSearch(fresh);
   else if (r === 'crm') mountCrm(fresh, { status: params.get('status') || '', due: params.get('due') === '1' });
+  else if (r === 'orders') import('./orders.js').then((m) => m.mountOrders(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Заказы не загрузились</h2><p>${esc(e.message)}</p></div>`));
   else if (r === 'stats') import('./stats.js').then((m) => m.mountStats(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Статистика не загрузилась</h2><p>${esc(e.message)}</p></div>`));
   else if (r === 'phone') import('./sitecheck.js').then((m) => m.mountProblems(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Страница не загрузилась</h2><p>${esc(e.message)}</p></div>`));
   else mountSettings(fresh);
@@ -93,6 +103,7 @@ function route() {
   initAssistant();
   initBulkDemo();
   initOutreach();
+  initCare();
   bindGlobalActions();
   on('lead', counts);
   on('leads', counts);

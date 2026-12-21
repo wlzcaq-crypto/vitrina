@@ -129,14 +129,6 @@ function todoText(step, st, now) {
 // ───────── обслуживание ─────────
 const paidMonths = (p, rate) => Math.max(1, Math.round(num(p.months)) || (rate ? Math.round(num(p.amount) / rate) : 1));
 
-/** Старый счёт поддержки: от первой оплаты, пока обслуживание не отмечено. */
-export function paidUntil(deal = {}) {
-  const rate = num(deal.support);
-  const pays = (deal.payments || []).filter((p) => p.kind === 'support' && num(p.amount) > 0);
-  if (!rate || !pays.length) return 0;
-  return addMonths(Math.min(...pays.map((p) => p.at)), pays.reduce((a, p) => a + paidMonths(p, rate), 0));
-}
-
 /** Обслуживание клиента. null: не отмечен. from: первая дата оплаты, since: с какого момента считаем оплаты. */
 export function careInfo(deal = {}, now = Date.now()) {
   const c = deal.care;

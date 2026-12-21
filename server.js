@@ -476,6 +476,7 @@ async function makeDoc(id, b) {
   write('html', html);
   let pdf = false, folder = false;
   try {
+    if (b.noPdf) throw new Error('браузер не запустился');
     const pr = await printer();
     write('pdf', await pr.pdf(selfUrl(`/demo/_docs/${file}.html`)));
     pdf = true;
@@ -1734,7 +1735,8 @@ async function api(req, res, url) {
         // пока оплаты нет, это «Ответили»; в «Сделку» переводит первая оплата
         store.patchLead(id, { deal, ...(['replied', 'deal'].includes(lead.status) ? {} : statusPatch(lead, 'replied')) });
         const files = [];
-        for (const kind of ['contract', 'invoice', 'materials']) files.push(await makeDoc(id, { kind, reuse: true }));
+        // браузер для PDF не запустился один раз: остальные файлы сразу делаем страницами, не ждём ещё дважды
+        for (const kind of ['contract', 'invoice', 'materials']) files.push(await makeDoc(id, { kind, reuse: true, noPdf: files.some((f) => !f.pdf) }));
         return json(res, 200, { lead: withDemoInfo(store.getLead(id)), pdf: files.every((f) => f.pdf), folder: files.every((f) => f.folder) });
       } finally {
         ordering.delete(id);
