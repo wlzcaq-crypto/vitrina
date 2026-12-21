@@ -435,14 +435,18 @@ ${text ? `<textarea class="txt obj-ta" id="obj-text">${esc(text)}</textarea><div
 }
 
 // История касаний и когда писать снова
+const CH_NAMES = { tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' };
+const replyBox = (cls, head, r) => `<div class="tc-reply ${cls}"><b>${head}${r.ch ? ` · ${CH_NAMES[r.ch] || ''}` : ''}</b> <span class="muted">${fmtDate(r.at)}</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.text)}</div></div>`;
 function touchesBlock(l) {
   const t = l.touches || [];
-  if (!t.length) return '';
+  const lost = l.lost ? `<p class="small warn">Сообщение в ${CH_NAMES[l.lost.ch] || 'мессенджер'} ${fmtDate(l.lost.at)} не нашлось в чате: он пуст. Скорее всего, оно не дошло, реже собеседник стёр переписку. Отметку «Отправлено» снял, можно написать снова.</p>` : '';
+  if (!t.length) return lost ? `<div class="sect"><div class="touches late">${lost}</div></div>` : '';
   const due = l.followupAt;
   const late = due && due <= Date.now();
   return `<div class="sect"><div class="touches ${late ? 'late' : ''}">
 <div class="tc-h">${icon('bell', 16)}<b>${due ? (late ? 'Пора написать ещё раз' : 'Следующее напоминание ' + dueText(due)) : l.status === 'sent' ? 'Напоминаний больше не будет' : 'Ответили, напоминания остановлены'}</b>${late && variant !== 'followup' ? `<button class="btn sm" data-act="variant" data-v="followup">Текст напоминания</button>` : ''}</div>
-${l.reply?.text ? `<div class="tc-reply ${l.reply.kind === 'no' ? 'no' : ''}"><b>${l.reply.kind === 'no' ? 'Отказ' : 'Ответ'}${l.reply.ch ? ` · ${({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[l.reply.ch] || ''}` : ''}</b> <span class="muted">${fmtDate(l.reply.at)}</span><div>${esc(l.reply.text)}</div></div>` : ''}
+${lost}${l.reply?.text ? replyBox(l.reply.kind === 'no' ? 'no' : '', l.reply.kind === 'no' ? 'Отказ' : 'Ответ', l.reply) : ''}
+${l.autoReply?.text && !l.reply?.text ? replyBox('auto', 'Ответил только автоответчик, жду человека', l.autoReply) : ''}
 <ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : 'Первое сообщение'}${x.ch ? ` <span class="muted small">· ${esc(String(x.ch).split('+').map((c) => ({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[c] || c).join(' + '))}${x.auto ? ', сам' : ''}</span>` : ''}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
 }
 
