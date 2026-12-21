@@ -185,6 +185,15 @@ video.ps-img { display: block; aspect-ratio: 390 / 844; object-fit: cover; backg
 .vids { display: flex; gap: 8px; align-items: center; flex: none; }
 .vids:empty { display: none; }
 video.ps-img.v-desk, .ps-img.rec.v-desk { width: 132px; aspect-ratio: 16 / 9; }
+.ps-img.v-promo, video.ps-img.v-promo { width: 132px; aspect-ratio: 9 / 16; }
+.phone-shot.promo { align-items: flex-start; }
+.promo-o { display: grid; gap: 6px; margin: 8px 0 10px; }
+.promo-o .chk { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.promo-l { margin-top: 10px; }
+.promo-l summary { cursor: pointer; }
+.promo-l dl { display: grid; gap: 2px; margin: 8px 0 0; }
+.promo-l dt { color: var(--t3); }
+.promo-l dd { margin: 0 0 6px; }
 .ps-img.rec i { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 12px var(--bad); animation: evpulse 1s var(--ease) infinite; }
 /* доводы: жалобы из отзывов и конкуренты рядом */
 .ins-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }

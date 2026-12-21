@@ -322,8 +322,24 @@ function demoBlock(l) {
 ${checkedUrl ? `<div class="link-line"><span>${esc(checkedUrl)}</span><button class="ibtn" data-act="copy-url" title="Копировать ссылку">${icon('copy', 14)}</button><a class="ibtn" href="${esc(checkedUrl)}#v-owner" target="_blank" rel="noopener" title="Открыть. Ваши открытия не считаются">${icon('ext', 14)}</a></div>${hubInfo(l)}` : `<div class="row"><button class="btn sm" data-act="publish" ${busy3 ? 'disabled' : ''} title="${state.settings.has.vercelToken ? 'Выложить на Vercel и получить ссылку' : 'Нужен бесплатный токен Vercel: Настройки, Публикация'}">${icon(busy3 === 'publish' ? 'refresh' : 'upload', 14)}${busy3 === 'publish' ? 'Публикую…' : l.demo.publishedUrl ? 'Опубликовать заново' : 'Опубликовать и получить ссылку'}</button></div>`}
 <div class="phone-shot">${l.demo.shotAt ? `<a href="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" target="_blank" rel="noopener" class="ps-img"><img src="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" alt="Демо на телефоне"></a>` : ''}
 <div class="ps-t"><b>Картинка для мессенджера</b><p class="muted small">Сайт на экране телефона. Отправьте её вместе со ссылкой: так сообщение заметнее.</p><div class="row"><button class="btn sm" data-act="shot" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'shot' ? 'refresh' : 'phoneui', 14)}${busy3 === 'shot' ? 'Снимаю…' : l.demo.shotAt ? 'Снять заново' : 'Сделать картинку'}</button>${l.demo.shotAt ? `<button class="btn sm" data-act="copy-shot">${icon('copy', 14)}Копировать</button>` : ''}</div></div></div>
+${promoBlock(l)}
 ${videoBlock(l)}</div>`;
 }
+
+// Личное видео для клиента (lib/promo.js): карты, что не так сейчас, новый сайт и заявка
+const promoOpts = { problem: true, price: false };
+function promoBlock(l) {
+  const d = l.demo, info = d.promoInfo || {};
+  const src = d.promoAt ? `/demo/${d.slug}/promo.mp4?t=${d.promoAt}` : '';
+  const rec = busy3 === 'promo';
+  const check = (k, text) => `<label class="chk small"><input type="checkbox" data-promo="${k}" ${promoOpts[k] ? 'checked' : ''} ${busy3 ? 'disabled' : ''}>${text}</label>`;
+  return `<div class="phone-shot vid promo"><div class="vids">${rec ? '<div class="ps-img rec v-promo"><i></i></div>' : src ? `<video class="ps-img v-promo" src="${esc(src)}" controls muted playsinline preload="metadata"></video>` : ''}</div>
+<div class="ps-t"><b>Личное видео для клиента</b><p class="muted small" id="promo-prog" role="status">${rec ? 'Готовлю съёмку…' : src ? `Готово: ${Math.round(info.seconds || 0)} с${mbOf(info) ? ', ' + mbOf(info) : ''}. Посмотрите целиком перед отправкой.` : 'Полминуты про это заведение: что видно на картах, что не так сейчас, новый сайт и как на нём оставляют заявку. Проблему показываю, только если она нашлась.'}</p>
+<div class="promo-o">${check('problem', 'Показать проблему, если она есть')}${check('price', 'Назвать цену в конце')}</div>
+<div class="row"><button class="btn sm" data-act="promo" ${busy3 ? 'disabled' : ''}>${icon(rec ? 'refresh' : 'play', 14)}${rec ? 'Записываю…' : src ? 'Записать заново' : 'Записать видео'}</button>${!rec && src ? `<a class="btn sm" href="${esc(src)}" download="${esc(fileName(l, 'видео'))}">${icon('download', 14)}Скачать</a><button class="btn sm" data-act="promo-text">${icon('copy', 14)}Текст к видео</button><button class="btn sm ghost" data-act="reveal-promo" title="Открыть папку с файлом, чтобы перетащить его в чат">${icon('file', 14)}В папке</button>` : ''}</div>
+${!rec && src && info.lines?.length ? `<details class="promo-l small"><summary>Что в ролике</summary><dl>${info.lines.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></details>` : ''}</div></div>`;
+}
+document.addEventListener('change', (e) => { const k = e.target?.dataset?.promo; if (k) promoOpts[k] = e.target.checked; });
 
 // Видео демо: прокрутка сайта на телефоне и на компьютере, 60 кадров в секунду, с остановками на каждом блоке
 const fileName = (l, tail) => `${(l.name || 'demo').replace(/[\\/:*?"<>|]+/g, ' ').trim()} - ${tail}.mp4`;
@@ -568,6 +584,31 @@ async function onClick(e) {
           clearInterval(tick);
           busy3 = ''; render();
         }
+        return;
+      }
+      case 'promo': {
+        busy3 = 'promo'; render();
+        const tick = setInterval(async () => {
+          try {
+            const st = await api(`/api/leads/${id}/demo/video`);
+            const el = document.getElementById('promo-prog');
+            if (el && st.mode === 'promo') el.textContent = `${st.step || 'Готовлю съёмку'}${st.p ? `: ${st.p}%` : '…'} Это несколько минут, программу не закрывайте.`;
+          } catch {}
+        }, 1500);
+        try {
+          const out = await api(`/api/leads/${l.id}/demo/video`, { body: { mode: 'promo', ...promoOpts } });
+          upsert(out.lead);
+          toast(`Видео для «${l.name}» готово`);
+        } finally {
+          clearInterval(tick);
+          busy3 = ''; render();
+        }
+        return;
+      }
+      case 'promo-text': copyText(l.demo?.promoInfo?.message || ''); return;
+      case 'reveal-promo': {
+        const r = await api(`/api/leads/${id}/demo/reveal`, { body: { file: 'promo' } });
+        if (!/Windows/i.test(navigator.userAgent)) toast('Файл: ' + r.path);
         return;
       }
       case 'reveal-video': {
