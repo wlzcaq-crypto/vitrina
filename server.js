@@ -21,6 +21,7 @@ import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { auditHtml, invoiceHtml, contractHtml, materialsHtml, phoneCardHtml } from './lib/docs.js';
+import { buildPack, packName } from './lib/leadpack.js';
 import { cleanClient, cleanOrder, cleanCare, newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
 import { DEFAULT_PRICELIST, cleanPricelist, pricelistOf, fontCss, cardHtml as priceCardHtml0, pdfHtml as pricePdfHtml0 } from './lib/pricelist.js';
@@ -1031,6 +1032,36 @@ async function enrichLead(lead) {
   return { ...withDemoInfo(cur), enrichReport: report };
 }
 
+// ───────── карточка целиком для настоящего сайта ─────────
+
+const packing = new Set();
+/** Свежие данные с карт, все фото и прайс в папку заведения и в один архив. Карты не ответили: берём то, что уже есть в базе. */
+async function packLead(id) {
+  let lead = store.getLead(id);
+  let full = {}, note = '';
+  // добавленные вручную тоже можно выгрузить с карт, если в карточке есть прямая ссылка на организацию
+  const pid = PROVIDER_BY_SOURCE[lead.source] || (/\/maps\/org\//.test(lead.links?.yandex || '') ? 'yandex' : '');
+  if (pid && pid !== 'demo') {
+    const stop = new AbortController();
+    try {
+      const prov = await loadProvider(pid);
+      if (prov.error || typeof prov.mod?.fetchDetails !== 'function') throw new Error(`Источник «${providerName(pid)}» недоступен`);
+      full = (await withTimeout(Promise.resolve(prov.mod.fetchDetails(lead, { key: store.settings().dgisKey, full: true, signal: stop.signal })), 300000, 'Карты не ответили за 5 минут')) || {};
+      if (!store.getLead(id)) throw Object.assign(new Error('Карточку удалили, пока собиралась выгрузка'), { gone: true });
+      // в базе, как и раньше, короткий набор: полный нужен только в файле
+      const short = { ...full, ...(full.goods ? { goods: full.goods.slice(0, 60) } : {}), ...(full.photos ? { photos: full.photos.slice(0, 12) } : {}) };
+      lead = store.patchLead(id, { ...applyDetails(store.getLead(id), short), detailsAt: Date.now() });
+      if (!full.goods?.length && !full.photos?.length) note = 'Карты не отдали свежие данные, взято то, что уже было в карточке';
+    } catch (e) {
+      stop.abort();
+      if (e.gone) throw e;
+      note = `${e.message}. Взято то, что уже было в карточке`;
+    }
+  }
+  const out = await buildPack({ lead: withDemoInfo(lead), full, dir: orderDir(ORDERS_DIR, lead) });
+  return { ...out, note };
+}
+
 // ───────── демо-сайт ─────────
 
 async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
@@ -1761,6 +1792,25 @@ async function api(req, res, url) {
       } finally {
         ordering.delete(id);
       }
+    }
+    // Карточка целиком для настоящего сайта: папка и архив. Долго: до пары минут.
+    if (sub === 'pack' && !parts[4] && m === 'POST') {
+      if (packing.has(id)) return json(res, 409, { error: 'Карточка уже выгружается' });
+      packing.add(id);
+      try {
+        const out = await packLead(id);
+        const cur = store.patchLead(id, { packAt: Date.now() });
+        return json(res, 200, { ...out, lead: withDemoInfo(cur) });
+      } finally {
+        packing.delete(id);
+      }
+    }
+    // Тот же архив скачать
+    if (sub === 'pack' && parts[4] === 'file' && m === 'GET') {
+      const f = path.join(orderDir(ORDERS_DIR, lead), `${packName}.zip`);
+      if (!fs.existsSync(f)) return json(res, 404, { error: 'Сначала выгрузите карточку' });
+      res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="site-${id}.zip"; filename*=UTF-8''${encodeURIComponent(path.basename(path.dirname(f)).replace(/ \([^)]*\)$/, '') + '.zip').replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`, 'content-length': fs.statSync(f).size, 'cache-control': 'no-store' });
+      return fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
     }
     // Папка с файлами заказа в проводнике
     if (sub === 'order' && parts[4] === 'reveal' && m === 'POST') {
