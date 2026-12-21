@@ -68,7 +68,7 @@ function harness({alive=false,old=false,copyUnsupported=false}={}){
 }
 test('Serialized production webhook while PC off: full linked UI, read-only, long text exact, back and replies',async()=>{
  const h=harness(); assert.equal((await h.send('l:'+lead.id)).status,200);const row=h.shown().reply_markup.inline_keyboard.flat();
- assert.ok(row.some(b=>b.callback_data==='bm:'+lead.id));assert.ok(row.some(b=>b.url===addr));
+ assert.ok(row.some(b=>b.callback_data==='bm:'+lead.id));assert.ok(row.some(b=>b.url===addr+'#v-owner'));
  await h.send('bm:'+lead.id);let out=h.shown();assert.match(out.text,/Офлайн-копия/);
  for(const label of ['Покажу готовое','Готовое + проблема','Проблема','Автоматизация','Опыт','Напоминание']) assert.ok(out.reply_markup.inline_keyboard.flat().some(b=>b.text===label));
  assert.equal(h.writes.length,0);

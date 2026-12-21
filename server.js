@@ -32,6 +32,7 @@ import { buildXlsx } from './lib/xlsx.js';
 import { parseLeadTable } from './lib/import-table.js';
 import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
+import { wantOffer } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
 import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
@@ -1081,7 +1082,7 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
   let publishError = '';
   if (s.vercelToken && publish) {
     try {
-      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug)), 45000);
+      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug, wantOffer(lead, s, config))), 45000);
       upd = store.patchLead(lead.id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : upd.demo.publicLink ? { publicLink: null } : {}) } });
       await registerSite(slug, lead.name);
     } catch (e) {
@@ -1325,6 +1326,7 @@ async function api(req, res, url) {
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
+    if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
@@ -1927,7 +1929,7 @@ async function api(req, res, url) {
         const { slug, html } = writeSiteFiles(lead, lead.demo.config);
         try {
           const publisher = url.searchParams.get('verifyPublic') === '1' ? publishPublicDemo : publishToVercel;
-          const r = await publisher(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug));
+          const r = await publisher(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug, wantOffer(lead, s)));
           const upd = store.patchLead(id, { demo: { ...lead.demo, slug, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : lead.demo.publicLink ? { publicLink: null } : {}) } });
           await registerSite(slug, lead.name);
           return json(res, 200, { lead: withDemoInfo(upd), url: r.url });
