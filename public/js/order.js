@@ -4,13 +4,15 @@ import { $, esc, icon, api, toast, toastAction, copyText, plural } from './util.
 import { state, patch, upsert, emit } from './state.js';
 import { orderState, careInfo, orderTodos, stepMessage, careMessage, dealMoney, STEP_KEYS } from './order-math.js';
 import { supportInfo } from './deal-math.js';
-import { verifiedDemoUrl } from './public-demo-link.js';
 
 export const money = (n) => `${Math.round(Number(n) || 0).toLocaleString('ru-RU')} ₽`;
 export const dm = (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 const isoDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const days = (n) => `${n} ${plural(n, 'день', 'дня', 'дней')}`;
-const siteOf = (l) => l.deal?.care?.url || verifiedDemoUrl(l.demo) || l.demo?.publishedUrl || '';
+// Настоящий сайт клиента. Демо на Vercel сюда не подставляем: это образец, рабочий сайт делается под заказ на своём хостинге
+const siteOf = (l) => l.deal?.order?.site || l.deal?.care?.url || '';
+const hostOf = (u) => { try { return new URL(/^https?:/i.test(u) ? u : 'https://' + u).host; } catch { return ''; } };
+const isDemo = (l, u) => !!l?.demo?.publishedUrl && hostOf(u) === hostOf(l.demo.publishedUrl);
 
 // Правки сделки идут строго по очереди и берут свежую карточку: быстрые нажатия не затирают друг друга.
 let chain = Promise.resolve();
@@ -104,6 +106,8 @@ function step(l, st, x, busy) {
     if (x.id === 'docs') body += `<div class="row"><button class="btn sm" data-act="ord-folder">${icon('file', 14)}Открыть папку с файлами</button><button class="btn sm ghost" data-act="ord-start" ${busy ? 'disabled' : ''} title="После правки условий или данных клиента">${icon('refresh', 14)}${busy ? 'Собираю…' : 'Собрать заново'}</button></div>`;
     body += textBtns(l, 'step');
   }
+  if (x.id === 'shown' && (cur || x.done))
+    body += `<div class="field"><label for="ord-site">Адрес готового сайта</label><input class="inp" id="ord-site" value="${esc(l.deal.order.site || '')}" placeholder="site.ru"><small class="muted">Настоящий сайт на хостинге клиента, не демо. Он попадёт в тексты клиенту и в обслуживание.</small></div>`;
   if (x.id === 'materials' && (cur || !x.done || (l.deal.order.items || []).length)) body += checklist(l, x, cur);
   if (cur) {
     if (['prepay', 'final'].includes(x.id)) {
@@ -156,6 +160,18 @@ export async function orderChange(el, id) {
       if (it && !it.state && client.name?.trim() && client.inn?.trim()) out.order = { ...d.order, items: d.order.items.map((x) => (x === it ? { ...x, state: 'got', at: Date.now() } : x)) };
       return out;
     }, { quiet: true }).catch((e) => toast(e.message, 'err'));
+  } else if (['care-url', 'ord-site'].includes(el.id) && isDemo(state.leads.get(id), el.value.trim())) {
+    toast('Это адрес демо. Укажите адрес настоящего сайта клиента', 'err');
+    el.value = el.defaultValue;
+  } else if (el.id === 'ord-site') {
+    await changeDeal(id, (d) => ({
+      order: { ...d.order, site: el.value },
+      // обслуживание смотрело на прежний адрес или ещё ни на какой: переводим на новый
+      ...(d.care && (!d.care.url || d.care.url === d.order?.site) ? { care: { ...d.care, url: el.value } } : {}),
+    }), { quiet: true }).then((l) => {
+      if (el.value.trim() && !l.deal.order.site) toast('Адрес сайта написан с ошибкой', 'err');
+      else if (l.deal.care?.on && l.deal.care.url) checkSite(id, true);
+    }).catch((e) => toast(e.message, 'err'));
   } else if (el.id === 'care-url') {
     await changeDeal(id, (d) => ({ care: { ...d.care, url: el.value } }), { quiet: true }).then((l) => {
       if (el.value.trim() && !l.deal.care.url) toast('Адрес сайта написан с ошибкой', 'err');
@@ -193,7 +209,7 @@ export function careBlock(l) {
 <div class="box care ${c.state}"><div class="care-top"><div><b>${money(c.rate)} в месяц</b><p class="small ${c.state === 'late' ? 'bad' : 'sec'}">${careDue(c)}</p></div><button class="btn ${c.state === 'ok' ? '' : 'pri'}" data-act="care-paid">${icon('check', 14)}Оплатил месяц</button></div>
 ${c.state === 'ok' ? '' : textBtns(l, 'care')}
 <p class="care-site small"><i class="dot ${site.cls}"></i><span>${esc(site.text)}</span>${c.url ? `<button class="btn sm ghost" data-act="care-check">${icon('refresh', 14)}Проверить</button>` : ''}</p>
-<div class="row2"><div class="field"><label for="care-url">Сайт клиента</label><input class="inp" id="care-url" value="${esc(c.url)}" placeholder="site.ru"></div><div class="field"><label for="care-next">Следующая оплата</label><input class="inp" id="care-next" type="date" value="${isoDay(c.next)}"></div></div>
+<div class="row2"><div class="field"><label for="care-url">Сайт клиента</label><input class="inp" id="care-url" value="${esc(c.url)}" placeholder="site.ru, не демо"></div><div class="field"><label for="care-next">Следующая оплата</label><input class="inp" id="care-next" type="date" value="${isoDay(c.next)}"></div></div>
 <p class="muted small">Сумма берётся из поля «Абонплата за поддержку». Сайт проверяется раз в полчаса, пока программа открыта.</p></div></div>`;
 }
 

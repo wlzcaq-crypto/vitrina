@@ -111,6 +111,7 @@ test('экран «Сегодня»: заказ не путается с отв�
 test('чистка полей', () => {
   assert.equal(cleanCare({ on: 1, url: 'site.ru' }).url, 'https://site.ru/');
   assert.equal(cleanCare({ on: 1, url: 'javascript:alert(1)' }).url.startsWith('javascript'), false);
+  assert.equal(cleanOrder({ startedAt: 5, site: 'klient.ru' }).site, 'https://klient.ru/');
   assert.equal(cleanOrder({ items: [] }), null);
   assert.equal(cleanOrder({ startedAt: 5, items: [{ id: 'a', label: 'x', state: 'zzz' }, { id: 'a', label: 'y' }] }).items.length, 1);
   assert.equal(cleanClient({ name: ' ' }), null);

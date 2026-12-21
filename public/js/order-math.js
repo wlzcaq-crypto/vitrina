@@ -41,7 +41,7 @@ export function defaultItems(lead = {}) {
     { id: 'logo', label: 'Логотип, если есть' },
     { id: 'about', label: 'Пара предложений о себе: чем отличаетесь, сколько лет работаете' },
     { id: 'contacts', label: 'Адрес, часы работы, телефон и мессенджеры для сайта' },
-    { id: 'domain', label: c.website ? 'Домен: оставляем нынешний адрес или берём новый, доступ к регистратору' : 'Домен: какое имя сайта хотите, на кого оформить' },
+    { id: 'domain', label: c.website ? 'Домен: оставляем нынешний адрес или берём новый, доступ к регистратору' : 'Домен и хостинг: какое имя сайта хотите, на кого оформить, есть ли уже свой хостинг' },
     { id: 'booking', label: 'Куда приходят заявки: мессенджер, телефон или ссылка на онлайн-запись' },
   ].map((x) => ({ ...x, state: '', at: 0 }));
 }
@@ -116,7 +116,7 @@ function todoText(step, st, now) {
     case 'prepay': return m.price ? `Получить ${m.pct >= 100 ? 'оплату' : 'предоплату'}: ${rub(Math.max(0, step.sum - m.paid))}` : 'Указать цену сайта';
     case 'materials': return st.waiting.length ? `Получить материалы, осталось ${st.waiting.length}` : 'Получить материалы';
     case 'shown': {
-      if (!st.deadline) return 'Доделать сайт и показать клиенту';
+      if (!st.deadline) return 'Сделать настоящий сайт и показать клиенту';
       const d = daysBetween(now, st.deadline);
       return d < 0 ? 'Срок сдачи прошёл: показать сайт клиенту' : d === 0 ? 'Показать сайт сегодня: последний день срока' : `Сделать сайт до ${new Date(st.deadline).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}`;
     }
@@ -163,7 +163,7 @@ const dm = (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', mont
 const list = (items) => items.map((x, i) => `${i + 1}. ${x.label}`).join('\n');
 const plural = (n, a, b, c) => (n % 100 > 10 && n % 100 < 20 ? c : n % 10 === 1 ? a : n % 10 > 1 && n % 10 < 5 ? b : c);
 
-/** Что написать клиенту на текущем шаге. link: проверенная ссылка на сайт. */
+/** Что написать клиенту на текущем шаге. link: адрес настоящего сайта клиента, не демо. */
 export function stepMessage(lead, s = {}, link = '', now = Date.now()) {
   const st = orderState(lead, s, now);
   if (!st?.current) return '';
