@@ -6,24 +6,25 @@ import { pathToFileURL } from 'node:url';
 import * as store from './lib/store.js';
 import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts, isBotHandle } from './lib/analyze.js';
 import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, detectKind, groupOfKind } from './lib/taxonomy.js';
-import { writeMessage, writeSiteContent, templateMessage } from './lib/ai.js';
+import { writeMessage, templateMessage } from './lib/ai.js';
 import { AI_PROVIDERS, AI_KEY_FIELDS, aiConfig, hasAi, pingAi, listModels } from './lib/aiprov.js';
 import { publishToVercel, unpublishFromVercel, pingVercel, slugify } from './lib/publish.js';
 import { publishPublicDemo } from './lib/publish-public.js';
 import { publicDemoProof, verifiedDemoUrl } from './lib/public-demo-record.js';
-import { buildConfig, priceLevel } from './lib/sitegen/content.js';
-import { designOptions, nextDesign } from './lib/sitegen/autodesign.js';
+import { priceLevel } from './lib/sitegen/content.js';
+import { nextDesign } from './lib/sitegen/autodesign.js';
 import { renderSite } from './lib/sitegen/render.js';
-import { templateFor } from './lib/sitegen/themes.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
 import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { cleanPay } from './public/js/pay.js';
-import { auditHtml, invoiceHtml, contractHtml, materialsHtml } from './lib/docs.js';
+import { auditHtml } from './lib/docs.js';
+import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
+import { composeDemo } from './lib/demo-compose.js';
 import { buildPack, packName } from './lib/leadpack.js';
-import { cleanClient, cleanOrder, cleanCare, newOrder, orderDir, removeOrderDir } from './lib/order.js';
+import { newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
 import { DEFAULT_PRICELIST, cleanPricelist, pricelistOf, fontCss, cardHtml as priceCardHtml0, pdfHtml as pricePdfHtml0 } from './lib/pricelist.js';
 // шрифт прайса прямо в странице: /demo/ отдаётся в песочнице, и внешний шрифт там не грузится
@@ -421,29 +422,7 @@ function cleanTiktok(t) {
   return out;
 }
 
-// Сделка: цена, предоплата в %, срок, абонплата и оплаты. Числа чистим, лишнее не храним.
-function cleanDeal(d = {}, prev = {}) {
-  const s = store.settings();
-  const num = (v, def = 0) => (v === '' || v == null || Number.isNaN(Number(v)) ? def : Math.max(0, Math.round(Number(v))));
-  const pays = (Array.isArray(d.payments) ? d.payments : prev?.payments || [])
-    .map((x) => ({ id: String(x.id || Math.random().toString(36).slice(2, 8)), at: Number(x.at) || Date.now(), amount: num(x.amount), kind: ['prepay', 'final', 'full', 'support', 'other'].includes(x.kind) ? x.kind : 'other', note: String(x.note || '').slice(0, 200), ...(num(x.months) ? { months: Math.min(120, num(x.months)) } : {}) }))
-    .filter((x) => x.amount > 0);
-  return {
-    price: num(d.price, num(prev?.price, s.priceFrom)),
-    prepay: Math.min(100, num(d.prepay, num(prev?.prepay, s.prepayPercent))),
-    days: num(d.days, num(prev?.days, s.devDays)) || 7,
-    support: num(d.support, num(prev?.support, 0)),
-    payments: pays,
-    invoices: Array.isArray(d.invoices) ? d.invoices : prev?.invoices || [],
-    contractNo: d.contractNo || prev?.contractNo || null,
-    contractAt: d.contractAt || prev?.contractAt || null,
-    contractPdf: d.contractPdf ?? prev?.contractPdf ?? true,
-    // путь заказа, данные заказчика и обслуживание (lib/order.js); старые вызовы их не присылают, тогда остаётся прежнее
-    order: cleanOrder('order' in d ? d.order : prev?.order),
-    client: cleanClient('client' in d ? d.client : prev?.client),
-    care: cleanCare('care' in d ? d.care : prev?.care),
-  };
-}
+const cleanDeal = (d, prev) => dealOf(d, prev, store.settings());
 
 const ORDERS_DIR = path.join(store.DATA_DIR, 'orders');
 const ordering = new Set(); // заказы, для которых сейчас собираются документы
@@ -454,32 +433,7 @@ async function makeDoc(id, b) {
   const s = store.settings();
   const lead = store.getLead(id);
   const deal = cleanDeal(lead.deal || {}, lead.deal);
-  let html, file, nice, inv = null;
-  if (b.kind === 'contract') {
-    if (!deal.contractNo) Object.assign(deal, { contractNo: store.nextDocNo(), contractAt: Date.now() });
-    html = contractHtml(withDemoInfo(lead), deal, s);
-    file = `contract-${id}`;
-    nice = `Договор № ${deal.contractNo}`;
-  } else if (b.kind === 'materials') {
-    html = materialsHtml(withDemoInfo(lead), deal, s);
-    file = `materials-${id}`;
-    nice = 'Что нужно для сайта';
-  } else {
-    const price = deal.price || s.priceFrom || 0;
-    const pct = deal.prepay;
-    const prepay = Math.round((price * pct) / 100);
-    const part = ['prepay', 'final', 'full', 'support'].includes(b.part) ? b.part : pct > 0 && pct < 100 ? 'prepay' : 'full';
-    const amount = part === 'prepay' ? prepay : part === 'final' ? price - prepay : part === 'support' ? deal.support || s.priceSupport : price;
-    const title = { prepay: `Предоплата ${pct}% за создание сайта`, final: 'Окончательный расчёт за создание сайта', full: 'Создание сайта', support: `Поддержка сайта за ${new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}` }[part];
-    inv = b.reuse && deal.invoices.findLast((x) => x.part === part && x.amount === amount);
-    if (!inv) {
-      inv = { no: store.nextDocNo(), at: Date.now(), part, amount };
-      deal.invoices = [...deal.invoices, inv];
-    }
-    html = invoiceHtml(withDemoInfo(lead), { ...inv, title, client: deal.client?.name || lead.name, clientInn: deal.client?.inn, clientAddress: deal.client?.address, items: [{ name: title, qty: 1, price: amount }] }, s);
-    file = `invoice-${id}-${inv.no}`;
-    nice = `Счёт № ${inv.no}, ${{ prepay: 'предоплата', final: 'остаток', full: 'оплата', support: 'обслуживание' }[part]}`;
-  }
+  const { html, file, nice, inv } = docFor(withDemoInfo(lead), deal, s, b, store.nextDocNo);
   // номера записываем до печати: пока браузер делает PDF, сделку могут изменить
   store.patchLead(id, { deal });
   const write = (ext, data) => fs.writeFileSync(path.join(DOCS_DIR(), `${file}.${ext}`), data);
@@ -1073,36 +1027,7 @@ async function packLead(id) {
 
 async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
   if (lead.demo?.config && !regenerate) return { config: lead.demo.config, aiError: null };
-  const s = store.settings();
-  const cfg = buildConfig(decorate(lead), s);
-  let aiError = null;
-  if (ai && hasAi(s)) {
-    try {
-      const extra = await writeSiteContent(decorate(lead), s, cfg);
-      if (extra) {
-        for (const k of ['tagline', 'sub', 'about', 'features', 'services', 'steps', 'marquee']) if (extra[k]?.length || typeof extra[k] === 'string') cfg[k] = extra[k];
-        const d = extra.design || {};
-        if (cfg.theme) {
-          // выбор нейросети берём, только если он среди лучших вариантов автоподбора:
-          // так она уточняет характер, но не ставит кафе чужой шаблон или случайную палитру
-          const top = designOptions(decorate(lead), priceLevel(lead.goods, lead.kind), { limit: 4, mood: cfg.theme.mood });
-          const okLayout = new Set([cfg.theme.layout, ...(cfg.theme.layout === 'showroom' ? [] : [templateFor(cfg.kind).id])]);
-          if (d.palette && top.some((o) => o.palette === d.palette)) {
-            cfg.theme.palette = d.palette;
-            if (d.font) cfg.theme.font = d.font;
-          }
-          if (d.layout && d.layout !== cfg.theme.layout && okLayout.has(d.layout)) {
-            // у каждого шаблона свои скругления и кнопки
-            const t = templateFor(d.layout);
-            Object.assign(cfg.theme, { layout: t.id, radius: t.radius, button: t.button });
-          }
-        }
-      }
-    } catch (e) {
-      aiError = e.message;
-    }
-  }
-  return { config: cfg, aiError };
+  return composeDemo(lead, store.settings(), { ai });
 }
 
 // Сохранить демо: файлы на диск, статус «Демо», по желанию сразу на Vercel. Общий для конструктора и «Демо всем».
