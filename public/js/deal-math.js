@@ -1,5 +1,12 @@
 // Shared by the CRM card and statistics. Month-end anniversaries do not roll into the next month.
+import { careInfo } from './order-math.js';
+
 export function supportInfo(deal, now = Date.now()) {
+  // клиент отмечен «на обслуживании»: срок ведёт careInfo; снят с обслуживания: долга нет
+  if (deal?.care) {
+    const c = careInfo(deal, now);
+    return c && c.rate ? { until: c.next, overdue: c.days < 0, months: c.months } : null;
+  }
   const rate = Number(deal?.support);
   const pays = (deal?.payments || []).filter(p => p.kind === 'support' && Number(p.amount) > 0 && Number.isFinite(Number(p.at)));
   if (!(rate > 0) || !pays.length) return null;

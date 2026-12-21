@@ -10,6 +10,7 @@ import { OBJECTIONS, objectionText } from './objections.js';
 import { vulnsOf, vulnsText } from './vulns.js';
 import { variantsFor, normVariant } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
+import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDeal } from './order.js';
 import { msgrBlock, srcTag, autoSendButton, drawerAction } from './outreach.js';
 
 let objSel = ''; // выбранное возражение во вкладке «Сообщение»
@@ -131,6 +132,7 @@ function render() {
   if (!l) return closeDrawer();
   const d = $('#drawer');
   const keepScroll = $('.dr-b', d)?.scrollTop || 0;
+  const typed = keepTyped(d, `${id}:${tab}`);
   d.innerHTML = `
 <div class="dr-h"><div class="top"><h2>${esc(l.name)}</h2>${meter(l.potential)}<button class="ibtn" data-act="close" aria-label="Закрыть">${icon('x', 18)}</button></div>
 <div class="lead-meta"><span>${esc((l.rubrics || [])[0] || state.kinds[l.kind] || '')}</span>${l.rating ? `<span class="r">${icon('star', 12)}<span class="mono">${String(l.rating).replace('.', ',')}</span></span><span class="mono">${l.reviews} ${plural(l.reviews, 'отзыв', 'отзыва', 'отзывов')}</span>` : ''}${l.city ? `<span>${esc(l.city)}</span>` : ''}</div></div>
@@ -138,10 +140,26 @@ function render() {
 <div class="dr-b ${tabAnim ? 'tab-in' : ''}">${tab === 'overview' ? overview(l) : tab === 'contacts' ? contacts(l) : tab === 'deal' ? deal(l) : tab === 'call' ? callTab(l) : message(l)}</div>
 <div class="dr-f">${footer(l)}</div>`;
   d.querySelectorAll('.msg-ta, .obj-ta').forEach(fitText);
+  typed();
   $('.dr-b', d).scrollTop = tabAnim ? 0 : keepScroll;
   tabAnim = false;
   if (tab === 'overview' && !insights.has(insKey(l))) loadInsights(l);
   if (tab === 'call' && !calls.has(callKey(l))) loadCall(l);
+}
+
+// Вкладка «Сделка» перерисовывается после каждой отметки: то, что уже набрано в полях, и курсор остаются на месте
+let renderedAs = '';
+function keepTyped(d, key) {
+  const same = renderedAs === key && tab === 'deal';
+  renderedAs = key;
+  if (!same) return () => {};
+  const vals = $$('.dr-b input[id]', d).filter((x) => x.value !== x.defaultValue).map((x) => [x.id, x.value]);
+  const a = document.activeElement;
+  const focus = a?.id && a.matches('input') && d.contains(a) ? a.id : '';
+  return () => {
+    for (const [k, v] of vals) { const x = document.getElementById(k); if (x) x.value = v; }
+    if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+  };
 }
 
 // Поле с текстом растёт под сообщение: абзацы видно целиком, без прокрутки внутри
@@ -450,10 +468,12 @@ function deal(l) {
 <div><span class="muted small">Осталось</span><b class="mono">${money(left)}</b></div>
 <div><span class="muted small">Поддержка</span><b class="mono">${d.support ? money(d.support) + '/мес' : '–'}</b>${sup ? `<small class="${sup.overdue ? 'bad' : 'muted'}">${sup.overdue ? 'просрочена с ' : 'оплачена до '}${fmtDate(sup.until)}</small>` : ''}</div>
 </div></div>
+${orderBlock(l, !!busy3)}
 <div class="sect"><h3>Условия</h3><div class="grp" style="gap:12px">
 <div class="row2">${f('price', 'Цена сайта', price, '₽')}${f('prepay', 'Предоплата', pct, '%', pct > 0 && pct < 100 ? `${money(Math.round((price * pct) / 100))} до начала работ` : '')}</div>
 <div class="row2">${f('days', 'Срок', d.days ?? s.devDays ?? 7, 'дней')}${f('support', 'Абонплата за поддержку', d.support ?? 0, '₽/мес', '0, если без поддержки')}</div>
 <div><button class="btn" data-act="deal-save">Сохранить условия</button></div></div></div>
+${clientBlock(l)}
 <div class="sect"><div class="sect-h"><h3>Документы</h3><span class="grow"></span>${!s.bizName || !s.bizInn ? `<a class="btn sm ghost" href="#/settings" data-act="close">Заполнить реквизиты</a>` : ''}</div>
 <div class="row">
 ${pct > 0 && pct < 100 ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="prepay" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на предоплату</button><button class="btn sm" data-act="doc" data-kind="invoice" data-part="final" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на остаток</button>` : `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="full" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт</button>`}
@@ -464,7 +484,8 @@ ${docs.length || d.contractNo ? `<ul class="docs">${d.contractNo ? `<li><span>Д
 <div class="sect"><h3>Оплаты</h3>
 ${pays.length ? `<ul class="docs">${pays.slice().sort((a, b) => b.at - a.at).map((p) => `<li><span>${PAY_KIND[p.kind]}${p.note ? `, ${esc(p.note)}` : ''}</span><span class="mono">${money(p.amount)}</span><span class="muted">${fmtDate(p.at)}</span><button class="ibtn" data-act="pay-del" data-v="${p.id}" title="Удалить оплату">${icon('x', 12)}</button></li>`).join('')}</ul>` : ''}
 <div class="pay-add"><input class="inp mono" id="pay-amount" inputmode="numeric" placeholder="Сумма" value="${left && !pays.length ? Math.round((price * pct) / 100) || '' : left || ''}"><select class="sel" id="pay-kind">${Object.entries(PAY_KIND).map(([k, n]) => `<option value="${k}" ${(!pays.length && pct > 0 && pct < 100 ? 'prepay' : left ? 'final' : 'support') === k ? 'selected' : ''}>${n}</option>`).join('')}</select><button class="btn" data-act="pay-add">${icon('plus', 14)}Записать оплату</button></div>
-<p class="muted small">Первая оплата переводит заведение в «Сделку». Оплаты поддержки продлевают её на месяц каждая.</p></div>`;
+<p class="muted small">Первая оплата переводит заведение в «Сделку». Оплаты поддержки продлевают её на месяц каждая.</p></div>
+${careBlock(l)}`;
 }
 
 async function loadMessage(ai) {
@@ -603,8 +624,7 @@ async function onClick(e) {
         return;
       }
       case 'deal-save': {
-        const g = (k) => $('#d-' + k).value.replace(/\s/g, '');
-        await patch(id, { deal: { ...(l.deal || {}), price: g('price'), prepay: g('prepay'), days: g('days'), support: g('support') } });
+        await saveDealInputs(l);
         toast('Условия сохранены');
         return;
       }
@@ -628,15 +648,16 @@ async function onClick(e) {
       case 'pay-add': {
         const amount = Number($('#pay-amount').value.replace(/\s/g, ''));
         if (!amount) return toast('Укажите сумму', 'err');
-        const d = l.deal || {};
-        const payments = [...(d.payments || []), { at: Date.now(), amount, kind: $('#pay-kind').value }];
-        await patch(id, { deal: { ...d, payments }, ...(['deal'].includes(l.status) ? {} : { status: 'deal' }) });
+        const kind = $('#pay-kind').value;
+        $('#pay-amount').value = $('#pay-amount').defaultValue;
+        const rate = Number(l.deal?.support) || 0;
+        b.disabled = true;
+        await changeDeal(id, (d) => ({ payments: [...(d.payments || []), { at: Date.now(), amount, kind, ...(kind === 'support' && rate ? { months: Math.max(1, Math.round(amount / rate)) } : {}) }] }), { status: 'deal' });
         toast(`Оплата ${money(amount)} записана`);
         return;
       }
       case 'pay-del': {
-        const d = l.deal || {};
-        await patch(id, { deal: { ...d, payments: (d.payments || []).filter((p) => p.id !== v) } });
+        await changeDeal(id, (d) => ({ payments: (d.payments || []).filter((p) => p.id !== v) }));
         return;
       }
       case 'variant': variant = v; return loadMessage(v !== 'followup' && state.settings.has.ai && msg[id]?.ai);
@@ -688,8 +709,17 @@ async function onClick(e) {
       }
       case 'msgr-check': return void (await drawerAction(act, l));
       case 'auto-send-one': return void (await drawerAction(act, l, { text: curText() }));
+      default:
+        if (!act.startsWith('ord-') && !act.startsWith('care-')) return;
+        if (act === 'ord-add') {
+          b.dataset.text = $('#ord-new').value.trim();
+          $('#ord-new').value = '';
+        }
+        await saveDealInputs(l);
+        return void (await orderAction(b, l.id, { busy: (on) => { busy3 = on ? 'doc' : ''; if (id) render(); } }));
     }
   } catch (err) {
+    b.disabled = false;
     busy2 = false;
     if (busy3) { busy3 = ''; render(); }
     toast(err.message, 'err');
@@ -700,7 +730,7 @@ async function onChange(e) {
   if (e.target.dataset.act === 'status') {
     await patch(id, { status: e.target.value });
     toast('Статус обновлён');
-  }
+  } else if (id) await orderChange(e.target, id);
 }
 async function onBlur(e) {
   if (e.target.id === 'dr-notes') {
@@ -714,9 +744,9 @@ async function saveDealInputs(l) {
   const el = $('#d-price');
   if (!el) return;
   const g = (k) => $('#d-' + k).value.replace(/\s/g, '');
-  const d = l.deal || {};
   const next = { price: g('price'), prepay: g('prepay'), days: g('days'), support: g('support') };
-  if (Object.entries(next).some(([k, v]) => String(d[k] ?? '') !== v)) await patch(id, { deal: { ...d, ...next } });
+  const d = l.deal || {};
+  if (Object.entries(next).some(([k, v]) => String(d[k] ?? '') !== v)) await changeDeal(l.id, () => next);
 }
 
 // Глобальные действия карточек и таблиц
