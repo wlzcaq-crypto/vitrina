@@ -16,6 +16,8 @@ const FIELD = { wa: 'whatsapp', tg: 'telegram', max: 'max', vk: 'vk' };
 const KEY_OF = { whatsapp: 'wa', telegram: 'tg', max: 'max', vk: 'vk' };
 const SRC = { maps: 'указан в картах', site: 'с сайта', manual: 'вписан вручную', phone: 'найден по номеру' };
 
+let stopping = false; // нажали «Остановить», ждём ответа
+const mins = (a, b) => (+a === +b ? `${a} мин` : `${a}–${b} мин`);
 export let ost = null; // последнее состояние с сервера
 let since = Date.now();
 let timer = null;
@@ -194,7 +196,7 @@ ${p.go.length ? `<p class="sec m-text">Напишу ${p.go.length} ${plural(p.go
 <p class="small m-text">Осталось на сегодня по мессенджерам: ${esc(caps || 'нет входа ни в один')}. Кончится лимит в одном (свой или мессенджер скажет «слишком много») — пишу в следующий по порядку, если он есть у заведения.</p>
 ${!p.prioLogged ? `<p class="small m-text warn">Приоритетный мессенджер ${NAMES[p.prioWanted]} не подключён (нет отметки входа), поэтому пишу в следующий. Войдите в ${NAMES[p.prioWanted]}: Настройки → «Мессенджеры и автоотправка».</p>` : ''}
 ${p.go.length && p.prioHit < p.go.length ? `<p class="small m-text">Приоритет ${NAMES[p.prio]}: туда уйдёт ${p.prioHit} из ${p.go.length}.${p.prioCheck ? ` Ещё у ${p.prioCheck} ${NAMES[p.prio]} по номеру не искали: перед отправкой поищу, найдётся — напишу туда.` : ''} У остальных ${NAMES[p.prio]} не найден, им пишу в запасной.</p>` : ''}
-<p class="muted small m-text">Пауза между сообщениями ${dur(p.gapMin)}–${dur(p.gapMax)}, каждые 5 сообщений перерыв, только с ${p.from}:00 до ${p.to}:00. Кто ответил, отмечу сам («Ответили» или «Отказ») и сообщу.</p>` : '<p class="sec m-text">Писать некому.</p>'}
+<p class="muted small m-text">Пауза между сообщениями ${dur(p.gapMin)}–${dur(p.gapMax)}, ${p.breakEvery ? `каждые ${p.breakEvery} сообщ. перерыв ${mins(p.breakMin, p.breakMax)}` : 'без длинных перерывов'}, только с ${p.from}:00 до ${p.to}:00. Кто ответил, отмечу сам («Ответили» или «Отказ») и сообщу.</p>` : '<p class="sec m-text">Писать некому.</p>'}
 ${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.length}</summary><ul class="small">${Object.entries(groups).map(([why, names]) => `<li><b>${esc(why)}</b>: ${esc(names.slice(0, 6).join(', '))}${names.length > 6 ? ` и ещё ${names.length - 6}` : ''}</li>`).join('')}</ul></details>` : ''}
 <p class="muted small m-text">Холодные рассылки мессенджеры замечают: при жалобах на спам номер могут ограничить. Держите лимиты небольшими. Остановить можно в любой момент.</p>
 <div class="row m-actions"><button class="btn" data-close>Отмена</button>${p.go.length ? `<button class="btn pri" id="m-ok">${icon('send', 16)}Запустить</button>` : ''}</div>`;
@@ -247,7 +249,15 @@ function paintBar() {
           try { apply(await api('/api/outreach/send/'+b.dataset.oa,{body:{confirm:true}})); }
           finally { b.disabled=false; }
         }
-        if (b.dataset.oa === 'stop') apply(await api('/api/outreach/send/stop', { body: {} }));
+        if (b.dataset.oa === 'stop') {
+          stopping = true;
+          b.disabled = true;
+          b.textContent = 'Останавливаю…';
+          try { apply(await api('/api/outreach/send/stop', { body: {} })); }
+          finally { stopping = false; }
+          if (ost.send.stopping) setTimeout(refreshOutreach, 1000);
+          renderBar();
+        }
         if (b.dataset.oa === 'show') await api('/api/outreach/show', { body: { on: true } });
         if (b.dataset.oa === 'hide') apply(await api('/api/outreach/send/stop', { body: {} }));
       } catch (err) {
@@ -259,10 +269,10 @@ function paintBar() {
   const step = s.step ? esc(s.step) + (left ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '') : '';
   const w = ost.watch || {};
   const extra = [s.demos ? `демо ${s.demos}` : '', w.found ? `ответили ${w.found}` : '', s.later ? `на завтра ${s.later}` : '', s.errors?.length ? `ошибок ${s.errors.length}` : ''].filter(Boolean).join(' · ');
-  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.journalError ? esc(s.journalError) : s.manuallyPaused ? (s.inFlight ? 'Пауза после текущей карточки' : 'На паузе. Осталось: '+s.left)+(s.uncertain ? ' · Прерванную карточку проверьте вручную; повторно не поставлена.' : '') : s.pausedReason ? esc(s.pausedReason) : step || 'Работаю'}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
-${s.running || s.manuallyPaused ? `<button class="btn sm" data-oa="${s.manuallyPaused ? 'resume' : 'pause'}">${s.manuallyPaused ? 'Возобновить' : 'Пауза'}</button>` : ''}
+  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.stopping ? 'Последнее сообщение уже уходит, дождусь его и остановлюсь' : s.journalError ? esc(s.journalError) : s.manuallyPaused ? (s.inFlight ? 'Пауза после текущей карточки' : 'На паузе. Осталось: '+s.left)+(s.uncertain ? ' · Прерванную карточку проверьте вручную; повторно не поставлена.' : '') : s.pausedReason ? esc(s.pausedReason) : step || 'Работаю'}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
+${(s.running || s.manuallyPaused) && !s.stopping ? `<button class="btn sm" data-oa="${s.manuallyPaused ? 'resume' : 'pause'}">${s.manuallyPaused ? 'Возобновить' : 'Пауза'}</button>` : ''}
 <button class="btn sm ghost" data-oa="show" title="Показать окно браузера, в котором идёт отправка">${icon('monitor', 14)}Окно</button>
-<button class="btn sm danger" data-oa="${s.running || s.manuallyPaused ? 'stop' : 'hide'}">${s.journalError ? 'Сбросить паузу' : s.running || s.manuallyPaused ? 'Остановить' : 'Закрыть'}</button>`;
+<button class="btn sm danger" data-oa="${s.running || s.manuallyPaused ? 'stop' : 'hide'}" ${s.stopping || stopping ? 'disabled' : ''}>${s.stopping || stopping ? 'Останавливаю…' : s.journalError ? 'Сбросить паузу' : s.running || s.manuallyPaused ? 'Остановить' : 'Закрыть'}</button>`;
 }
 
 // ───────── настройки ─────────
@@ -314,6 +324,8 @@ ${Object.keys(c.limited || {}).length ? `<p class="hint">Сегодня месс
 <p class="hint">Советую писать в один: одно и то же сообщение сразу в три мессенджера выглядит как рассылка, на него чаще жалуются, и номер быстрее блокируют. В режиме «во все» между мессенджерами пауза 20–60 секунд, а в дневной лимит заведение засчитывается один раз.</p>
 <div class="row2"><div class="field"><label for="oa-gmin">Пауза от, секунд</label><input class="inp mono" id="oa-gmin" type="number" min="10" step="5" value="${c.gapMin}"></div><div class="field"><label for="oa-gmax">до, секунд</label><input class="inp mono" id="oa-gmax" type="number" min="10" step="5" value="${c.gapMax}"></div></div>
 <p class="hint">Сейчас ${dur(c.gapMin)}–${dur(c.gapMax)}, не меньше 10 секунд. Чем короче пауза, тем быстрее мессенджер решит, что это спам: для MAX и WhatsApp советую от 60 секунд.</p>
+<div class="row2"><div class="field"><label for="oa-bevery">Перерыв после стольких сообщений</label><input class="inp mono" id="oa-bevery" type="number" min="0" max="100" value="${c.breakEvery}"></div><div class="field"><label for="oa-bmin">Перерыв от, минут</label><input class="inp mono" id="oa-bmin" type="number" min="0" max="240" value="${c.breakMin}"></div><div class="field"><label for="oa-bmax">до, минут</label><input class="inp mono" id="oa-bmax" type="number" min="0" max="240" value="${c.breakMax}"></div></div>
+<p class="hint">${c.breakEvery ? `Сейчас каждые ${c.breakEvery} сообщ. перерыв ${mins(c.breakMin, c.breakMax)}, он добавляется к обычной паузе.` : 'Сейчас без длинных перерывов, только обычная пауза.'} 0 сообщений выключает перерыв. С перерывами рассылка меньше похожа на спам.</p>
 <div class="row2"><div class="field"><label for="oa-from">Писать с, часов</label><input class="inp mono" id="oa-from" type="number" min="0" max="23" value="${c.from}"></div><div class="field"><label for="oa-to">до, часов</label><input class="inp mono" id="oa-to" type="number" min="1" max="24" value="${c.to}"></div></div>
 <label class="tog"><input type="checkbox" data-oc-set="show" ${c.show ? 'checked' : ''}><span class="sw"></span>Показывать окно браузера во время отправки</label>
 <label class="tog"><input type="checkbox" data-oc-set="watch" ${c.watch ? 'checked' : ''}><span class="sw"></span>Следить за ответами: открывать переписки с теми, кому писали, и отмечать «Ответили» или «Отказ» (с уведомлением)</label>
@@ -351,7 +363,7 @@ async function saveCard() {
   const c0 = ost.settings;
   const prio = v('#oa-prio');
   try {
-    apply(await api('/api/outreach/settings', { method: 'PUT', body: { variant:v('#oa-variant'), daily: +v('#oa-daily'), perDay: Object.fromEntries(['max', 'tg', 'wa', 'vk'].map((k) => [k, +v('#oa-pd-' + k)])), order: [prio, ...c0.order.filter((k) => k !== prio)], mode: v('#oa-mode'), gapMin: Math.round(+v('#oa-gmin')), gapMax: Math.round(+v('#oa-gmax')), from: +v('#oa-from'), to: +v('#oa-to') } }));
+    apply(await api('/api/outreach/settings', { method: 'PUT', body: { variant:v('#oa-variant'), daily: +v('#oa-daily'), perDay: Object.fromEntries(['max', 'tg', 'wa', 'vk'].map((k) => [k, +v('#oa-pd-' + k)])), order: [prio, ...c0.order.filter((k) => k !== prio)], mode: v('#oa-mode'), gapMin: Math.round(+v('#oa-gmin')), gapMax: Math.round(+v('#oa-gmax')), breakEvery: +v('#oa-bevery'), breakMin: +v('#oa-bmin'), breakMax: +v('#oa-bmax'), from: +v('#oa-from'), to: +v('#oa-to') } }));
   } finally {
     dirty = false;
   }
