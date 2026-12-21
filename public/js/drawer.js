@@ -367,13 +367,17 @@ function hubInfo(l) {
   if (!d.beacon) return `<p class="muted small">Опубликовано до подключения сборщика: откроют ли, не узнаем. Опубликуйте ещё раз, ссылка не изменится.</p>`;
   const dt = (t) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const opens = d.opens ? `Открывали ${d.opens} раз: первый ${dt(d.openedAt)}, последний ${dt(d.lastOpenAt)}${d.openCity ? ', ' + esc(d.openCity) : ''}.` : 'Пока не открывали.';
+  const BLOCK = { price: 'цену сайта', more: 'дополнения', ai: 'пробу консультанта', services: 'услуги и цены', booking: 'запись', gallery: 'фото', contacts: 'контакты', rating: 'отзывы', about: 'о заведении', features: 'преимущества', steps: 'как всё проходит', top: 'первый экран' };
+  const v = (d.visits || [])[(d.visits || []).length - 1];
+  const seen = v ? Object.keys(v.p || {}).filter((k) => BLOCK[k]).sort((a, b) => v.p[b] - v.p[a]).slice(0, 4).map((k) => BLOCK[k]) : [];
+  const visit = v ? `<p class="small muted">Последний просмотр ${dt(v.at)}: ${v.d >= 60 ? Math.floor(v.d / 60) + ' мин ' : ''}${v.d % 60} сек${seen.length ? ', смотрели ' + seen.join(', ') : ''}${v.st ? '. Вид сайта: ' + esc(v.st) : ''}.</p>` : '';
   const LAB = { name: 'Имя', phone: 'Телефон', svc: 'Услуга', extra: 'Пожелания', when: 'Когда' };
   const list = inq
     .slice(-5)
     .reverse()
     .map((x) => `<li><small class="muted">${dt(x.at)}</small><pre>${esc(x.text || Object.entries(x.f || {}).map(([k, v]) => (LAB[k] || k) + ': ' + v).join('\n'))}</pre></li>`)
     .join('');
-  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
+  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${visit}${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
 }
 
 function contacts(l) {
