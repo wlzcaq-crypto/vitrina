@@ -1,4 +1,5 @@
 // Real Chromium input against the local review app. Starts isolated empty data and browser profiles.
+import { closeTestEdge } from './close-test-edge.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -31,7 +32,7 @@ async function request(route,body,method='POST') {
   assert.ok(r.ok,route+' '+r.status); return r.json();
 }
 try {
-  app=spawn(process.execPath,['server.js'],{cwd:root,windowsHide:true,env:{...process.env,PORT:String(p),VITRINA_REVIEW:'1', VITRINA_OFFLINE:'1', VITRINA_NO_UPDATES:'1',
+  app=spawn(process.execPath,['server.js'],{cwd:root,windowsHide:true,env:{...process.env,PORT:String(p),VITRINA_REVIEW:'1', VITRINA_OFFLINE:'1', VITRINA_NO_UPDATES:'1',VITRINA_NO_TERMS:'1',
     VITRINA_APP_DIR:root, VITRINA_DATA_DIR:path.join(fixture,'data')},stdio:'ignore'});
   app.on('error',e=>console.error(e));
   const state=await until(async()=>request('/api/state'));
@@ -164,5 +165,6 @@ try {
 } finally {
   ws?.close();
   browser?.kill();
+  closeTestEdge(fixture);
   app?.kill();
 }

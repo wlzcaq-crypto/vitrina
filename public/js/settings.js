@@ -6,6 +6,7 @@ import { outreachCardHtml, mountOutreachCard } from './outreach.js';
 import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
 import { voiceCardHtml, mountVoiceCard } from './voicepack.js';
 import { payCardHtml, mountPayCard } from './pay-settings.js';
+import { termsCard, openTerms } from './terms.js';
 
 // Разделы настроек. Новая настройка: добавьте карточку <section class="set-card"> в cards нужного раздела;
 // если карточке нужно что-то загрузить, допишите функцию в mount. Поиск по настройкам найдёт её сам, по тексту.
@@ -21,7 +22,7 @@ const SECTIONS = [
   { id: 'bot', name: 'Telegram и заявки', icon: 'bell', hint: 'Бот-пульт, уведомления и заявки с демо', cards: (s) => [botCardHtml(), hubCard(s)], mount: [(el) => mountBotCard(el, state.settings)] },
   { id: 'ai', name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов, голосовой ввод', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`, voiceCardHtml()], mount: [mountVoiceCard] },
   { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', cards: (s) => [backupCard(s), dataCard(s)], mount: [loadBackups] },
-  { id: 'app', name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows', cards: () => [autostartCard()], mount: [loadAutostart] },
+  { id: 'app', name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows, условия пользования', cards: () => [autostartCard(), termsCard()], mount: [loadAutostart] },
   { id: 'show', name: 'Discord и TikTok', icon: 'play', hint: 'Статус в Discord и цифры для видео', cards: (s) => [discordCard(s), tiktokCard(s)], mount: [loadDiscord] },
 ];
 
@@ -325,6 +326,7 @@ async function onClick(e) {
   if (!b) return;
   const act = b.dataset.act, k = b.dataset.k, sec = b.closest('.set-sec')?.dataset.sec;
   if (act === 'section') return openSection(b.dataset.v);
+  if (act === 'terms') return openTerms();
   try {
     if (act === 'ai-pick') { $('#aiModel', root).value = b.dataset.v; renderModels(); $('#ai-res', root).className = 'res'; $('#ai-res', root).textContent = `Выбрана ${b.dataset.v}. Нажмите «Проверить», потом «Сохранить».`; return; }
     if (act === 'ai-test' || act === 'ai-save' || act === 'ai-models') return await aiAction(act, b);

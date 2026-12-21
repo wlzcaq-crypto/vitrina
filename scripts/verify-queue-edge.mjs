@@ -1,3 +1,4 @@
+import { closeTestEdge } from './close-test-edge.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -20,7 +21,7 @@ try{
   await new Promise((ok,no)=>{reserve.on('error',no);reserve.listen(0,'127.0.0.1',ok)});
   const portB=reserve.address().port;await new Promise(ok=>reserve.close(ok));
   const driver="const {ready}=await import('./server.js'); await ready;console.log('FIXTURE_READY');";
-  backend=spawn(process.execPath,['--input-type=module','-e',driver],{cwd:root,windowsHide:true,env:{...process.env,VITRINA_OFFLINE:'1',VITRINA_NO_UPDATES:'1',VITRINA_APP:'1',VITRINA_REVIEW:'1',NO_OPEN:'1',PORT:String(portB)},stdio:['ignore','pipe','pipe']});
+  backend=spawn(process.execPath,['--input-type=module','-e',driver],{cwd:root,windowsHide:true,env:{...process.env,VITRINA_OFFLINE:'1',VITRINA_NO_UPDATES:'1',VITRINA_NO_TERMS:'1',VITRINA_APP:'1',VITRINA_REVIEW:'1',NO_OPEN:'1',PORT:String(portB)},stdio:['ignore','pipe','pipe']});
   let backendOut='', backendErr='';
   backend.stdout.setEncoding('utf8');backend.stderr.setEncoding('utf8');
   backend.stdout.on('data',x=>{backendOut+=x;calls=backendOut.split('MOCK_PHOTO_ONCE').length-1});
@@ -97,6 +98,7 @@ try{
   if(backend && backend.exitCode===null){const p=new Promise(r=>backend.once('exit',r));backend.kill();await Promise.race([p,wait(2000)])}
   if(liveSocket && liveSocket.readyState===1)liveSocket.close();
   if(edge && edge.exitCode===null){const p=new Promise(r=>edge.once('exit',r));edge.kill();await Promise.race([p,wait(2000)])}
+  closeTestEdge(temp);
   if(server)await new Promise(ok=>{server.close(ok);server.closeAllConnections()});
   // Delete only the mkdtemp owned by this invocation, never an externally supplied path.
   assert.equal(path.dirname(temp),os.tmpdir());assert.match(path.basename(temp),/^vitrina-queue-edge-[A-Za-z0-9]+$/);
