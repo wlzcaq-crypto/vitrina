@@ -4,6 +4,7 @@ import { openAddLead, openImport, confirmModal } from './modals.js';
 import { botCardHtml, mountBotCard } from './tgbot.js';
 import { outreachCardHtml, mountOutreachCard } from './outreach.js';
 import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
+import { voiceCardHtml, mountVoiceCard } from './voicepack.js';
 import { payCardHtml, mountPayCard } from './pay-settings.js';
 
 // Разделы настроек. Новая настройка: добавьте карточку <section class="set-card"> в cards нужного раздела;
@@ -18,7 +19,7 @@ const SECTIONS = [
   { id: 'outreach', name: 'Мессенджеры и рассылка', icon: 'send', hint: 'Вход в мессенджеры, лимиты, паузы, ответы', cards: () => [outreachCardHtml()], mount: [mountOutreachCard] },
   { id: 'sites', name: 'Демо-сайты', icon: 'globe', hint: 'Публикация демо в интернете', cards: (s) => [publishCard(s)] },
   { id: 'bot', name: 'Telegram и заявки', icon: 'bell', hint: 'Бот-пульт, уведомления и заявки с демо', cards: (s) => [botCardHtml(), hubCard(s)], mount: [(el) => mountBotCard(el, state.settings)] },
-  { id: 'ai', name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`] },
+  { id: 'ai', name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов, голосовой ввод', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`, voiceCardHtml()], mount: [mountVoiceCard] },
   { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', cards: (s) => [backupCard(s), dataCard(s)], mount: [loadBackups] },
   { id: 'show', name: 'Discord и TikTok', icon: 'play', hint: 'Статус в Discord и цифры для видео', cards: (s) => [discordCard(s), tiktokCard(s)], mount: [loadDiscord] },
 ];
