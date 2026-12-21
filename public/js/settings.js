@@ -7,6 +7,7 @@ import { expireCardHtml, mountExpireCard } from './demo-expire.js';
 import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
 import { voiceCardHtml, mountVoiceCard } from './voicepack.js';
 import { payCardHtml, mountPayCard } from './pay-settings.js';
+import { termsCard, openTerms } from './terms.js';
 
 // Разделы настроек. Новая настройка: добавьте карточку <section class="set-card"> в cards нужного раздела;
 // если карточке нужно что-то загрузить, допишите функцию в mount. Поиск по настройкам найдёт её сам, по тексту.
@@ -22,6 +23,7 @@ const SECTIONS = [
   { id: 'bot', name: 'Telegram и заявки', icon: 'bell', hint: 'Бот-пульт, уведомления и заявки с демо', cards: (s) => [botCardHtml(), hubCard(s)], mount: [(el) => mountBotCard(el, state.settings)] },
   { id: 'ai', name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов, голосовой ввод', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`, voiceCardHtml()], mount: [mountVoiceCard] },
   { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', cards: (s) => [backupCard(s), dataCard(s)], mount: [loadBackups] },
+  { id: 'app', name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows, условия пользования', cards: () => [autostartCard(), termsCard()], mount: [loadAutostart] },
   { id: 'show', name: 'Discord и TikTok', icon: 'play', hint: 'Статус в Discord и цифры для видео', cards: (s) => [discordCard(s), tiktokCard(s)], mount: [loadDiscord] },
 ];
 
@@ -154,6 +156,7 @@ async function onChange(e) {
   if (t.id === 'bk-keys') return void ($('#bk-dl', root).href = '/api/backup' + (t.checked ? '?keys=1' : ''));
   if (t.id === 'bk-file') return restoreFromFile(t);
   if (t.id === 'discordRpc' || t.id === 'discordStats') return saveDiscord();
+  if (t.id === 'autostart') return saveAutostart(t);
   if (!FIELDS.includes(t.id)) return;
   try {
     const r = await saveFields([t]);
@@ -228,6 +231,11 @@ const discordCard = (s) => `<section class="set-card"><h2>Discord: «Играе�
 const tiktokCard = (s) => `<section class="set-card"><h2>Режим для TikTok</h2>
 <p class="hint">В «Статистике» появится кнопка «TikTok». В этом режиме вы сами вписываете цифры: заведения, сообщения, ответы, сделки, деньги, ниши, и страница красиво показывает их для записи видео, с «набегающими» числами и кадром без лишних кнопок. Настоящая база не меняется, Discord и Telegram продолжают показывать настоящие цифры.</p>
 <label class="tog"><input type="checkbox" id="tiktokMode" ${s.tiktokMode ? 'checked' : ''}><span class="sw"></span>Показывать кнопку «TikTok» в статистике</label></section>`;
+
+const autostartCard = () => `<section class="set-card"><h2>Запуск вместе с Windows</h2>
+<p class="hint">Витрина откроется сама, когда вы войдёте в Windows, и будет ждать свёрнутой. Тогда бот, рассылка и проверка ответов работают без лишних нажатий.</p>
+<label class="tog"><input type="checkbox" id="autostart" disabled><span class="sw"></span>Запускать Витрину вместе с Windows</label>
+<div class="res" id="autostart-res"></div></section>`;
 
 const backupCard = (s) => `<section class="set-card"><h2>Excel и резервная копия</h2>
 <p class="hint">Таблица Excel со всеми заведениями: контакты, статусы, касания, оплаты. Копия базы сама сохраняется раз в сутки в папку data\\backups рядом с программой, там лежат последние 20.</p>
@@ -319,6 +327,7 @@ async function onClick(e) {
   if (!b) return;
   const act = b.dataset.act, k = b.dataset.k, sec = b.closest('.set-sec')?.dataset.sec;
   if (act === 'section') return openSection(b.dataset.v);
+  if (act === 'terms') return openTerms();
   try {
     if (act === 'ai-pick') { $('#aiModel', root).value = b.dataset.v; renderModels(); $('#ai-res', root).className = 'res'; $('#ai-res', root).textContent = `Выбрана ${b.dataset.v}. Нажмите «Проверить», потом «Сохранить».`; return; }
     if (act === 'ai-test' || act === 'ai-save' || act === 'ai-models') return await aiAction(act, b);
@@ -540,4 +549,25 @@ async function loadDiscord() {
     else if (r.connected) [out.className, out.textContent] = ['res ok', `Работает: в Discord видно «Играет в ${r.name}»`];
     else [out.className, out.textContent] = ['res err', r.error];
   } catch {}
+}
+
+async function loadAutostart() {
+  const el = root && $('#autostart', root);
+  if (!el) return;
+  try {
+    const r = await api('/api/autostart');
+    el.checked = r.on;
+    el.disabled = !r.supported;
+    if (!r.supported) $('#autostart-res', root).textContent = 'Работает только в установленной программе на Windows';
+  } catch {}
+}
+async function saveAutostart(el) {
+  try {
+    const r = await api('/api/autostart', { body: { on: el.checked } });
+    el.checked = r.on;
+    toast(r.on ? 'Витрина будет запускаться вместе с Windows' : 'Автозапуск выключен');
+  } catch (e) {
+    el.checked = !el.checked;
+    toast(e.message, 'err');
+  }
 }

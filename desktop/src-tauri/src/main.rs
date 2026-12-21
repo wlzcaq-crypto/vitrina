@@ -335,6 +335,10 @@ fn main() {
             #[cfg(windows)]
             let win = win.disable_drag_drop_handler();
             let win = win.build()?;
+            // запуск вместе с Windows (lib/autostart.js): не выскакиваем поверх рабочего стола
+            if std::env::args().any(|a| a == "--autostart") {
+                let _ = win.minimize();
+            }
             start_server(&handle, win);
             Ok(())
         })

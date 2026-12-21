@@ -22,7 +22,7 @@ import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { cleanPay } from './public/js/pay.js';
-import { auditHtml, invoiceHtml, contractHtml, materialsHtml, phoneCardHtml } from './lib/docs.js';
+import { auditHtml, invoiceHtml, contractHtml, materialsHtml } from './lib/docs.js';
 import { buildPack, packName } from './lib/leadpack.js';
 import { cleanClient, cleanOrder, cleanCare, newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
@@ -42,7 +42,10 @@ import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo } from './lib/outreach.js';
 import { updateApi, startUpdateLoop } from './lib/updater.js';
+import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
+import * as autostart from './lib/autostart.js';
+import { createShotSync } from './lib/shotsync.js';
 import { startBot, stopBot, restartBot, tgbotApi, event as botEvent, takeOffline } from './lib/tgbot.js';
 import { assistantApi } from './lib/assistant.js';
 // Для локальных тестов исполняемой сборки. Не разрешаем внешние запросы
@@ -145,6 +148,7 @@ function publicSettings() {
 }
 
 let videoBusy = false;
+let searching = 0; // сколько поисков идёт прямо сейчас
 // Для текста сообщения: конкуренты рядом с сайтом (из того, что поиск видел на картах)
 const msgInfo = (lead) => {
   const d = withDemoInfo(lead);
@@ -168,6 +172,7 @@ const BUNDLED_MODULES = {
   'lib/printer.js': () => import('./lib/printer.js'),
   'lib/sitecheck.js': () => import('./lib/sitecheck.js'),
   'lib/promo-record.js': () => import('./lib/promo-record.js'),
+  'lib/demoshot.js': () => import('./lib/demoshot.js'),
 };
 async function loadModule(rel) {
   if (modCache.has(rel)) return { mod: modCache.get(rel) };
@@ -1123,7 +1128,7 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
   const changed = JSON.stringify(lead.demo?.config) !== JSON.stringify(config);
   if (changed) {
     const dir = path.join(store.SITES_DIR, slug);
-    for (const name of ['phone.png', 'phone.html']) fs.rmSync(path.join(dir, name), { force: true });
+    for (const name of ['phone.png', 'phone.html', 'shot-phone.jpg', 'shot-desktop.jpg']) fs.rmSync(path.join(dir, name), { force: true });
   }
   let upd = store.patchLead(lead.id, { demo: { ...(lead.demo || {}), ...(changed ? { shotAt: null, videoAt: null, videoInfo: null, videoDeskAt: null, videoDeskInfo: null, promoAt: null, promoInfo: null } : {}), config, slug, savedAt: Date.now() }, ...(lead.status === 'new' || lead.status === 'work' ? { status: 'demo', statusAt: Date.now() } : {}) });
   const s = store.settings();
@@ -1144,7 +1149,8 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
 const VIDEO_FILES = { phone: 'preview.mp4', desktop: 'preview-desktop.mp4' };
 const videoState = { id: '', name: '', mode: '', step: '', p: 0, startedAt: 0 };
 const readMuxer = () => (readEmbedded('public/vendor/mp4-muxer.js') || fs.readFileSync(path.join(PUBLIC, 'vendor', 'mp4-muxer.js'))).toString('utf8');
-async function recordVideos(lead, modes = ['phone', 'desktop']) {
+// bitrate: предел потока, чтобы ролик влез в Telegram (боту можно отправлять файлы до 50 МБ)
+async function recordVideos(lead, modes = ['phone', 'desktop'], { bitrate } = {}) {
   if (!lead.demo?.slug) throw new Error('Сначала сохраните демо');
   if (videoBusy) throw Object.assign(new Error('Уже записываю другое видео, подождите'), { code: 409 });
   videoBusy = true;
@@ -1158,7 +1164,7 @@ async function recordVideos(lead, modes = ['phone', 'desktop']) {
       videoState.mode = mode;
       videoState.p = 0;
       const r = await withTimeout(
-        pr.scrollVideo(selfUrl(`/demo/${slug}/?clean`), { muxerSrc, device: mode, onProgress: (p) => (videoState.p = p) }),
+        pr.scrollVideo(selfUrl(`/demo/${slug}/?clean`), { muxerSrc, device: mode, onProgress: (p) => (videoState.p = p), ...(bitrate ? { bitrate } : {}) }),
         900000,
         'Видео записывалось слишком долго',
       );
@@ -1175,6 +1181,31 @@ async function recordVideos(lead, modes = ['phone', 'desktop']) {
     Object.assign(videoState, { id: '', name: '', mode: '', p: 0, startedAt: 0 });
   }
 }
+
+// ───────── снимки демо: телефон в рамке и экран компьютера ─────────
+const SHOT_V = 2; // до второй версии сайт в рамке снимался в четверть экрана: такие снимки переделываем
+async function makeShots(id) {
+  const lead = store.getLead(id);
+  if (!lead?.demo?.slug) throw new Error('Сначала сохраните демо');
+  const { slug, savedAt } = lead.demo;
+  const { mod, error } = await loadModule('lib/demoshot.js');
+  if (!mod) throw new Error(`Снимки недоступны: ${error}`);
+  const r = await mod.demoShots(selfUrl(`/demo/${slug}/?clean`), lead.name);
+  const cur = store.getLead(id);
+  if (!cur?.demo?.slug || cur.demo.savedAt !== savedAt) throw Object.assign(new Error('Демо изменилось, повторите снимок'), { code: 409 });
+  const dir = path.join(store.SITES_DIR, slug);
+  fs.writeFileSync(path.join(dir, 'phone.png'), r.png);
+  fs.writeFileSync(path.join(dir, 'shot-phone.jpg'), r.phone);
+  fs.writeFileSync(path.join(dir, 'shot-desktop.jpg'), r.desktop);
+  store.markDemo(id, { shotAt: Date.now(), shotV: SHOT_V });
+  return store.getLead(id);
+}
+const shotSync = createShotSync({
+  makeShots,
+  fresh: (d) => d.shotV === SHOT_V && d.shotAt > (d.savedAt || 0),
+  busy: () => videoBusy || bulkDemo.running || searching > 0,
+  browser: async () => (await loadBrowser()).mod,
+});
 
 // ───────── личное видео для клиента: карты, проблема сайта, новый сайт с заявкой (lib/promo.js) ─────────
 async function recordPromo(id, { problem = true, price = false } = {}) {
@@ -1337,6 +1368,14 @@ async function api(req, res, url) {
   if (p === '/api/update' || p.startsWith('/api/update/')) return updateApi(req, res, url, { json, shutdown });
   // Telegram-бот: пульт программы (lib/tgbot.js)
   if (p === '/api/tgbot' || p.startsWith('/api/tgbot/')) return tgbotApi(req, res, url, { json, readBody });
+  // автозапуск вместе с Windows (lib/autostart.js)
+  if (p === '/api/autostart') {
+    try {
+      return json(res, 200, m === 'POST' ? await autostart.set((await readBody(req)).on === true) : await autostart.status());
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
   // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
@@ -1345,6 +1384,8 @@ async function api(req, res, url) {
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
       settings: publicSettings(),
+      // skip: проверочные запуски (scripts/verify-*) с пустой базой, окно условий им мешало бы
+      terms: { app: VERSION, accepted: store.settings().terms, skip: process.env.VITRINA_NO_TERMS === '1' },
       groups: GROUPS,
       statuses: STATUSES,
       kinds: KIND_LABEL,
@@ -1353,6 +1394,14 @@ async function api(req, res, url) {
       leads: store.allLeads().map(withDemoInfo),
       blacklist: store.blacklist().length,
     });
+  }
+
+  // согласие с условиями (public/terms.md, окно: public/js/terms.js). Работу сервера оно не держит
+  if (p === '/api/terms/accept' && m === 'POST') {
+    const b = await readBody(req);
+    const terms = { edition: String(b.edition || '').replace(/\D/g, '').slice(0, 6), app: VERSION, at: Date.now() };
+    store.updateSettings({ terms });
+    return json(res, 200, terms);
   }
 
   if (p === '/api/settings' && m === 'PUT') {
@@ -1371,7 +1420,7 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
@@ -1536,7 +1585,8 @@ async function api(req, res, url) {
 
   if (p === '/api/search' && m === 'POST') {
     const b = await readBody(req);
-    return runSearch(req, res, b);
+    searching++;
+    try { return await runSearch(req, res, b); } finally { searching--; }
   }
 
   if (p === '/api/leads' && m === 'POST') {
@@ -2028,7 +2078,7 @@ async function api(req, res, url) {
         }
         const modes = b.mode === 'phone' || b.mode === 'desktop' ? [b.mode] : ['phone', 'desktop'];
         try {
-          const upd = await recordVideos(lead, modes);
+          const upd = await recordVideos(lead, modes, b.forTelegram ? { bitrate: 7e6 } : {});
           return json(res, 200, { lead: withDemoInfo(upd), url: `/demo/${upd.demo.slug}/preview.mp4?t=${Date.now()}`, ...(upd.demo.videoInfo || {}) });
         } catch (e) {
           return json(res, e.code === 409 ? 409 : 500, { error: e.message });
@@ -2048,16 +2098,12 @@ async function api(req, res, url) {
       // Картинка демо на телефоне: отправить в мессенджер вместе со ссылкой
       if (act === 'shot' && m === 'POST') {
         if (!lead.demo?.slug) return json(res, 400, { error: 'Сначала сохраните демо' });
-        const slug = lead.demo.slug;
-        const dir = path.join(store.SITES_DIR, slug);
-        fs.writeFileSync(path.join(dir, 'phone.html'), phoneCardHtml(`/demo/${slug}/?clean`, lead.name));
-        const pr = await printer();
-        const png = await pr.screenshot(selfUrl(`/demo/${slug}/phone.html`), { width: 560, height: 980, scale: 2 });
-        const current = store.getLead(id);
-        if (current?.demo?.savedAt !== lead.demo.savedAt || !current?.demo) return json(res, 409, { error: 'Демо изменилось, повторите снимок' });
-        fs.writeFileSync(path.join(dir, 'phone.png'), png);
-        const upd = store.patchLead(id, { demo: { ...current.demo, shotAt: Date.now() } });
-        return json(res, 200, { lead: withDemoInfo(upd), url: `/demo/${slug}/phone.png?t=${Date.now()}` });
+        try {
+          const upd = await makeShots(id);
+          return json(res, 200, { lead: withDemoInfo(upd), url: `/demo/${upd.demo.slug}/phone.png?t=${Date.now()}` });
+        } catch (e) {
+          return json(res, e.code === 409 ? 409 : 500, { error: e.message });
+        }
       }
       if (act === 'html' && m === 'GET') {
         if (!lead.demo?.config) return json(res, 404, { error: 'Демо ещё не создано' });
@@ -2184,8 +2230,7 @@ const server = http.createServer(async (req, res) => {
       if (!f) return json(res, 403, {});
       // Демо-сайты и документы собраны из чужих данных (названия, отзывы с карт). Открываем их
       // в «песочнице»: их скрипты не получают доступ к программе и её /api/.
-      // phone.html — наша рамка с телефоном (внутри сам сайт, тоже в песочнице).
-      if (/\.html?$/i.test(f) && path.basename(f) !== 'phone.html') {
+      if (/\.html?$/i.test(f)) {
         res.setHeader('content-security-policy', "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-top-navigation-by-user-activation; frame-ancestors 'self'");
       }
       return serveFile(res, f);
@@ -2218,6 +2263,10 @@ export const ready = new Promise((resolve, reject) => {
     const url = `http://localhost:${PORT}`;
     console.log(`Витрина запущена: ${url}`);
     if (process.env.NO_OPEN !== '1' && process.platform === 'win32') exec(`start "" ${url}`);
+    // снимки до версии 2 были кривыми: забываем о них, программа сделает новые
+    for (const l of store.allLeads()) if (l.demo?.shotAt && l.demo.shotV !== SHOT_V) store.markDemo(l.id, { shotAt: null });
+    shotSync.start();
+    autostart.init().catch((e) => console.error('Автозапуск:', e.message));
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
     outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert }); // фоновая проверка мессенджеров по номеру
     // боты в контактах (Telegram на «bot», ссылки ?start=) из старых карточек: убрать из мессенджеров

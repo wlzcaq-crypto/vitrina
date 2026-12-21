@@ -4,6 +4,7 @@ import { api, toast } from './util.js';
 export const state = {
   leads: new Map(),
   settings: null,
+  terms: null, // { app, accepted, skip }: согласие с условиями (terms.js)
   groups: [],
   statuses: [],
   kinds: {},
@@ -54,6 +55,7 @@ export const emit = (ev, ...a) => (subs[ev] || []).forEach((f) => f(...a));
 export async function boot() {
   const s = await api('/api/state');
   state.settings = s.settings;
+  state.terms = s.terms || null;
   state.groups = s.groups;
   state.statuses = s.statuses;
   state.kinds = s.kinds;
