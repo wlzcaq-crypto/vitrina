@@ -100,7 +100,7 @@ test('Не писали: молчим до четвёртого открытия
 });
 test('«Хочу такой сайт»: заявка один раз, лишние дополнения отброшены', async () => {
   const { m } = await ev({ s: 's-press', v: 'own', t: 'want', ch: 'call', x: ['ai', 'maps', 'constructor', '<b>'], y: 'Премиум <x>' });
-  assert.match(m.v.text, /Хотят такой сайт: «Кафе press»/); assert.match(m.v.text, /просит позвонить\. Дополнительно: ИИ-консультант, Оформление карточек на картах\. Понравился вид: Премиум &lt;x&gt;/);
+  assert.match(m.v.text, /Хотят такой сайт: «Кафе press»/); assert.match(m.v.text, /просит позвонить\. Дополнительно: ИИ-консультант, Оформление карточек на картах\. Вид сайта: Премиум &lt;x&gt;/);
   const again = await ev({ s: 's-press', v: 'own', t: 'want', ch: 'msg' }); assert.ok(again.j.ok); assert.equal(again.m, undefined);
   const live = async (s) => (await (await fetch(base + '/api/e?s=' + s)).json()).want;
   assert.equal(await live('s-press'), true); assert.equal(await live('s-sold'), false); assert.equal(await live('чужой'), false);
