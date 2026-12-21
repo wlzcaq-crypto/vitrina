@@ -308,7 +308,7 @@ function panePub() {
 <div class="pub-box"><b style="font-weight:500">Куда выложить</b>
 <div class="row"><button class="btn" data-act="save-local">${icon('check')}Сохранить локально</button><a class="btn" href="/api/leads/${B.id}/demo/html" ${l.demo?.config || B.localUrl ? '' : 'hidden'}>${icon('download')}Скачать HTML</a></div>
 <button class="btn pri" data-act="publish" ${B.busy ? 'disabled' : ''}>${icon('upload')}Опубликовать на Vercel</button>
-${hasTok ? '' : `<p class="muted" style="font-size:12px;line-height:16px">Нужен токен Vercel, добавьте его в <a href="#/settings" data-act="to-settings" style="color:var(--accent)">настройках</a>. Токен создаётся в Vercel: Account Settings, Tokens.</p>`}
+${hasTok ? '' : `<p class="muted" style="font-size:12px;line-height:16px">Нужен токен Vercel, добавьте его в <a href="#/settings?s=sites" data-act="to-settings" style="color:var(--accent)">настройках</a>. Токен создаётся в Vercel: Account Settings, Tokens.</p>`}
 ${B.published ? `<div class="link-line"><span>${esc(B.published)}</span><button class="ibtn" data-act="copy-pub" title="Копировать">${icon('copy', 14)}</button><a class="ibtn" href="${esc(B.published)}" target="_blank" rel="noopener" title="Открыть">${icon('ext', 14)}</a></div>` : l?.demo?.publishedUrl ? '<p class="muted small">Старая ссылка сохранена в истории, но не подтверждена. Опубликуйте заново, чтобы получить публичную ссылку.</p>' : ''}</div>
 <div class="pub-box"><b style="font-weight:500">Дальше</b><p class="sec" style="font-size:13px;line-height:20px">Когда ссылка готова, вернитесь к карточке: сообщение владельцу подставит её само.</p><button class="btn" data-act="to-msg">${icon('send')}Перейти к сообщению</button></div>`;
 }
@@ -560,7 +560,7 @@ async function onClick(e) {
       if (B.dirty) { try { await save(true, false); } catch { return; } }
       if (B !== session || B.dirty) return;
       closeBuilder();
-      location.hash = '#/settings';
+      location.hash = '#/settings?s=sites';
       return;
     }
     case 'to-msg': {
