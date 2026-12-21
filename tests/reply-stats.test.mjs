@@ -71,3 +71,10 @@ test('мессенджеры: ответ засчитан там, где при�
   assert.deepEqual([by.wa.sent, by.wa.replied, by.wa.keen], [1, 1, 0]);
   assert.equal(by[''].label, 'Не записан');
 });
+
+test('переписка продолжилась: считаем по первому ответу, интерес не теряется', () => {
+  const l = lead({ status: 'replied', firstReply: { ch: 'max', kind: 'yes' }, reply: { ch: 'tg', kind: 'other' }, touches: [{ ch: 'max' }, { ch: 'tg' }] });
+  const by = Object.fromEntries(byChannel([l]).map((r) => [r.key, r]));
+  assert.deepEqual([by.max.replied, by.max.keen, by.tg.replied], [1, 1, 0]);
+  assert.equal(byChannel([lead({ status: 'replied', firstReply: { ch: 'tg', kind: 'other' }, reply: { ch: 'tg', kind: 'yes' }, touches: [{ ch: 'tg' }] })])[0].keen, 1);
+});

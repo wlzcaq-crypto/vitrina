@@ -7,7 +7,8 @@ export const CH_LABEL = { max: 'MAX', tg: 'Telegram', wa: 'WhatsApp', vk: 'VK' }
 export const isTouched = (l) => (l.touches || []).length > 0 || ['sent', 'replied', 'deal'].includes(l.status);
 export const isReplied = (l) => ['replied', 'deal'].includes(l.status) || (l.status === 'rejected' && (l.touches || []).length > 0);
 // «С интересом»: сделка или ответ, который программа разобрала как интерес. Автоответы и отказы сюда не попадают
-export const isKeen = (l) => l.status === 'deal' || l.reply?.kind === 'yes';
+// reply обновляется с каждым сообщением клиента, firstReply хранит самый первый ответ: интерес в любом из них считается
+export const isKeen = (l) => l.status === 'deal' || l.firstReply?.kind === 'yes' || l.reply?.kind === 'yes';
 
 const chsOf = (t) => String(t.ch || t.via || '').split('+').filter((c) => CH_LABEL[c]);
 
@@ -15,7 +16,8 @@ const chsOf = (t) => String(t.ch || t.via || '').split('+').filter((c) => CH_LAB
 export function channelsOf(l) {
   const used = [...new Set((l.touches || []).flatMap(chsOf))];
   if (!isReplied(l)) return { used, answered: '' };
-  if (CH_LABEL[l.reply?.ch]) return { used: used.includes(l.reply.ch) ? used : [...used, l.reply.ch], answered: l.reply.ch };
+  const ch = (l.firstReply ?? l.reply)?.ch;
+  if (CH_LABEL[ch]) return { used: used.includes(ch) ? used : [...used, ch], answered: ch };
   // статус поставил человек: считаем, что ответили там, куда писали последним
   return { used, answered: (l.touches || []).flatMap(chsOf).pop() || '' };
 }
