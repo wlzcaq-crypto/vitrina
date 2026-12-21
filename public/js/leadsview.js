@@ -148,7 +148,12 @@ ${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Ви�
     if (!root?.isConnected) return;
     const m = mode();
     vis = filtered().sort(byPin(SORT_FN[sortKey()] || SORT_FN.potential));
-    for (const id of [...sel]) if (!state.leads.has(id)) sel.delete(id);
+    // Bulk actions apply only to the current visible result, also after a filter or live data change.
+    if (sel.size) {
+      const shown = new Set(vis.map(l => l.id));
+      for (const id of sel) if (!shown.has(id)) sel.delete(id);
+      if (!shown.has(lastPick)) lastPick = null;
+    }
     updateCounts();
     const body = $('[data-body]', root);
     const total = opts.pool().length;
@@ -344,12 +349,18 @@ ${demo ? `<button role="menuitem" data-act="m-demo">Удалить демо-да
         case 'mode': state.prefs[opts.modeKey] = v; savePrefs(); animateNext = true; break;
         case 'clean-menu': return cleanMenu(b);
         case 'b-xlsx': {
+          const ids = [...sel];
+          if (!ids.length) return toast('Сначала выберите заведения');
+          const response = await fetch('/api/export.xlsx', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids }),
+          });
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Не удалось выгрузить таблицу');
+          const href = URL.createObjectURL(await response.blob());
           const a = document.createElement('a');
-          a.href = '/api/export.xlsx?ids=' + [...sel].join(',');
-          a.download = '';
+          a.href = href;
+          a.download = response.headers.get('content-disposition')?.match(/filename="(vitrina-[0-9-]+\.xlsx)"/)?.[1] || 'vitrina.xlsx';
           document.body.append(a);
-          a.click();
-          a.remove();
+          try { a.click(); } finally { a.remove(); setTimeout(() => URL.revokeObjectURL(href), 60000); }
           return;
         }
         case 'm-status': case 'm-kind': case 'm-demo': case 'm-all': return menuAction(act);
