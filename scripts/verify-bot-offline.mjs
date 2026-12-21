@@ -49,6 +49,7 @@ const program=hubFiles().find(x=>x.file==='api/tg.js').data;
 function harness({alive=false,old=false,copyUnsupported=false}={}){
  const calls=[],writes=[], reads=[];
  const fakeRedis=async cs=>cs.map(([cmd,k,field,...rest])=>{
+   if(cmd==='LRANGE')return [];if(cmd==='LLEN')return 0;
    if(cmd==='GET')return k==='pc'?(alive?'1':null):k==='pcAt'||k==='draftSnapshotAt'?now:null;
    if(cmd==='HGET'&&k==='cfg')return ({tgToken:'fake',tgChat:'42',tz:'UTC'})[field]||null;
    if(cmd==='HGET'&&k==='lc'){reads.push(field);return field===lead.id?JSON.stringify(old?{n:'Старая карточка'}:card.lc):null;}

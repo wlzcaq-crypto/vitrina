@@ -33,6 +33,7 @@ test('Online owner main menu and both tabs render and page via actual callback d
 const program=hubFiles().find(x=>x.file==='api/tg.js').data;const key='synth',proof=crypto.createHash('sha256').update(key+':tg').digest('hex');
 function offline(records=boot){let reads=0;
  const H={TG:'https://fixture.invalid',body:async r=>r.body,send:(res,status,value)=>Object.assign(res,{status,value}),redis:async cs=>cs.map(([cmd,k,field])=>{
+ if(cmd==='LRANGE')return [];if(cmd==='LLEN')return 0;
  if(cmd==='GET')return k==='pcAt'||k==='draftSnapshotAt'?now:null;
  if(cmd==='HGET'&&k==='cfg')return {tgToken:'fixture',tgChat:'42',tz:'UTC'}[field];
  if(cmd==='HGETALL'&&k==='li'){reads++;return Object.entries(records).flatMap(([k,r])=>[k,JSON.stringify(r)]);}
