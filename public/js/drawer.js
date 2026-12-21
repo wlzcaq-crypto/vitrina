@@ -474,7 +474,7 @@ ${orderBlock(l, !!busy3)}
 <div class="row2">${f('days', 'Срок', d.days ?? s.devDays ?? 7, 'дней')}${f('support', 'Абонплата за поддержку', d.support ?? 0, '₽/мес', '0, если без поддержки')}</div>
 <div><button class="btn" data-act="deal-save">Сохранить условия</button></div></div></div>
 ${clientBlock(l)}
-<div class="sect"><div class="sect-h"><h3>Документы</h3><span class="grow"></span>${!s.bizName || !s.bizInn ? `<a class="btn sm ghost" href="#/settings" data-act="close">Заполнить реквизиты</a>` : ''}</div>
+<div class="sect"><div class="sect-h"><h3>Документы</h3><span class="grow"></span>${!s.bizName || !s.bizInn ? `<a class="btn sm ghost" href="#/settings?s=me" data-act="close">Заполнить реквизиты</a>` : ''}</div>
 <div class="row">
 ${pct > 0 && pct < 100 ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="prepay" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на предоплату</button><button class="btn sm" data-act="doc" data-kind="invoice" data-part="final" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на остаток</button>` : `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="full" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт</button>`}
 ${d.support ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="support" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт за поддержку</button>` : ''}
