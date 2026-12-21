@@ -60,3 +60,10 @@ test('самозанятый и ООО получают свои нормы', ()
   assert.match(ooo, /ст\. 1296 ГК РФ/);
   assert.doesNotMatch(ooo, /1288|1290|Мой налог/);
 });
+
+test('адрес демо стоит только в определении черновика, в составе работ и акте его нет', () => {
+  const html = contractHtml(lead, deal, s);
+  assert.equal(html.split('https://utro.example').length, 2);
+  assert.match(points(html).get('1.2'), /https:\/\/utro\.example/);
+  assert.match(html, /Адрес сайта: _+\./);
+});
