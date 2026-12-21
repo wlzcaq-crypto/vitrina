@@ -184,7 +184,7 @@ function renderList() {
   if (!msgs.length) {
     list.innerHTML = `<div class="ai-empty">
 <p class="ai-hi">Спросите про базу или открытое заведение, или попросите сделать: «найди кофейни в Самаре без сайта», «переведи в работу», «впиши телефон», «ответь клиенту».</p>
-${noAi ? '<p class="ai-warn">Нейросеть не подключена. Вставьте ключ в <a href="#/settings" data-ai="settings">Настройках</a>, в карточке «Нейросеть».</p>' : ''}
+${noAi ? '<p class="ai-warn">Нейросеть не подключена. Вставьте ключ в <a href="#/settings?s=ai" data-ai="settings">Настройках</a>, в карточке «Нейросеть».</p>' : ''}
 <div class="ai-sug">${suggestions().map((s) => `<button type="button" data-ai="ask">${esc(s)}</button>`).join('')}</div></div>`;
     return;
   }

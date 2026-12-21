@@ -1,0 +1,29 @@
+/* Выпадающие списки в стиле программы. Список остаётся обычным <select>: клавиатура, поиск по буквам и события те же.
+   Где браузер ещё не умеет base-select (Mac, Linux), остаётся системный список. */
+@supports (appearance: base-select){
+  .sel,.sel::picker(select){appearance:base-select}
+  .sel{display:inline-flex;align-items:center;justify-content:flex-start;text-align:left;cursor:pointer;min-height:0;line-height:20px}
+  .sel::picker-icon{display:none} /* стрелка уже нарисована фоном поля */
+  .sel:open{border-color:rgba(232,163,61,.6)}
+  .sel::picker(select){
+    margin:6px 0;padding:6px;min-width:max(anchor-size(self-inline),160px);max-width:min(560px,calc(100vw - 24px));max-height:min(360px,60vh);
+    overflow:auto;overscroll-behavior:contain;color:var(--t1);background:#1f1f22;border:1px solid var(--line-2);border-radius:12px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 16px 40px -8px rgba(0,0,0,.7),0 0 32px -12px rgba(255,255,255,.14);
+    opacity:0;transform:translateY(-4px);
+    transition:opacity .14s var(--ease),transform .14s var(--ease),overlay .14s allow-discrete,display .14s allow-discrete;
+  }
+  .sel:open::picker(select){opacity:1;transform:none}
+  @starting-style{.sel:open::picker(select){opacity:0;transform:translateY(-4px)}}
+  .sel option{
+    display:flex;align-items:center;gap:12px;min-height:34px;padding:7px 10px;border-radius:8px;
+    font:400 14px/20px var(--sans);color:var(--t2);white-space:normal;cursor:pointer;outline:none;box-shadow:none;
+  }
+  .sel option:hover,.sel option:focus-visible{box-shadow:none;background:rgba(237,237,237,.08);color:var(--t1)}
+  .sel option:checked{color:var(--t1);background:rgba(232,163,61,.12)}
+  .sel option:checked:hover,.sel option:checked:focus-visible{background:rgba(232,163,61,.2)}
+  .sel option:disabled{opacity:.45;cursor:default}
+  .sel option::checkmark{
+    order:1;margin-left:auto;flex:none;width:16px;height:16px;content:"";background:var(--accent);
+    mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/contain no-repeat;
+  }
+}

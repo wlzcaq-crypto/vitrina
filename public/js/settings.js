@@ -1,131 +1,242 @@
 import { $, $$, esc, icon, api, toast } from './util.js';
-import { state, emit, bulkDelete } from './state.js';
+import { state, emit, bulkDelete, savePrefs } from './state.js';
 import { openAddLead, openImport, confirmModal } from './modals.js';
 import { botCardHtml, mountBotCard } from './tgbot.js';
 import { outreachCardHtml, mountOutreachCard } from './outreach.js';
 import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
 
-let root;
+// Разделы настроек. Новая настройка: добавьте карточку <section class="set-card"> в cards нужного раздела;
+// если карточке нужно что-то загрузить, допишите функцию в mount. Поиск по настройкам найдёт её сам, по тексту.
+// Простое поле, которое сохраняется само при изменении, достаточно вписать в FIELDS.
+// Ссылка сразу на раздел: #/settings?s=<id>.
+const SECTIONS = [
+  { id: 'me', name: 'Вы и реквизиты', icon: 'user', hint: 'Имя, контакт, цены, данные для счёта и договора', cards: (s) => [meCard(s), bizCard(s)] },
+  { id: 'price', name: 'Прайс', icon: 'wallet', hint: 'Картинка с ценами и PDF для клиента', cards: () => [pricelistCardHtml()], mount: [mountPricelistCard] },
+  { id: 'search', name: 'Поиск заведений', icon: 'search', hint: 'Откуда брать заведения и кого не показывать', cards: (s) => [sourceCard(s), dgisCard(s), browserCard(s), blacklistCard(s)], mount: [loadBlacklist] },
+  { id: 'messages', name: 'Сообщения', icon: 'pen', hint: 'Как писать и когда напоминать о себе', cards: (s) => [writingCard(s), followupCard(s)] },
+  { id: 'outreach', name: 'Мессенджеры и рассылка', icon: 'send', hint: 'Вход в мессенджеры, лимиты, паузы, ответы', cards: () => [outreachCardHtml()], mount: [mountOutreachCard] },
+  { id: 'sites', name: 'Демо-сайты', icon: 'globe', hint: 'Публикация демо в интернете', cards: (s) => [publishCard(s)] },
+  { id: 'bot', name: 'Telegram и заявки', icon: 'bell', hint: 'Бот-пульт, уведомления и заявки с демо', cards: (s) => [botCardHtml(), hubCard(s)], mount: [(el) => mountBotCard(el, state.settings)] },
+  { id: 'ai', name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`] },
+  { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', cards: (s) => [backupCard(s), dataCard(s)], mount: [loadBackups] },
+  { id: 'show', name: 'Discord и TikTok', icon: 'play', hint: 'Статус в Discord и цифры для видео', cards: (s) => [discordCard(s), tiktokCard(s)], mount: [loadDiscord] },
+];
 
-export function mountSettings(el) {
+// Поля, которые сохраняются сразу при изменении
+const FIELDS = ['browser', 'dgisTier', 'senderName', 'senderContact', 'priceFrom', 'priceSupport', 'showRibbon', 'wantButton', 'autoPublish', 'linkFirst', 'shortMsg', 'caseWork', 'caseUrl', 'followupDays', 'followupMax', 'bizName', 'bizStatus', 'bizInn', 'bizCity', 'bizBank', 'prepayPercent', 'devDays', 'tiktokMode', 'dgisKey', 'vercelToken'];
+const fieldValue = (el) => (el.type === 'checkbox' ? el.checked : el.value.trim());
+
+let root;
+let section = '';
+let stamp = 0; // растёт после refresh: раздел со старым номером перерисуется, когда его откроют
+
+const panel = (id) => $(`.set-sec[data-sec="${id}"]`, root);
+
+export function mountSettings(el, wanted = '') {
   root = el;
-  const s = state.settings;
-  const keyField = (id, label, set, masked, ph) => `<div class="field"><label for="${id}">${label}</label><div class="key-row"><input class="inp" id="${id}" type="password" autocomplete="off" placeholder="${set ? masked + ' (сохранён)' : ph}"><button class="btn" data-act="test" data-k="${id}">Проверить</button>${set ? `<button class="btn ghost danger" data-act="clear" data-k="${id}" title="Удалить ключ">${icon('trash')}</button>` : ''}</div><div class="res" id="${id}-res"></div></div>`;
-  root.innerHTML = `<div class="head"><h1>Настройки</h1></div>
-<div class="settings"><div class="set-grid">
-<section class="set-card"><h2>Где искать заведения</h2>
+  root.innerHTML = `<div class="head"><h1>Настройки</h1><span class="sub set-saved" id="set-saved" role="status"></span></div>
+<div class="set-wrap"><nav class="set-nav" aria-label="Разделы настроек">
+<div class="srch">${icon('search', 16)}<input class="inp" id="set-q" type="search" autocomplete="off" placeholder="Найти настройку" aria-label="Найти настройку"></div>
+<div class="set-tabs">${SECTIONS.map((x) => `<button type="button" class="nav-i" data-act="section" data-v="${x.id}" title="${x.hint}">${icon(x.icon, 18)}<span>${x.name}</span></button>`).join('')}</div></nav>
+<div class="settings"><p class="muted set-none" id="set-none" hidden></p>${SECTIONS.map((x) => `<div class="set-sec" data-sec="${x.id}" hidden><div class="set-sec-h"><h2>${x.name}</h2><p>${x.hint}</p></div><div class="set-grid"></div></div>`).join('')}</div></div>`;
+  root.addEventListener('click', onClick);
+  root.addEventListener('input', onInput);
+  root.addEventListener('change', onChange);
+  const known = (id) => SECTIONS.some((x) => x.id === id);
+  openSection(known(wanted) ? wanted : known(state.prefs.settingsSection) ? state.prefs.settingsSection : 'me');
+}
+
+/** Нарисовать раздел, если его ещё нет или он устарел. Начатый ввод не затираем. */
+async function renderSection(id, force = false) {
+  const p = panel(id), def = SECTIONS.find((x) => x.id === id);
+  if (!p || (!force && p.dataset.stamp && (p.dataset.stamp === String(stamp) || p.dataset.dirty))) return;
+  p.dataset.stamp = String(stamp);
+  delete p.dataset.dirty;
+  const grid = $('.set-grid', p);
+  grid.innerHTML = def.cards(state.settings).join('');
+  await Promise.all((def.mount || []).map((f) => f(grid)));
+}
+
+function openSection(id) {
+  section = id;
+  state.prefs.settingsSection = id;
+  savePrefs();
+  // адрес меняем без события hashchange: иначе весь экран соберётся заново
+  history.replaceState(null, '', '#/settings?s=' + id);
+  $('#set-q', root).value = '';
+  renderSection(id);
+  applySearch();
+  $('.settings', root).scrollTop = 0;
+}
+
+// ───────── поиск по настройкам ─────────
+const norm = (x) => x.toLowerCase().replace(/ё/g, 'е');
+const textOf = (el) => norm([el.textContent, ...$$('[placeholder]', el).map((x) => x.placeholder)].join(' '));
+
+function applySearch() {
+  const words = norm($('#set-q', root).value).split(/\s+/).filter(Boolean);
+  const has = (text) => words.every((w) => text.includes(w));
+  let found = 0;
+  $$('.hit', root).forEach((x) => x.classList.remove('hit'));
+  for (const def of SECTIONS) {
+    const p = panel(def.id);
+    const whole = words.length > 0 && has(norm(def.name));
+    let shown = 0;
+    for (const card of $$('.set-card', p)) {
+      const ok = !words.length || whole || has(textOf(card));
+      card.hidden = !ok;
+      if (!ok) continue;
+      shown++;
+      if (words.length) $$('.field, .tog, .msgr-svc', card).forEach((x) => !$('.field', x) && x.classList.toggle('hit', has(textOf(x))));
+    }
+    p.hidden = words.length ? !shown : def.id !== section;
+    found += shown;
+  }
+  $$('.set-tabs .nav-i', root).forEach((b) => {
+    const on = !words.length && b.dataset.v === section;
+    b.classList.toggle('on', on);
+    if (on) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+  });
+  const none = $('#set-none', root);
+  none.hidden = !words.length || found > 0;
+  none.textContent = 'Ничего не нашлось. Попробуйте одно слово, например «лимит», «токен» или «ИНН».';
+}
+
+async function onInput(e) {
+  const t = e.target;
+  if (t.id === 'set-q') {
+    const view = root;
+    applySearch();
+    $('.settings', root).scrollTop = 0;
+    if (!t.value.trim()) return void renderSection(section);
+    // часть карточек загружается с сервера: ищем и по ним, когда придут
+    await Promise.all(SECTIONS.map((x) => renderSection(x.id)));
+    if (view === root && view.isConnected) applySearch();
+    return;
+  }
+  if (t.id === 'aiModelSearch') return renderModels();
+  const p = t.closest('.set-sec');
+  if (p && !FIELDS.includes(t.id)) p.dataset.dirty = '1';
+}
+
+let savedTimer = 0;
+async function saveFields(els) {
+  const view = root, body = {};
+  for (const el of els) {
+    const v = fieldValue(el);
+    if (el.type === 'password' && !v) continue; // пустое поле не трогает сохранённый ключ
+    body[el.id] = v;
+  }
+  const r = await api('/api/settings', { method: 'PUT', body });
+  state.settings = r;
+  emit('settings');
+  const out = view === root && $('#set-saved', root);
+  if (out) {
+    out.textContent = 'Сохранено';
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => (out.textContent = ''), 2500);
+  }
+  if (body.dgisKey || body.vercelToken) {
+    stamp++; // подсказки в других разделах зависят от ключей
+    if (out && !panel(section).contains(els[0])) renderSection(section); // пока ключ сохранялся, открыли другой раздел
+  }
+  return r;
+}
+
+async function onChange(e) {
+  const t = e.target;
+  if (t.id === 'aiProvider') { aiModels = []; return void ($('#ai-card', root).innerHTML = aiCard(state.settings, t.value)); }
+  if (t.id === 'aiFormat') return void ($('#aiUrl', root).placeholder = t.value === 'anthropic' ? 'https://api.example.com' : 'https://api.example.com/v1');
+  if (t.id === 'bk-keys') return void ($('#bk-dl', root).href = '/api/backup' + (t.checked ? '?keys=1' : ''));
+  if (t.id === 'bk-file') return restoreFromFile(t);
+  if (t.id === 'discordRpc' || t.id === 'discordStats') return saveDiscord();
+  if (!FIELDS.includes(t.id)) return;
+  try {
+    const r = await saveFields([t]);
+    if (t.id === 'browser' && r.browserRestart) toast('Сохранено. Новый браузер включится после перезапуска программы');
+    if (t.id === 'tiktokMode') toast(t.checked ? 'Кнопка «TikTok» появилась в статистике' : 'Кнопка «TikTok» скрыта');
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+}
+
+// ───────── карточки ─────────
+const keyField = (id, label, set, masked, ph) => `<div class="field"><label for="${id}">${label}</label><div class="key-row"><input class="inp" id="${id}" type="password" autocomplete="off" placeholder="${set ? masked + ' (сохранён)' : ph}"><button class="btn" data-act="test" data-k="${id}">Проверить</button>${set ? `<button class="btn ghost danger" data-act="clear" data-k="${id}" title="Удалить ключ">${icon('trash')}</button>` : ''}</div><div class="res" id="${id}-res"></div></div>`;
+
+const sourceCard = (s) => `<section class="set-card"><h2>Где искать заведения</h2>
 <p class="hint">Источник по умолчанию для поиска. В самом поиске его можно поменять для одного запуска.</p>
 <div class="radios" role="radiogroup" aria-label="Источник по умолчанию">${state.providers.map((p) => `<button role="radio" aria-checked="${s.provider === p.id}" class="radio ${s.provider === p.id ? 'on' : ''} ${p.available ? '' : 'off'}" data-act="provider" data-v="${p.id}"><i></i><span><b>${esc(p.name)}</b><small>${esc(p.hint)}</small></span>${p.available ? '' : '<em>скоро</em>'}</button>`).join('')}</div>
-<div class="row"><button class="btn" data-act="test-prov">Проверить источник</button><span class="res" id="prov-res"></span></div></section>
+<div class="row"><button class="btn" data-act="test-prov">Проверить источник</button><span class="res" id="prov-res"></span></div></section>`;
 
-<section class="set-card"><h2>Браузер для отчётов</h2>
+const browserCard = (s) => `<section class="set-card"><h2>Браузер для отчётов</h2>
 <p class="hint">Для снимков, проверки сайтов и PDF используется отдельный профиль. Ссылки на карты открываются только по вашему нажатию.</p>
 <div class="field"><label for="browser">Движок для снимков</label><select class="sel" id="browser">${[['auto', 'Автоматически: Edge, если нет, то Chrome'], ['edge', 'Microsoft Edge'], ['chrome', 'Google Chrome']].map(([v, n]) => `<option value="${v}" ${s.browser === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
-<div class="row"><button class="btn" data-act="br-show">${icon('monitor', 16)}Показать окно браузера</button><button class="btn ghost" data-act="br-close">Закрыть браузер</button></div></section>
+<div class="row"><button class="btn" data-act="br-show">${icon('monitor', 16)}Показать окно браузера</button><button class="btn ghost" data-act="br-close">Закрыть браузер</button></div></section>`;
 
-<section class="set-card"><h2>2ГИС API</h2>
+const dgisCard = (s) => `<section class="set-card"><h2>2ГИС API</h2>
 <p class="hint">Нужен только для источника «2ГИС API». Ключ берётся в <a href="https://platform.2gis.ru/" target="_blank" rel="noopener">кабинете платформы 2ГИС</a>. Если контакты закрыты, ищите с фильтром «Все» и проверяйте сайт вручную.</p>
 ${keyField('dgisKey', 'Ключ API', s.has.dgisKey, s.masked.dgisKey, 'Вставьте ключ')}
-<div class="field"><label for="dgisTier">Тариф ключа</label><select class="sel" id="dgisTier"><option value="demo" ${s.dgisTier === 'demo' ? 'selected' : ''}>Демо: по 10 на страницу, до 5 страниц</option><option value="full" ${s.dgisTier === 'full' ? 'selected' : ''}>Платный: по 50 на страницу</option></select></div></section>
+<div class="field"><label for="dgisTier">Тариф ключа</label><select class="sel" id="dgisTier"><option value="demo" ${s.dgisTier === 'demo' ? 'selected' : ''}>Демо: по 10 на страницу, до 5 страниц</option><option value="full" ${s.dgisTier === 'full' ? 'selected' : ''}>Платный: по 50 на страницу</option></select></div></section>`;
 
-<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>
-
-<section class="set-card"><h2>Публикация демо</h2>
+const publishCard = (s) => `<section class="set-card"><h2>Публикация демо</h2>
 <p class="hint">Для публикации нужен <a href="https://vercel.com/account/tokens" target="_blank" rel="noopener">токен Vercel</a>. Перед публикацией проверьте содержимое сайта и условия своего тарифа. Удаление из базы не снимает опубликованный сайт.</p>
 ${keyField('vercelToken', 'Токен Vercel', s.has.vercelToken, s.masked.vercelToken, 'Вставьте токен')}
-<label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish === true ? 'checked' : ''}><span class="sw"></span>Публиковать демо при нажатии «Сохранить»: ссылка сама попадёт в сообщение</label></section>
+<label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish === true ? 'checked' : ''}><span class="sw"></span>Публиковать демо при нажатии «Сохранить»: ссылка сама попадёт в сообщение</label>
+<label class="tog"><input type="checkbox" id="showRibbon" ${s.showRibbon ? 'checked' : ''}><span class="sw"></span>Плашка «Демо-версия» на новых демо</label>
+<label class="tog"><input type="checkbox" id="wantButton" ${s.wantButton !== false ? 'checked' : ''}><span class="sw"></span>Кнопки «Хочу такой сайт» и «Что ещё можно добавить» на опубликованных демо: цена, срок и заявка вам в бот. Нужен сборщик заявок</label></section>`;
 
-${botCardHtml()}
-
-${outreachCardHtml()}
-
-${hubCard(s)}
-
-<section class="set-card"><h2>Повторные касания</h2>
+const followupCard = (s) => `<section class="set-card"><h2>Повторные касания</h2>
 <p class="hint">Когда вы отмечаете сообщение отправленным, программа ждёт ответа. Если ответа нет, заведение появится в «Напомнить» с готовым текстом. Третье касание идёт через удвоенный срок.</p>
 <div class="row2"><div class="field"><label for="followupDays">Напомнить через, дней</label><input class="inp mono" id="followupDays" type="number" min="1" max="30" value="${s.followupDays ?? 3}"></div><div class="field"><label for="followupMax">Сколько напоминаний</label><select class="sel" id="followupMax">${[0, 1, 2, 3].map((n) => `<option value="${n}" ${Number(s.followupMax ?? 2) === n ? 'selected' : ''}>${n === 0 ? 'Не напоминать' : n}</option>`).join('')}</select></div></div>
-<div><button class="btn" data-act="save-me">Сохранить</button></div></section>
+<div><button class="btn" data-act="save-me">Сохранить</button></div></section>`;
 
-<section class="set-card"><h2>Реквизиты для счёта и договора</h2>
+const bizCard = (s) => `<section class="set-card"><h2>Реквизиты для счёта и договора</h2>
 <p class="hint">Попадают в счёт и договор. Договор это шаблон под самозанятого или ИП: прочитайте его перед первой отправкой.</p>
 <div class="row2"><div class="field"><label for="bizName">ФИО или название</label><input class="inp" id="bizName" value="${esc(s.bizName || '')}" placeholder="Иванов Иван Иванович"></div><div class="field"><label for="bizStatus">Статус</label><select class="sel" id="bizStatus">${['Самозанятый', 'ИП', 'ООО'].map((x) => `<option ${s.bizStatus === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>
 <div class="row2"><div class="field"><label for="bizInn">ИНН</label><input class="inp mono" id="bizInn" value="${esc(s.bizInn || '')}" inputmode="numeric"></div><div class="field"><label for="bizCity">Город в договоре</label><input class="inp" id="bizCity" value="${esc(s.bizCity || '')}" placeholder="г. Москва"></div></div>
 <div class="field"><label for="bizBank">Реквизиты для оплаты</label><textarea class="txt" id="bizBank" rows="3" placeholder="Банк, БИК, счёт или номер карты и телефон для СБП">${esc(s.bizBank || '')}</textarea></div>
 <div class="row2"><div class="field"><label for="prepayPercent">Предоплата по умолчанию, %</label><input class="inp mono" id="prepayPercent" type="number" min="0" max="100" step="10" value="${s.prepayPercent ?? 50}"></div><div class="field"><label for="devDays">Срок по умолчанию, дней</label><input class="inp mono" id="devDays" type="number" min="1" max="90" value="${s.devDays ?? 7}"></div></div>
-<div><button class="btn" data-act="save-me">Сохранить</button></div></section>
+<div><button class="btn" data-act="save-me">Сохранить</button></div></section>`;
 
-<section class="set-card"><h2>Чёрный список</h2>
+const blacklistCard = (s) => `<section class="set-card"><h2>Чёрный список</h2>
 <p class="hint">Кому уже писали, кто отказал или с кем не хотите работать. Такие заведения больше не появляются в поиске, даже из другого источника. Повторы тех, с кем уже идёт переписка, в поиск тоже не попадают.</p>
-<div id="bl-list" class="bl-list"><p class="muted small">Загружаю…</p></div></section>
+<div id="bl-list" class="bl-list"><p class="muted small">Загружаю…</p></div></section>`;
 
-<section class="set-card"><h2>Вы и ваши цены</h2>
+const meCard = (s) => `<section class="set-card"><h2>Вы и ваши цены</h2>
 <p class="hint">Эти данные попадают в текст сообщения и в плашку на демо-сайте.</p>
 <div class="row2"><div class="field"><label for="senderName">Как вас зовут</label><input class="inp" id="senderName" value="${esc(s.senderName)}"></div><div class="field"><label for="senderContact">Как с вами связаться</label><input class="inp" id="senderContact" value="${esc(s.senderContact)}" placeholder="@telegram или телефон"></div></div>
 <div class="row2"><div class="field"><label for="priceFrom">Цена сайта от, ₽</label><input class="inp mono" id="priceFrom" type="number" min="0" step="500" value="${s.priceFrom}"></div><div class="field"><label for="priceSupport">Поддержка в месяц, ₽</label><input class="inp mono" id="priceSupport" type="number" min="0" step="100" value="${s.priceSupport}"></div></div>
-<label class="tog"><input type="checkbox" id="showRibbon" ${s.showRibbon ? 'checked' : ''}><span class="sw"></span>Плашка «Демо-версия» на новых демо</label>
+<div><button class="btn" data-act="save-me">Сохранить</button></div></section>`;
+
+const writingCard = (s) => `<section class="set-card"><h2>Как писать клиентам</h2>
+<p class="hint">Действует на все готовые тексты: в карточке, в боте и в авторассылке.</p>
 <label class="tog"><input type="checkbox" id="linkFirst" ${s.linkFirst ? 'checked' : ''}><span class="sw"></span>Ссылка на демо сразу в первом сообщении (по умолчанию выключено: сначала спрашиваем «Могу скинуть скрин, посмотрите?», так отвечают чаще)</label>
 <label class="tog"><input type="checkbox" id="shortMsg" ${s.shortMsg ? 'checked' : ''}><span class="sw"></span>Короткие сообщения и ответы на возражения: одна-две фразы (то же переключается кнопкой «Коротко» в карточке)</label>
 <div class="row2"><div class="field"><label for="caseWork">Ваша похожая работа, для подхода «Опыт»</label><input class="inp" id="caseWork" value="${esc(s.caseWork || '')}" placeholder="например: сайт с онлайн-записью для барбершопа «Бритва»"></div><div class="field"><label for="caseUrl">Ссылка на эту работу</label><input class="inp" id="caseUrl" value="${esc(s.caseUrl || '')}" placeholder="https://…"></div></div>
 <p class="hint">Пустое поле: кнопки «Опыт» в сообщении не будет. Пишите только настоящую работу, придуманный опыт быстро всплывает.</p>
-<div><button class="btn pri" data-act="save-me">Сохранить</button></div></section>
+<div><button class="btn" data-act="save-me">Сохранить</button></div></section>`;
 
-${pricelistCardHtml()}
-
-<section class="set-card"><h2>Discord: «Играет в Storefront Tycoon»</h2>
+const discordCard = (s) => `<section class="set-card"><h2>Discord: «Играет в Storefront Tycoon»</h2>
 <p class="hint">Пока Витрина открыта, у вас в Discord висит «Играет в Storefront Tycoon» с припиской «Делает деньги прямо сейчас» и счётчиком воронки. Один раз, минута: откройте <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Discord Developer Portal</a>, нажмите New Application, назовите <b>Storefront Tycoon</b>, загрузите иконку, затем в Rich Presence → Art Assets добавьте ту же картинку с именем <b>logo</b>. Скопируйте Application ID со страницы General Information и вставьте сюда. Discord на компьютере должен быть запущен, в его настройках «Активность» → «Показывать текущую активность» включено.</p>
 <div class="field"><label for="discordAppId">Application ID</label><div class="key-row"><input class="inp mono" id="discordAppId" inputmode="numeric" autocomplete="off" value="${esc(s.discordAppId || '')}" placeholder="например 1318512345678901234"><button class="btn" data-act="discord-save">Сохранить</button></div><div class="res" id="discord-res"></div></div>
 <label class="tog"><input type="checkbox" id="discordRpc" ${s.discordRpc !== false ? 'checked' : ''}><span class="sw"></span>Показывать статус в Discord</label>
-<label class="tog"><input type="checkbox" id="discordStats" ${s.discordStats !== false ? 'checked' : ''}><span class="sw"></span>Показывать цифры: сколько заведений в воронке, демо, ответов и сделок (без названий)</label></section>
+<label class="tog"><input type="checkbox" id="discordStats" ${s.discordStats !== false ? 'checked' : ''}><span class="sw"></span>Показывать цифры: сколько заведений в воронке, демо, ответов и сделок (без названий)</label></section>`;
 
-<section class="set-card"><h2>Режим для TikTok</h2>
+const tiktokCard = (s) => `<section class="set-card"><h2>Режим для TikTok</h2>
 <p class="hint">В «Статистике» появится кнопка «TikTok». В этом режиме вы сами вписываете цифры: заведения, сообщения, ответы, сделки, деньги, ниши, и страница красиво показывает их для записи видео, с «набегающими» числами и кадром без лишних кнопок. Настоящая база не меняется, Discord и Telegram продолжают показывать настоящие цифры.</p>
-<label class="tog"><input type="checkbox" id="tiktokMode" ${s.tiktokMode ? 'checked' : ''}><span class="sw"></span>Показывать кнопку «TikTok» в статистике</label></section>
+<label class="tog"><input type="checkbox" id="tiktokMode" ${s.tiktokMode ? 'checked' : ''}><span class="sw"></span>Показывать кнопку «TikTok» в статистике</label></section>`;
 
-<section class="set-card"><h2>Excel и резервная копия</h2>
+const backupCard = (s) => `<section class="set-card"><h2>Excel и резервная копия</h2>
 <p class="hint">Таблица Excel со всеми заведениями: контакты, статусы, касания, оплаты. Копия базы сама сохраняется раз в сутки в папку data\\backups рядом с программой, там лежат последние 20.</p>
 <div class="row"><a class="btn" href="/api/export.xlsx" download>${icon('download')}Скачать Excel</a><a class="btn" id="bk-dl" href="/api/backup" download>${icon('download')}Скачать копию базы</a><button class="btn" data-act="bk-now">${icon('check')}Сделать копию сейчас</button></div>
 <label class="tog"><input type="checkbox" id="bk-keys"><span class="sw"></span>Вместе с ключами нейросетей, 2ГИС и Vercel (храните такой файл только у себя)</label>
 <div id="bk-list" class="bl-list"><p class="muted small">Загружаю…</p></div>
-<div class="row"><label class="btn ghost">${icon('upload')}Восстановить из файла<input type="file" id="bk-file" accept=".json,application/json" hidden></label></div></section>
+<div class="row"><label class="btn ghost">${icon('upload')}Восстановить из файла<input type="file" id="bk-file" accept=".json,application/json" hidden></label></div></section>`;
 
-<section class="set-card"><h2>База</h2>
+const dataCard = (s) => `<section class="set-card"><h2>База</h2>
 <p class="hint">Сейчас в базе: ${state.leads.size}. Демо-данные придуманы, писать по ним некому. Удалить по статусу или нише можно в воронке: кнопка «Очистить».</p>
-<div class="row"><button class="btn" data-act="add">${icon('plus')}Добавить вручную</button><button class="btn" data-act="import">${icon('upload')}Импорт списком</button><button class="btn danger" data-act="drop-demo">${icon('trash')}Удалить демо-данные</button><button class="btn danger" data-act="drop-all">${icon('trash')}Удалить всё</button></div></section>
-</div></div>`;
-  root.addEventListener('click', onClick);
-  loadBlacklist();
-  loadBackups();
-  loadDiscord();
-  mountBotCard(root, s);
-  mountOutreachCard(root);
-  mountPricelistCard(root);
-  root.addEventListener('input', (e) => { if (e.target.id === 'aiModelSearch') renderModels(); });
-  root.addEventListener('change', async (e) => {
-    if (e.target.id === 'aiProvider') { aiModels = []; return void ($('#ai-card', root).innerHTML = aiCard(state.settings, e.target.value)); }
-    if (e.target.id === 'aiFormat') return void ($('#aiUrl', root).placeholder = e.target.value === 'anthropic' ? 'https://api.example.com' : 'https://api.example.com/v1');
-    if (e.target.id === 'bk-keys') return void ($('#bk-dl', root).href = '/api/backup' + (e.target.checked ? '?keys=1' : ''));
-    if (e.target.id === 'bk-file') return restoreFromFile(e.target);
-    if (e.target.id === 'discordRpc' || e.target.id === 'discordStats') return saveDiscord();
-    if (e.target.id === 'tiktokMode') {
-      try {
-        await api('/api/settings', { method: 'PUT', body: { tiktokMode: e.target.checked } });
-        state.settings.tiktokMode = e.target.checked;
-        toast(e.target.checked ? 'Кнопка «TikTok» появилась в статистике' : 'Кнопка «TikTok» скрыта');
-      } catch (err) {
-        toast(err.message, 'err');
-      }
-      return;
-    }
-    if (e.target.id !== 'browser') return;
-    try {
-      const r = await api('/api/settings', { method: 'PUT', body: { browser: e.target.value } });
-      state.settings.browser = e.target.value;
-      toast(r.browserRestart ? 'Сохранено. Новый браузер включится после перезапуска программы' : 'Сохранено');
-    } catch (err) {
-      toast(err.message, 'err');
-    }
-  });
-}
+<div class="row"><button class="btn" data-act="add">${icon('plus')}Добавить вручную</button><button class="btn" data-act="import">${icon('upload')}Импорт списком</button><button class="btn danger" data-act="drop-demo">${icon('trash')}Удалить демо-данные</button><button class="btn danger" data-act="drop-all">${icon('trash')}Удалить всё</button></div></section>`;
 
 // ───────── нейросеть ─────────
 // Провайдер из списка (DeepSeek, ChatGPT, Claude, Gemini) или свой: адрес, формат (OpenAI или Anthropic), ключ и любая модель.
@@ -198,13 +309,14 @@ async function aiAction(act, btn) {
   if (f.key && p) body[p.keyField] = f.key;
   await api('/api/settings', { method: 'PUT', body });
   toast(`Сохранено: тексты пишет ${p?.name || 'нейросеть'}`);
-  await refresh();
+  await refresh('ai');
 }
 
 async function onClick(e) {
   const b = e.target.closest('[data-act]');
   if (!b) return;
-  const act = b.dataset.act, k = b.dataset.k;
+  const act = b.dataset.act, k = b.dataset.k, sec = b.closest('.set-sec')?.dataset.sec;
+  if (act === 'section') return openSection(b.dataset.v);
   try {
     if (act === 'ai-pick') { $('#aiModel', root).value = b.dataset.v; renderModels(); $('#ai-res', root).className = 'res'; $('#ai-res', root).textContent = `Выбрана ${b.dataset.v}. Нажмите «Проверить», потом «Сохранить».`; return; }
     if (act === 'ai-test' || act === 'ai-save' || act === 'ai-models') return await aiAction(act, b);
@@ -218,24 +330,17 @@ async function onClick(e) {
       const r = await api('/api/test/' + ep, { body: key ? { key } : {} });
       out.className = 'res ' + (r.ok ? 'ok' : 'err');
       out.textContent = r.ok ? (r.region ? `Работает, найден город ${r.region}` : r.user ? `Работает, аккаунт ${r.user}` : 'Работает') : r.message;
-      if (key) await refresh();
+      if (key) await refresh(sec);
     } else if (act === 'clear') {
       await api('/api/settings', { method: 'PUT', body: { clear: [k] } });
       toast('Ключ удалён');
-      await refresh();
+      await refresh(sec);
     } else if (act === 'discord-save') {
       await saveDiscord();
     } else if (act === 'save-me') {
-      const v = (id) => $('#' + id, root).value;
-      const body = { browser: v('browser'), senderName: v('senderName').trim(), senderContact: v('senderContact').trim(), priceFrom: v('priceFrom'), priceSupport: v('priceSupport'), showRibbon: $('#showRibbon', root).checked, linkFirst: $('#linkFirst', root).checked, shortMsg: $('#shortMsg', root).checked, caseWork: v('caseWork').trim().slice(0, 200), caseUrl: v('caseUrl').trim().slice(0, 300), dgisTier: v('dgisTier'),
-        autoPublish: $('#autoPublish', root).checked, followupDays: v('followupDays'), followupMax: v('followupMax'),
-        bizName: v('bizName').trim(), bizStatus: v('bizStatus'), bizInn: v('bizInn').trim(), bizCity: v('bizCity').trim(), bizBank: v('bizBank').trim(), prepayPercent: v('prepayPercent'), devDays: v('devDays') };
-      const key = $('#dgisKey', root).value.trim(), vt = $('#vercelToken', root).value.trim();
-      if (key) body.dgisKey = key;
-      if (vt) body.vercelToken = vt;
-      await api('/api/settings', { method: 'PUT', body });
+      // остальное уже сохранилось при изменении; кнопка сохраняет поля своего раздела ещё раз и говорит об этом
+      await saveFields($$('input, select, textarea', panel(sec)).filter((x) => FIELDS.includes(x.id)));
       toast('Сохранено');
-      await refresh();
     } else if (act === 'hub-setup' || act === 'hub-check') {
       const out = $('#hub-res', root);
       const tok = $('#tgToken', root)?.value.trim();
@@ -253,7 +358,7 @@ async function onClick(e) {
       const st = r.state || {};
       out.className = 'res ' + (st.redis && st.tg ? 'ok' : '');
       out.textContent = !st.redis ? 'Сборщик готов. Осталось подключить базу в Vercel (шаг 2) и нажать «Проверить»' : st.tg ? `Всё работает, бот @${st.bot || ''} прислал сообщение` : st.tgError || 'База подключена. Добавьте бота Telegram (шаг 3)';
-      await refresh();
+      await refresh(sec);
       const o2 = $('#hub-res', root);
       if (o2) { o2.className = out.className; o2.textContent = out.textContent; }
     } else if (act === 'hub-test') {
@@ -280,7 +385,7 @@ async function onClick(e) {
       state.blacklist = r.total;
       b.closest('li')?.remove();
       toast('Убрано из чёрного списка');
-      await refresh();
+      await refresh(sec);
     } else if (act === 'add') openAddLead();
     else if (act === 'import') openImport();
     else if (act === 'drop-demo') {
@@ -289,20 +394,20 @@ async function onClick(e) {
       if (!n) return toast('Демо-данных нет');
       if (!(await confirmModal({ title: `Удалить демо-данные: ${n}?`, text: 'Это вымышленные заведения, писать по ним некому.', ok: `Удалить ${n}` }))) return;
       toast(`Удалено: ${await bulkDelete({ ids })}`);
-      await refresh();
+      await refresh(sec);
     } else if (act === 'drop-all') {
       const ids = [...state.leads.keys()], n = ids.length;
       if (!n) return toast('База уже пустая');
       if (!(await confirmModal({ title: `Удалить всю базу: ${n}?`, text: 'Все заведения, заметки, статусы и локальные демо. Публикации, ключи и настройки останутся. Отменить это нельзя.', ok: `Удалить всё (${n})` }))) return;
       toast(`Удалено: ${await bulkDelete({ ids })}`);
-      await refresh();
+      await refresh(sec);
     } else if (act === 'provider') {
       const p = state.providers.find((x) => x.id === b.dataset.v);
       if (!p?.available) return toast(`«${p?.name}» ещё не установлен в этой версии программы`, 'err');
       await api('/api/settings', { method: 'PUT', body: { provider: p.id } });
       state.prefs.provider = '';
       toast(`Источник по умолчанию: ${p.name}`);
-      await refresh();
+      await refresh(sec);
     } else if (act === 'test-prov') {
       const out = $('#prov-res', root);
       out.className = 'res';
@@ -369,7 +474,8 @@ async function loadBlacklist() {
 }
 
 let latestSettingsRefresh = 0;
-async function refresh() {
+/** Взять свежие настройки и перерисовать раздел sec. Остальные разделы обновятся, когда их откроют. */
+async function refresh(sec) {
   const view = root, seq = ++latestSettingsRefresh;
   const s = await api('/api/state');
   if (seq !== latestSettingsRefresh) return;
@@ -379,11 +485,13 @@ async function refresh() {
   emit('settings');
   // Refresh shared settings after saving, but never replace the user's new screen.
   if (view !== root || !view.isConnected) return;
-  const y = $('.settings', root)?.scrollTop || 0;
-  root.replaceWith(root.cloneNode(false));
-  const fresh = $('#main-view');
-  mountSettings(fresh);
-  $('.settings', fresh).scrollTop = y;
+  stamp++;
+  const y = $('.settings', root).scrollTop;
+  const ready = renderSection(sec, true);
+  applySearch();
+  $('.settings', root).scrollTop = y;
+  await ready;
+  if (view === root && view.isConnected) applySearch();
 }
 
 // Заявки с демо-сайтов, отметки «открыл демо» и Telegram-бот: всё в вашем Vercel
@@ -395,7 +503,7 @@ function hubCard(s) {
   return `<section class="set-card"><h2>Заявки и уведомления</h2>
 <p class="hint">Демо-сайты сообщают, когда их открыли и когда оставили заявку. Бот в Telegram пишет об этом сразу, а утром присылает, кому пора написать повторно. Всё работает в вашем бесплатном Vercel, своего хостинга не нужно.</p>
 <ol class="hub-steps">
-${step(has.hub, 1, 'Сборщик в Vercel', has.hub ? `<small class="muted">${esc(s.hubUrl || '')}</small>` : `<small class="muted">${has.vercelToken ? 'Программа сама создаст проект vitrina-hub в вашем аккаунте.' : 'Сначала добавьте токен Vercel в «Публикация демо».'}</small>`)}
+${step(has.hub, 1, 'Сборщик в Vercel', has.hub ? `<small class="muted">${esc(s.hubUrl || '')}</small>` : `<small class="muted">${has.vercelToken ? 'Программа сама создаст проект vitrina-hub в вашем аккаунте.' : 'Сначала добавьте токен Vercel в разделе «Демо-сайты».'}</small>`)}
 ${step(st.redis, 2, 'База для событий', st.redis ? '<small class="muted">Upstash Redis подключена</small>' : `<small class="muted">На <a href="https://vercel.com/dashboard" target="_blank" rel="noopener">vercel.com</a> откройте проект vitrina-hub, вкладка Storage, Create Database, Upstash for Redis, тариф Free, Connect. Потом нажмите «Проверить».</small>`)}
 ${step(st.tg, 3, 'Бот в Telegram', st.tg ? `<small class="muted">Пишет вам${st.bot ? ' от @' + esc(st.bot) : ''}</small>` : '<small class="muted">Подключите бота в блоке «Пульт в Telegram» и нажмите «Проверить».</small>')}
 </ol>

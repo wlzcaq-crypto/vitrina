@@ -7,7 +7,7 @@ import { meter, siteBadge, channelHref, channelValue, phoneButtons } from './car
 import { toast as toast2 } from './util.js';
 import { OBJECTIONS, objectionText } from './objections.js';
 import { vulnsOf, vulnsText } from './vulns.js';
-import { variantsFor, normVariant } from './pitch.js';
+import { variantsFor, normVariant, VARIANT_LABEL } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
 import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDeal } from './order.js';
 import { msgrBlock, srcTag, autoSendButton, drawerAction } from './outreach.js';
@@ -348,7 +348,7 @@ function demoBlock(l) {
   return `<div class="box"><div class="demo-card"><div class="thumb"><iframe src="${demoUrl(l)}" tabindex="-1" loading="lazy" title="Превью"></iframe></div>
 <div style="display:grid;gap:8px"><div class="row"><button class="btn sm" data-act="demo">${icon('pen', 14)}Редактировать</button><a class="btn sm" href="${demoUrl(l)}" target="_blank" rel="noopener">${icon('eye', 14)}Открыть</a></div>
 <div class="muted" style="font-size:12px;line-height:16px">${checkedUrl ? 'Публичная ссылка проверена' : l.demo.publishedUrl ? 'Старая ссылка не подтверждена. Опубликуйте заново, чтобы получить публичную ссылку.' : 'Пока только на этом компьютере. Опубликуйте, чтобы получить ссылку.'}</div></div></div>
-${checkedUrl ? `<div class="link-line"><span>${esc(checkedUrl)}</span><button class="ibtn" data-act="copy-url" title="Копировать ссылку">${icon('copy', 14)}</button><a class="ibtn" href="${esc(checkedUrl)}#v-owner" target="_blank" rel="noopener" title="Открыть. Ваши открытия не считаются">${icon('ext', 14)}</a></div>${hubInfo(l)}` : `<div class="row"><button class="btn sm" data-act="publish" ${busy3 ? 'disabled' : ''} title="${state.settings.has.vercelToken ? 'Выложить на Vercel и получить ссылку' : 'Нужен бесплатный токен Vercel: Настройки, Публикация'}">${icon(busy3 === 'publish' ? 'refresh' : 'upload', 14)}${busy3 === 'publish' ? 'Публикую…' : l.demo.publishedUrl ? 'Опубликовать заново' : 'Опубликовать и получить ссылку'}</button></div>`}
+${checkedUrl ? `<div class="link-line"><span>${esc(checkedUrl)}</span><button class="ibtn" data-act="copy-url" title="Копировать ссылку">${icon('copy', 14)}</button><a class="ibtn" href="${esc(checkedUrl)}#v-owner" target="_blank" rel="noopener" title="Открыть. Ваши открытия не считаются">${icon('ext', 14)}</a></div>${hubInfo(l)}` : `<div class="row"><button class="btn sm" data-act="publish" ${busy3 ? 'disabled' : ''} title="${state.settings.has.vercelToken ? 'Выложить на Vercel и получить ссылку' : 'Нужен бесплатный токен Vercel: Настройки, Демо-сайты'}">${icon(busy3 === 'publish' ? 'refresh' : 'upload', 14)}${busy3 === 'publish' ? 'Публикую…' : l.demo.publishedUrl ? 'Опубликовать заново' : 'Опубликовать и получить ссылку'}</button></div>`}
 <div class="phone-shot">${l.demo.shotAt ? `<a href="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" target="_blank" rel="noopener" class="ps-img"><img src="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" alt="Демо на телефоне"></a>` : ''}
 <div class="ps-t"><b>Картинка для мессенджера</b><p class="muted small">Сайт на экране телефона. Отправьте её вместе со ссылкой: так сообщение заметнее.</p><div class="row"><button class="btn sm" data-act="shot" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'shot' ? 'refresh' : 'phoneui', 14)}${busy3 === 'shot' ? 'Снимаю…' : l.demo.shotAt ? 'Снять заново' : 'Сделать картинку'}</button>${l.demo.shotAt ? `<button class="btn sm" data-act="copy-shot">${icon('copy', 14)}Копировать</button>` : ''}</div></div></div>
 ${videoBlock(l)}</div>`;
@@ -378,13 +378,17 @@ function hubInfo(l) {
   if (!d.beacon) return `<p class="muted small">Опубликовано до подключения сборщика: откроют ли, не узнаем. Опубликуйте ещё раз, ссылка не изменится.</p>`;
   const dt = (t) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const opens = d.opens ? `Открывали ${d.opens} раз: первый ${dt(d.openedAt)}, последний ${dt(d.lastOpenAt)}${d.openCity ? ', ' + esc(d.openCity) : ''}.` : 'Пока не открывали.';
+  const BLOCK = { price: 'цену сайта', more: 'дополнения', ai: 'пробу консультанта', services: 'услуги и цены', booking: 'запись', gallery: 'фото', contacts: 'контакты', rating: 'отзывы', about: 'о заведении', features: 'преимущества', steps: 'как всё проходит', top: 'первый экран' };
+  const v = (d.visits || [])[(d.visits || []).length - 1];
+  const seen = v ? Object.keys(v.p || {}).filter((k) => BLOCK[k]).sort((a, b) => v.p[b] - v.p[a]).slice(0, 4).map((k) => BLOCK[k]) : [];
+  const visit = v ? `<p class="small muted">Последний просмотр ${dt(v.at)}: ${v.d >= 60 ? Math.floor(v.d / 60) + ' мин ' : ''}${v.d % 60} сек${seen.length ? ', смотрели ' + seen.join(', ') : ''}${v.st ? '. Вид сайта: ' + esc(v.st) : ''}.</p>` : '';
   const LAB = { name: 'Имя', phone: 'Телефон', svc: 'Услуга', extra: 'Пожелания', when: 'Когда' };
   const list = inq
     .slice(-5)
     .reverse()
     .map((x) => `<li><small class="muted">${dt(x.at)}</small><pre>${esc(x.text || Object.entries(x.f || {}).map(([k, v]) => (LAB[k] || k) + ': ' + v).join('\n'))}</pre></li>`)
     .join('');
-  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
+  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${visit}${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
 }
 
 function contacts(l) {
@@ -454,7 +458,7 @@ function touchesBlock(l) {
   return `<div class="sect"><div class="touches ${late ? 'late' : ''}">
 <div class="tc-h">${icon('bell', 16)}<b>${due ? (late ? 'Пора написать ещё раз' : 'Следующее напоминание ' + dueText(due)) : l.status === 'sent' ? 'Напоминаний больше не будет' : 'Ответили, напоминания остановлены'}</b>${late && variant !== 'followup' ? `<button class="btn sm" data-act="variant" data-v="followup">Текст напоминания</button>` : ''}</div>
 ${l.reply?.text ? `<div class="tc-reply ${l.reply.kind === 'no' ? 'no' : ''}"><b>${l.reply.kind === 'no' ? 'Отказ' : 'Ответ'}${l.reply.ch ? ` · ${({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[l.reply.ch] || ''}` : ''}</b> <span class="muted">${fmtDate(l.reply.at)}</span><div>${esc(l.reply.text)}</div></div>` : ''}
-<ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : 'Первое сообщение'}${x.ch ? ` <span class="muted small">· ${esc(String(x.ch).split('+').map((c) => ({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[c] || c).join(' + '))}${x.auto ? ', сам' : ''}</span>` : ''}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
+<ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : `Первое сообщение${VARIANT_LABEL[x.variant] ? ` «${VARIANT_LABEL[x.variant]}»` : ''}`}${x.ch ? ` <span class="muted small">· ${esc(String(x.ch).split('+').map((c) => ({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[c] || c).join(' + '))}${x.auto ? ', сам' : ''}</span>` : ''}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
 }
 
 // ───────── сделка: цена, предоплата, документы, оплаты, абонплата ─────────
@@ -483,7 +487,7 @@ ${orderBlock(l, !!busy3)}
 <div class="row2">${f('days', 'Срок', d.days ?? s.devDays ?? 7, 'дней')}${f('support', 'Абонплата за поддержку', d.support ?? 0, '₽/мес', '0, если без поддержки')}</div>
 <div><button class="btn" data-act="deal-save">Сохранить условия</button></div></div></div>
 ${clientBlock(l)}
-<div class="sect"><div class="sect-h"><h3>Документы</h3><span class="grow"></span>${!s.bizName || !s.bizInn ? `<a class="btn sm ghost" href="#/settings" data-act="close">Заполнить реквизиты</a>` : ''}</div>
+<div class="sect"><div class="sect-h"><h3>Документы</h3><span class="grow"></span>${!s.bizName || !s.bizInn ? `<a class="btn sm ghost" href="#/settings?s=me" data-act="close">Заполнить реквизиты</a>` : ''}</div>
 <div class="row">
 ${pct > 0 && pct < 100 ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="prepay" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на предоплату</button><button class="btn sm" data-act="doc" data-kind="invoice" data-part="final" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт на остаток</button>` : `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="full" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт</button>`}
 ${d.support ? `<button class="btn sm" data-act="doc" data-kind="invoice" data-part="support" ${busy3 ? 'disabled' : ''}>${icon('file', 14)}Счёт за поддержку</button>` : ''}

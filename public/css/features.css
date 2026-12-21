@@ -103,6 +103,7 @@
 .st-tbl th { background: var(--card); }
 .st-tbl tbody tr { cursor: default; }
 .st-tbl td small { font-size: 12px; }
+.st-few { display: block; white-space: nowrap; line-height: 16px; }
 .st-bar-h { width: 30%; }
 .st-bar { display: flex; align-items: center; gap: 10px; }
 .st-bar i { display: block; height: 8px; width: var(--w); max-width: calc(100% - 48px); border-radius: 0 4px 4px 0; background: var(--accent); transform-origin: left; animation: grow .6s var(--ease) both; min-width: 2px; }

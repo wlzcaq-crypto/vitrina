@@ -12,7 +12,7 @@ const between = (start,end) => {
 };
 const saveSrc=between('async function saveDemo(', '// ───────── видео демо');
 const bulkSrc=between('async function runBulkDemo(', '// Демо для авторассылки');
-const getFns=new Function('d','"use strict"; const {store,withTimeout,publishToVercel,publishPublicDemo,publicDemoProof,verifiedDemoUrl,withBeacon,renderSite,writeSiteFiles,registerSite,fs,path,bulkDemo,enrichLead,hasAi,ensureConfig,recordVideos,VIDEO_FILES}=d;'+saveSrc+'\n'+bulkSrc+'\nreturn {saveDemo,runBulkDemo};');
+const getFns=new Function('d','"use strict"; const {store,withTimeout,publishToVercel,publishPublicDemo,publicDemoProof,verifiedDemoUrl,withBeacon,wantOffer,renderSite,writeSiteFiles,registerSite,fs,path,bulkDemo,enrichLead,hasAi,ensureConfig,recordVideos,VIDEO_FILES}=d;'+saveSrc+'\n'+bulkSrc+'\nreturn {saveDemo,runBulkDemo};');
 const next={url:'https://vitrina-synthetic-ab12.vercel.app',id:'dpl_Demo1',project:'prj_Demo1'};
 const previous={url:'https://vitrina-previous-ab12.vercel.app',id:'dpl_Demo0',project:'prj_Demo0'};
 const temporary='https://vitrina-synthetic-8a7f-user-project-team.vercel.app';
@@ -30,7 +30,7 @@ function fixture({demo = {}, explicit = true, externalAlias=false, failure=true,
     return externalAlias ? {...next,url:'https://wrong.example'} : next;
   };
   const ops=getFns({store, bulkDemo,publishToVercel,publishPublicDemo,publicDemoProof,verifiedDemoUrl,
-    withTimeout:input=>input,withBeacon:h=>h,renderSite:()=>'Synthetic HTML',writeSiteFiles:()=>{calls.local++;return {slug:'demo1'};},
+    withTimeout:input=>input,withBeacon:h=>h,wantOffer:()=>null,renderSite:()=>'Synthetic HTML',writeSiteFiles:()=>{calls.local++;return {slug:'demo1'};},
     registerSite:async()=>{calls.register++;},fs:{rmSync:()=>{}},path:{join:(...v)=>v.join('/')},
     enrichLead:()=>{},hasAi:()=>false,ensureConfig:async()=>({config:{title:'Test'}}),recordVideos:()=>{},VIDEO_FILES:{}});
   return {ops, local, calls, bulkDemo, publishPublicDemo};
