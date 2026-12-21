@@ -123,7 +123,12 @@ function checklist(l, x, cur) {
 <ul>${items.map((i) => `<li class="${i.state}"><button class="need-c" role="checkbox" aria-checked="${i.state === 'got'}" data-act="ord-item" data-v="${esc(i.id)}" data-to="${i.state === 'got' ? '' : 'got'}"><i>${i.state === 'got' ? icon('check', 12) : ''}</i><span>${esc(i.label)}</span></button><button class="btn sm ghost" data-act="ord-item" data-v="${esc(i.id)}" data-to="${i.state === 'skip' ? '' : 'skip'}">${i.state === 'skip' ? 'Вернуть' : 'Не нужно'}</button></li>`).join('')}</ul>
 <div class="need-add"><input class="inp" id="ord-new" maxlength="200" placeholder="Добавить своё" aria-label="Что ещё взять у клиента"><button class="btn sm" data-act="ord-add">${icon('plus', 14)}Добавить</button></div></details>`;
 }
-document.addEventListener('toggle', (e) => { const d = e.target; if (d.dataset?.need) opened.set(d.dataset.need, d.open); if (d.dataset?.client) clientOpen.set(d.dataset.client, d.open); }, true);
+// запоминаем только то, что открыл или закрыл человек: сам список сворачивается, когда материалы собраны
+document.addEventListener('click', (e) => {
+  const d = e.target.closest?.('summary')?.parentElement;
+  if (d?.dataset.need) opened.set(d.dataset.need, !d.open);
+  if (d?.dataset.client) clientOpen.set(d.dataset.client, !d.open);
+}, true);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'ord-new') { e.preventDefault(); e.target.parentElement.querySelector('[data-act="ord-add"]')?.click(); }
 });

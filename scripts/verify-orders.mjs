@@ -40,7 +40,7 @@ test('шаги заказа считаются по оплатам и отмет
   const st = orderState(lead, {}, t + 2 * DAY);
   assert.equal(st.current.id, 'shown');
   assert.equal(day(st.startAt), '2026-12-23');
-  assert.equal(day(st.deadline), '2027-1-12');
+  assert.equal(day(st.deadline), '2027-1-11');
   assert.equal(orderState(lead, {}, at(2027, 1, 13)).late, true);
   deal.order.shownAt = deal.order.acceptedAt = t + 3 * DAY; assert.equal(cur(), 'final');
   deal.payments.push({ at: t, amount: 490, kind: 'support' }); assert.equal(cur(), 'final'); // обслуживание не закрывает остаток

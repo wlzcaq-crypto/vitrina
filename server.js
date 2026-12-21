@@ -1731,7 +1731,7 @@ async function api(req, res, url) {
       try {
         const deal = cleanDeal(lead.deal || {}, lead.deal);
         if (!deal.price) return json(res, 400, { error: 'Сначала укажите цену сайта' });
-        deal.order ||= newOrder(lead);
+        deal.order ||= newOrder(lead, deal.client);
         // пока оплаты нет, это «Ответили»; в «Сделку» переводит первая оплата
         store.patchLead(id, { deal, ...(['replied', 'deal'].includes(lead.status) ? {} : statusPatch(lead, 'replied')) });
         const files = [];

@@ -81,6 +81,7 @@
 @media (max-width: 1000px) {
   .or li { grid-template-columns: minmax(0,1fr) auto; gap: 8px 16px; }
   .or-step { grid-column: 1 / -1; grid-row: 2; }
+  .or-act { grid-column: 1 / -1; justify-self: start; }
 }
 @media (max-width: 640px) {
   .cl-grid { grid-template-columns: 1fr; }
