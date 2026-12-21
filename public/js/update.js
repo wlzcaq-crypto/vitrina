@@ -2,6 +2,7 @@
 // (кнопка сразу под заголовком, описание в 3 строки, чтобы кнопку не съедало в маленьком окне)
 // с кнопками «Скачать обновление» → «Установить и перезапустить». Сервер: lib/updater.js.
 import { api, toast, esc } from './util.js';
+import { openTerms } from './terms.js';
 
 let st = null;
 let timer = null;
@@ -74,7 +75,7 @@ function render() {
           : `<small>Файл скачан. Поставьте его вручную со страницы релиза.</small><a href="${esc(l.url)}" target="_blank" rel="noopener">Открыть страницу релиза</a>`;
     } else {
       const direct = l.asset?.url ? `<a href="${esc(l.asset.url)}" target="_blank" rel="noopener">Скачать установщик через браузер</a>` : '';
-      body = `${d.state === 'error' ? `<small>${esc(d.error)}</small>` : ''}<button class="btn acc sm" data-u="download">${d.state === 'error' ? 'Скачать ещё раз' : 'Скачать обновление'}</button>${d.state === 'error' ? direct : ''}`;
+      body = `${d.state === 'error' ? `<small>${esc(d.error)}</small>` : ''}<button class="btn acc sm" data-u="download">${d.state === 'error' ? 'Скачать ещё раз' : 'Скачать обновление'}</button><small>Скачивая, вы принимаете <a href="#" data-u="terms">условия пользования</a>.</small>${d.state === 'error' ? direct : ''}`;
     }
     card = `<div class="upd-card"><b>Вышла версия ${esc(l.version)}</b>${body}${notes ? `<small class="upd-notes">${notes}</small>` : ''}<a href="#" data-u="history">Что нового</a></div>`;
   }
@@ -99,6 +100,10 @@ async function onClick(e) {
   if (act === 'history') {
     e.preventDefault();
     return openHistory();
+  }
+  if (act === 'terms') {
+    e.preventDefault();
+    return openTerms();
   }
   b.disabled = true;
   try {

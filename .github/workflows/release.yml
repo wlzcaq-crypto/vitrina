@@ -219,9 +219,12 @@ jobs:
           TAG="v$V"
           ls -la dist
           if ! ls dist/Vitrina-Setup*.exe > /dev/null 2>&1; then echo "Windows-версия не собралась, релиз не выпускаю"; exit 1; fi
+          # под описанием каждой версии: условия пользования в той редакции, что внутри этой версии
+          cp RELEASE_NOTES.md notes.md
+          printf '\n---\n\n**Условия пользования.** Скачивая и устанавливая Витрину, вы принимаете [условия пользования](https://github.com/%s/blob/%s/public/terms.md). Программа даётся «как есть», автор не отвечает за её работу и последствия использования, насколько это разрешает закон.\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> notes.md
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Витрина $V" --notes-file RELEASE_NOTES.md --latest
+              --title "Витрина $V" --notes-file notes.md --latest
           fi

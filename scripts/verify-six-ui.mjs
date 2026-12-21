@@ -10,7 +10,7 @@ async function until(fn){let last;for(let i=0;i<100;i++){try{const x=await fn();
 const p=await port(), q=await port(), base='http://127.0.0.1:'+p, dbg='http://127.0.0.1:'+q;
 let server,browser,ws;const results=[];
 try{
- server=spawn(process.execPath,['server.js'],{cwd:root,windowsHide:true,env:{...process.env,PORT:String(p),VITRINA_REVIEW:'1',VITRINA_OFFLINE:'1',VITRINA_NO_UPDATES:'1', VITRINA_APP_DIR:root,VITRINA_DATA_DIR:path.join(fixture,'data')},stdio:'ignore'});
+ server=spawn(process.execPath,['server.js'],{cwd:root,windowsHide:true,env:{...process.env,PORT:String(p),VITRINA_REVIEW:'1',VITRINA_OFFLINE:'1',VITRINA_NO_UPDATES:'1',VITRINA_NO_TERMS:'1', VITRINA_APP_DIR:root,VITRINA_DATA_DIR:path.join(fixture,'data')},stdio:'ignore'});
  const state=await until(async()=>await(await fetch(base+'/api/state')).json());assert.equal(state.leads.length,0);
  const ins=await fetch(base+'/api/leads',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Тестовая мастерская',city:'Москва',address:'Тестовая, 1',kind:'beauty',contacts:{}})});assert.ok(ins.ok);
  browser=spawn(process.env.VITRINA_TEST_EDGE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--remote-debugging-address=127.0.0.1','--remote-debugging-port='+q,'--user-data-dir='+path.join(fixture,'edge'),'--no-first-run','--disable-extensions','--disable-component-update','--disable-sync','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','about:blank'],{windowsHide:true,stdio:'ignore'});
