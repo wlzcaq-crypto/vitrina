@@ -1,6 +1,7 @@
 // Карта лидов: все найденные заведения на карте города, цвет и размер по потенциалу.
 // Leaflet лежит в public/vendor/leaflet и грузится только при первом открытии карты.
-// Подложка CARTO (тёмная, на данных OpenStreetMap), нужен интернет; без него видны только точки.
+// Подложка OpenStreetMap, в тёмный графит её перекрашивает фильтр .leaflet-tile-pane в features.css.
+// CARTO с 2026 требует ключ и вместо карты отдаёт плитки «API KEY REQUIRED». Без интернета видны только точки.
 import { esc } from './util.js';
 import { state } from './state.js';
 
@@ -83,10 +84,11 @@ export async function renderMap(host, leads, { onOpen } = {}) {
   if (!v) {
     host.innerHTML = '';
     const map = L.map(host, { zoomControl: true, attributionControl: true, preferCanvas: true, worldCopyJump: true }).setView([55.75, 37.62], 10);
-    const tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      subdomains: 'abcd',
+    const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '&copy; OpenStreetMap, &copy; CARTO',
+      // OpenStreetMap просит Referer, а у страниц Витрины политика same-origin
+      referrerPolicy: 'strict-origin-when-cross-origin',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
     });
     watchBasemap(host, map, tiles);
     tiles.addTo(map);
