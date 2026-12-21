@@ -20,3 +20,13 @@
   .set-tabs .nav-i.on::before{display:none}
   .set-tabs .nav-i .ic{display:none}
 }
+/* реквизиты для оплаты (public/js/pay-settings.js) */
+.pay-row{display:grid;gap:12px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.pay-top{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:8px}
+.pay-banks{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pay-banks .inp{width:190px;height:32px;font-size:13px}
+.pay-row label .inp{margin-top:6px}
+.pay-err{margin-top:6px;font-size:12px;line-height:16px;color:var(--accent)}
+.pay-row>.pay-err{margin-top:-4px}
+.pay-view{padding:14px 16px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font:400 13px/20px var(--sans);color:var(--t2);white-space:pre-wrap;overflow-wrap:anywhere}
+@media (max-width:560px){.pay-top{grid-template-columns:minmax(0,1fr) auto}.pay-top .sel{grid-column:1/-1}}
