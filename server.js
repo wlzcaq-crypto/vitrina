@@ -17,6 +17,7 @@ import { renderSite } from './lib/sitegen/render.js';
 import { templateFor } from './lib/sitegen/themes.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
+import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { auditHtml, invoiceHtml, contractHtml, phoneCardHtml } from './lib/docs.js';
@@ -26,6 +27,7 @@ const priceFonts = () => fontCss((f) => { try { return readEmbedded('public/vend
 const priceCardHtml = (p, s) => priceCardHtml0(p, s, priceFonts());
 const pricePdfHtml = (p, s) => pricePdfHtml0(p, s, priceFonts());
 import { buildXlsx } from './lib/xlsx.js';
+import { parseLeadTable } from './lib/import-table.js';
 import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
 import { weakPoints } from './lib/weak.js';
@@ -1447,10 +1449,14 @@ async function api(req, res, url) {
   }
 
   // ── чёрный список ──
-  // Экспорт в Excel: все заведения или выбранные (?ids=a,b,c)
-  if (p === '/api/export.xlsx' && m === 'GET') {
-    const ids = (url.searchParams.get('ids') || '').split(',').filter(Boolean);
-    const leads = (ids.length ? ids.map((id) => store.getLead(id)).filter(Boolean) : store.allLeads()).map(withDemoInfo);
+  // GET без ids — вся база; выборка передаётся POST-ом, чтобы не упираться в предел длины URL.
+  if (p === '/api/export.xlsx' && (m === 'GET' || m === 'POST')) {
+    const selected = m === 'POST' || url.searchParams.has('ids');
+    const raw = m === 'POST' ? (await readBody(req))?.ids : (url.searchParams.get('ids') || '').split(',');
+    const ids = Array.isArray(raw) ? [...new Set(raw.filter(id => typeof id === 'string').map(id => id.trim()).filter(Boolean))] : [];
+    if (selected && !ids.length) return json(res, 400, { error: 'Не выбрано ни одного заведения для экспорта' });
+    const leads = (selected ? ids.map(id => store.getLead(id)).filter(Boolean) : store.allLeads()).map(withDemoInfo);
+    if (selected && !leads.length) return json(res, 404, { error: 'Выбранные заведения больше не найдены' });
     const buf = exportXlsx(leads);
     const d = new Date();
     const name = `vitrina-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.xlsx`;
@@ -1517,13 +1523,10 @@ async function api(req, res, url) {
 
   if (p === '/api/import' && m === 'POST') {
     const b = await readBody(req);
-    const rows = String(b.text || '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
+    let rows;
+    try { rows = parseLeadTable(b.text); } catch (e) { return json(res, 400, { error: e.message }); }
     const created = [], skipped = { duplicate: 0, blocked: 0 };
-    for (const line of rows) {
-      const cells = line.split(/[;\t]/).map((x) => x.trim());
+    for (const cells of rows) {
       if (/^(название|name)$/i.test(cells[0])) continue;
       const [name, city, phone, site, tg] = cells;
       if (!name) continue;
@@ -1619,6 +1622,12 @@ async function api(req, res, url) {
     if (sub === 'touch' && m === 'DELETE') {
       const touches = (lead.touches || []).slice(0, -1);
       return json(res, 200, withDemoInfo(store.patchLead(id, { touches, sentVariant: touches[0]?.variant || '' })));
+    }
+
+    // Экран «Сегодня»: ответил, написал, позвонил, отложил, вернуть (lib/duty.js)
+    if (sub === 'duty' && m === 'POST') {
+      const r = dutyPatch(lead, await readBody(req));
+      return r.error ? json(res, 400, { error: r.error }) : json(res, 200, withDemoInfo(store.patchLead(id, r.patch)));
     }
 
     // Аудит сайта в PDF: проверка, снимки компьютера и телефона, демо как альтернатива
@@ -1771,7 +1780,7 @@ async function api(req, res, url) {
         const b = await readBody(req);
         const r = await ensureConfig(lead, { regenerate: !!b.regenerate, ai: b.ai !== false });
         const config = r.config || r;
-        if (!lead.demo?.config || b.regenerate) store.patchLead(id, { demo: { ...(lead.demo || {}), config } });
+        if (!lead.demo?.config || (b.regenerate && !r.aiError)) store.patchLead(id, { demo: { ...(lead.demo || {}), config } });
         return json(res, 200, { config, aiError: r.aiError || null, saved: !!lead.demo?.slug, publishedUrl: lead.demo?.publishedUrl || '' });
       }
       if (!act && m === 'PUT') {
