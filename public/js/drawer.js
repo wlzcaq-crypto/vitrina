@@ -7,10 +7,11 @@ import { meter, siteBadge, channelHref, channelValue, phoneButtons } from './car
 import { toast as toast2 } from './util.js';
 import { OBJECTIONS, objectionText } from './objections.js';
 import { vulnsOf, vulnsText } from './vulns.js';
-import { variantsFor, normVariant } from './pitch.js';
+import { variantsFor, normVariant, VARIANT_LABEL } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
 import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDeal } from './order.js';
 import { msgrBlock, srcTag, autoSendButton, drawerAction } from './outreach.js';
+import { replyBlock, replyAction } from './reply.js';
 
 let objSel = ''; // выбранное возражение во вкладке «Сообщение»
 
@@ -29,6 +30,7 @@ import { confirmModal } from './modals.js';
 let tabAnim = false;
 let id = null, tab = 'overview', variant = 'demo', msg = {}, busy2 = false;
 let busy3 = ''; // что сейчас готовится: 'audit' | 'shot' | 'doc' | 'publish'
+const packing = new Set(); // чьи карточки сейчас выгружаются
 const audits = {}; // id лида -> адрес PDF аудита
 const DAY = 864e5;
 const fmtDate = (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
@@ -290,6 +292,8 @@ ${c.website ? vulnsBlock(l) : ''}
 ${photos.length ? `<div class="photos">${photos.slice(0, 8).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
 ${goods.length ? `<ul class="goods">${goods.slice(0, 8).map((g) => `<li><span>${esc(g.name)}</span><span class="mono">${esc(g.price || '')}</span></li>`).join('')}${goods.length > 8 ? `<li class="muted">и ещё ${goods.length - 8}</li>` : ''}</ul>` : `<p class="muted small">Демо-сайт покажет реальные услуги и цены, если подтянуть их с карт.</p>`}</div>
 
+${packBlock(l)}
+
 <div class="sect"><h3>О заведении</h3><dl class="kv">
 ${l.address ? `<dt>Адрес</dt><dd>${esc(l.address)}</dd>` : ''}
 ${l.hours ? `<dt>Часы</dt><dd>${esc(l.hours)}</dd>` : ''}
@@ -302,6 +306,14 @@ ${(l.features || []).length ? `<dt>Особенности</dt><dd>${esc(l.featur
 <div class="sect"><h3>Доводы для сообщения</h3>${insightsBlock(l)}</div>
 <div class="sect"><h3>Демо-сайт</h3>${demoBlock(l)}</div>
 <div class="sect"><h3>Заметки</h3><textarea class="txt" id="dr-notes" placeholder="О чём договорились, когда написать снова">${esc(l.notes || '')}</textarea></div>`;
+}
+
+// Всё о заведении одним архивом: для настоящего сайта, который делается отдельно от демо
+function packBlock(l) {
+  const on = packing.has(l.id);
+  return `<div class="sect"><h3>Карточка для сайта</h3><div class="box"><p class="sec small">Всё о заведении одним архивом: все фото с карт, весь прайс, контакты, часы, описание и отзывы. Отдайте его нейросети или тому, кто делает сайт, цены и фото уже внутри.</p>
+<div class="row"><button class="btn" data-act="pack" ${on ? 'disabled' : ''}>${icon(on ? 'refresh' : 'download', 14)}${on ? 'Выгружаю, до пары минут…' : l.packAt ? 'Выгрузить заново' : 'Выгрузить карточку'}</button>${l.packAt && !on ? '<button class="btn ghost" data-act="ord-folder">Открыть папку</button>' : ''}</div>
+${l.packAt && !on ? `<p class="muted small">Выгружено ${fmtDate(l.packAt)}. <a class="link" href="/api/leads/${l.id}/pack/file" download>Скачать архив</a></p>` : ''}</div></div>`;
 }
 
 // Уязвимости и ошибки сайта простым языком (public/js/vulns.js): что это, чем грозит, как сказать владельцу
@@ -337,7 +349,7 @@ function demoBlock(l) {
   return `<div class="box"><div class="demo-card"><div class="thumb"><iframe src="${demoUrl(l)}" tabindex="-1" loading="lazy" title="Превью"></iframe></div>
 <div style="display:grid;gap:8px"><div class="row"><button class="btn sm" data-act="demo">${icon('pen', 14)}Редактировать</button><a class="btn sm" href="${demoUrl(l)}" target="_blank" rel="noopener">${icon('eye', 14)}Открыть</a></div>
 <div class="muted" style="font-size:12px;line-height:16px">${checkedUrl ? 'Публичная ссылка проверена' : l.demo.publishedUrl ? 'Старая ссылка не подтверждена. Опубликуйте заново, чтобы получить публичную ссылку.' : 'Пока только на этом компьютере. Опубликуйте, чтобы получить ссылку.'}</div></div></div>
-${checkedUrl ? `<div class="link-line"><span>${esc(checkedUrl)}</span><button class="ibtn" data-act="copy-url" title="Копировать ссылку">${icon('copy', 14)}</button><a class="ibtn" href="${esc(checkedUrl)}#v-owner" target="_blank" rel="noopener" title="Открыть. Ваши открытия не считаются">${icon('ext', 14)}</a></div>${hubInfo(l)}` : `<div class="row"><button class="btn sm" data-act="publish" ${busy3 ? 'disabled' : ''} title="${state.settings.has.vercelToken ? 'Выложить на Vercel и получить ссылку' : 'Нужен бесплатный токен Vercel: Настройки, Публикация'}">${icon(busy3 === 'publish' ? 'refresh' : 'upload', 14)}${busy3 === 'publish' ? 'Публикую…' : l.demo.publishedUrl ? 'Опубликовать заново' : 'Опубликовать и получить ссылку'}</button></div>`}
+${checkedUrl ? `<div class="link-line"><span>${esc(checkedUrl)}</span><button class="ibtn" data-act="copy-url" title="Копировать ссылку">${icon('copy', 14)}</button><a class="ibtn" href="${esc(checkedUrl)}#v-owner" target="_blank" rel="noopener" title="Открыть. Ваши открытия не считаются">${icon('ext', 14)}</a></div>${hubInfo(l)}` : `<div class="row"><button class="btn sm" data-act="publish" ${busy3 ? 'disabled' : ''} title="${state.settings.has.vercelToken ? 'Выложить на Vercel и получить ссылку' : 'Нужен бесплатный токен Vercel: Настройки, Демо-сайты'}">${icon(busy3 === 'publish' ? 'refresh' : 'upload', 14)}${busy3 === 'publish' ? 'Публикую…' : l.demo.publishedUrl ? 'Опубликовать заново' : 'Опубликовать и получить ссылку'}</button></div>`}
 <div class="phone-shot">${l.demo.shotAt ? `<a href="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" target="_blank" rel="noopener" class="ps-img"><img src="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" alt="Демо на телефоне"></a>` : ''}
 <div class="ps-t"><b>Картинка для мессенджера</b><p class="muted small">Сайт на экране телефона. Отправьте её вместе со ссылкой: так сообщение заметнее.</p><div class="row"><button class="btn sm" data-act="shot" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'shot' ? 'refresh' : 'phoneui', 14)}${busy3 === 'shot' ? 'Снимаю…' : l.demo.shotAt ? 'Снять заново' : 'Сделать картинку'}</button>${l.demo.shotAt ? `<button class="btn sm" data-act="copy-shot">${icon('copy', 14)}Копировать</button>` : ''}</div></div></div>
 ${videoBlock(l)}</div>`;
@@ -367,13 +379,17 @@ function hubInfo(l) {
   if (!d.beacon) return `<p class="muted small">Опубликовано до подключения сборщика: откроют ли, не узнаем. Опубликуйте ещё раз, ссылка не изменится.</p>`;
   const dt = (t) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const opens = d.opens ? `Открывали ${d.opens} раз: первый ${dt(d.openedAt)}, последний ${dt(d.lastOpenAt)}${d.openCity ? ', ' + esc(d.openCity) : ''}.` : 'Пока не открывали.';
+  const BLOCK = { price: 'цену сайта', more: 'дополнения', ai: 'пробу консультанта', services: 'услуги и цены', booking: 'запись', gallery: 'фото', contacts: 'контакты', rating: 'отзывы', about: 'о заведении', features: 'преимущества', steps: 'как всё проходит', top: 'первый экран' };
+  const v = (d.visits || [])[(d.visits || []).length - 1];
+  const seen = v ? Object.keys(v.p || {}).filter((k) => BLOCK[k]).sort((a, b) => v.p[b] - v.p[a]).slice(0, 4).map((k) => BLOCK[k]) : [];
+  const visit = v ? `<p class="small muted">Последний просмотр ${dt(v.at)}: ${v.d >= 60 ? Math.floor(v.d / 60) + ' мин ' : ''}${v.d % 60} сек${seen.length ? ', смотрели ' + seen.join(', ') : ''}${v.st ? '. Вид сайта: ' + esc(v.st) : ''}.</p>` : '';
   const LAB = { name: 'Имя', phone: 'Телефон', svc: 'Услуга', extra: 'Пожелания', when: 'Когда' };
   const list = inq
     .slice(-5)
     .reverse()
     .map((x) => `<li><small class="muted">${dt(x.at)}</small><pre>${esc(x.text || Object.entries(x.f || {}).map(([k, v]) => (LAB[k] || k) + ': ' + v).join('\n'))}</pre></li>`)
     .join('');
-  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
+  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${visit}${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
 }
 
 function contacts(l) {
@@ -397,6 +413,7 @@ function message(l) {
   const hasLink = !!l.demo?.publishedUrl;
   const wa = c.whatsapp, tg = c.telegram;
   return `
+${replyBlock(l)}
 ${touchesBlock(l)}
 <div class="sect"><div class="row"><div class="seg">${[...variantsFor(state.settings).map((v) => [v.id, `${v.label}${v.rate ? ` <span class="rate">${v.rate}%</span>` : ''}`, v.hint]), ...((l.touches || []).length ? [['followup', 'Напоминание <span class="rate">10%</span>', 'Писал на прошлой неделе, заметил ещё одну вещь, могу рассказать']] : [])].map(([k, n, t]) => `<button data-act="variant" data-v="${k}" class="${variant === k ? 'on' : ''}" title="${esc(t)}">${n}</button>`).join('')}</div><span class="grow"></span>
 <button class="btn sm ${state.settings.shortMsg ? 'on' : ''}" data-act="short" aria-pressed="${state.settings.shortMsg ? 'true' : 'false'}" title="Короткие сообщения и ответы: одна-две фразы вместо трёх-четырёх">${state.settings.shortMsg ? 'Коротко: вкл' : 'Коротко'}</button>
@@ -442,8 +459,7 @@ function touchesBlock(l) {
   const late = due && due <= Date.now();
   return `<div class="sect"><div class="touches ${late ? 'late' : ''}">
 <div class="tc-h">${icon('bell', 16)}<b>${due ? (late ? 'Пора написать ещё раз' : 'Следующее напоминание ' + dueText(due)) : l.status === 'sent' ? 'Напоминаний больше не будет' : 'Ответили, напоминания остановлены'}</b>${late && variant !== 'followup' ? `<button class="btn sm" data-act="variant" data-v="followup">Текст напоминания</button>` : ''}</div>
-${l.reply?.text ? `<div class="tc-reply ${l.reply.kind === 'no' ? 'no' : ''}"><b>${l.reply.kind === 'no' ? 'Отказ' : 'Ответ'}${l.reply.ch ? ` · ${({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[l.reply.ch] || ''}` : ''}</b> <span class="muted">${fmtDate(l.reply.at)}</span><div>${esc(l.reply.text)}</div></div>` : ''}
-<ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : 'Первое сообщение'}${x.ch ? ` <span class="muted small">· ${esc(String(x.ch).split('+').map((c) => ({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[c] || c).join(' + '))}${x.auto ? ', сам' : ''}</span>` : ''}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
+<ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : `Первое сообщение${VARIANT_LABEL[x.variant] ? ` «${VARIANT_LABEL[x.variant]}»` : ''}`}${x.ch ? ` <span class="muted small">· ${esc(String(x.ch).split('+').map((c) => ({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[c] || c).join(' + '))}${x.auto ? ', сам' : ''}</span>` : ''}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
 }
 
 // ───────── сделка: цена, предоплата, документы, оплаты, абонплата ─────────
@@ -561,6 +577,24 @@ async function onClick(e) {
         busy3 = ''; audits[id] = out.url; upsert(out.lead);
         if (!out.shots.includes('desktop') || !out.shots.includes('mobile')) toast('Аудит создан, часть снимков сайта недоступна', 'err');
         window.open(out.url, '_blank');
+        return;
+      }
+      case 'pack': {
+        const lid = id; // пока идёт выгрузка, могут открыть другую карточку
+        if (packing.has(lid)) return;
+        packing.add(lid); render();
+        toast('Открываю карты и собираю фото и цены');
+        try {
+          const out = await api(`/api/leads/${lid}/pack`, { body: {} });
+          packing.delete(lid);
+          upsert(out.lead);
+          toast(`«${l.name}»: ${out.photos} фото, ${out.goods} ${plural(out.goods, 'услуга', 'услуги', 'услуг')} с ценами в архиве`);
+          if (out.lost) toast(`Не скачалось фото: ${out.lost}. Ссылки на них есть в архиве`, 'err');
+          if (out.note) toast(out.note, 'err');
+          await api(`/api/leads/${lid}/order/reveal`, { body: {} });
+        } finally {
+          if (packing.delete(lid) && id === lid) render();
+        }
         return;
       }
       case 'shot': {
@@ -701,6 +735,7 @@ async function onClick(e) {
         tab = 'overview'; render();
         return;
       }
+      case 'rp-send': case 'rp-draft': case 'rp-done': case 'rp-copy': return void (await replyAction(act, l));
       case 'msgr-check': return void (await drawerAction(act, l));
       case 'auto-send-one': return void (await drawerAction(act, l, { text: curText() }));
       default:

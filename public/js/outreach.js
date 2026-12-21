@@ -4,11 +4,12 @@
 //  • в выделении списка: «Проверить мессенджеры» и «Автоотправка» (с планом и подтверждением);
 //  • в настройках: вход в WhatsApp, Telegram, MAX и VK, лимиты, паузы, порядок мессенджеров;
 //  • плашка внизу экрана, пока идёт автоотправка.
-import { $, esc, icon, api, toast, plural } from './util.js';
+import { $, esc, icon, api, toast, toastAction, plural } from './util.js';
 import { state, upsert } from './state.js';
-import { variantsFor, VARIANT_LABEL } from './pitch.js';
+import { variantsFor, VARIANT_LABEL, ROTATE } from './pitch.js';
+import { ENOUGH } from './reply-stats.js';
 function draftOptions(selected='') {
-  return [['','По карточке (обычно «Покажу готовое»)'],...variantsFor(state.settings || {}).map(x=>[x.id,x.label]),['followup','Напоминание']].map(([id,label])=>`<option value="${id}" ${selected===id?'selected':''}>${esc(label)}</option>`).join('');
+  return [[ROTATE,'По очереди: сравнить, на какой текст отвечают'],['','По карточке (обычно «Покажу готовое»)'],...variantsFor(state.settings || {}).map(x=>[x.id,x.label]),['followup','Напоминание']].map(([id,label])=>`<option value="${id}" ${selected===id?'selected':''}>${esc(label)}</option>`).join('');
 }
 
 const NAMES = { wa: 'WhatsApp', tg: 'Telegram', max: 'MAX', vk: 'VK' };
@@ -39,7 +40,8 @@ function announce(list) {
     if (seenNews.has(key)) continue;
     seenNews.add(key);
     const head = n.kind === 'no' ? `Отказ: «${n.name}»` : n.kind === 'yes' ? `Ответили с интересом: «${n.name}»` : `Ответили: «${n.name}»`;
-    toast(`${head}${n.ch ? ` (${NAMES[n.ch] || n.ch})` : ''}${n.text ? `: ${n.text.slice(0, 120)}` : ''}`, n.kind === 'no' ? '' : 'ok');
+    // кнопка ведёт сразу к переписке и черновику ответа (drawer.js сам импортирует этот файл, поэтому грузим по нажатию)
+    toastAction(`${head}${n.ch ? ` (${NAMES[n.ch] || n.ch})` : ''}${n.text ? `: ${n.text.slice(0, 120)}` : ''}`, 'Открыть ответ', async () => (await import('./drawer.js')).openDrawer(n.id, 'msg'), 15000);
     try {
       if ('Notification' in window && Notification.permission === 'granted') new Notification(head, { body: (n.text || '').slice(0, 200) });
     } catch {}
@@ -180,10 +182,19 @@ async function runTest(body, onStep, alive = () => true) {
   }
   return Object.entries(ost.test.results);
 }
+// Что будет при «По очереди»: сколько заведений получит каждый текст и кто в сравнение не попадёт
+function rotateHint(p) {
+  if (runOpts.variant !== ROTATE || !p.go.length) return '';
+  const n = {};
+  for (const x of p.go) if (x.variant) n[x.variant] = (n[x.variant] || 0) + 1;
+  const rest = p.go.filter((x) => !x.variant && !x.followup).length;
+  const parts = Object.entries(n).map(([k, v]) => `${VARIANT_LABEL[k]} ${v}`).join(', ');
+  return `<p class="hint">${parts ? `Тексты разойдутся поровну между похожими заведениями: ${esc(parts)}. Итог в «Статистике», уверенно сравнивать можно от ${ENOUGH} отправок на каждый текст.` : 'Сравнивать пока не на ком.'}${rest ? ` Ещё ${rest} получат текст по карточке и в сравнение не войдут: у них нет демо-сайта или видимой проблемы, подойдёт не каждый текст.` : ''}</p>`;
+}
 export async function bulkSend(ids) {
   await refreshOutreach();
   const saved=ost?.settings?.variant || '';
-  runOpts.variant=saved==='followup' || variantsFor(state.settings || {}).some(x=>x.id===saved) ? saved : '';
+  runOpts.variant=saved==='followup' || saved===ROTATE || variantsFor(state.settings || {}).some(x=>x.id===saved) ? saved : '';
   const { show, close } = await import('./modals.js');
   let revision=0, tested = false, warn = [];
   const draw = async (r) => {
@@ -199,7 +210,7 @@ export async function bulkSend(ids) {
     $('.m-body', r).innerHTML = `
 ${warn.length ? `<div class="m-text warn" role="alert"><b>Проверка нашла проблему, рассылка не запущена.</b><ul class="small">${warn.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p class="small">Ниже план уже без этих мессенджеров. Можно запустить так или сначала исправить.</p></div>` : ''}
 <div class="field m-text"><label for="queue-variant">Текст сообщения</label><select class="sel" id="queue-variant">${draftOptions(runOpts.variant)}</select>
-<p class="hint">Тем, кому пора напомнить, останется напоминание. Предпросмотр ничего не отправляет.</p></div>
+${rotateHint(p)}<p class="hint">Тем, кому пора напомнить, останется напоминание. Предпросмотр ничего не отправляет.</p></div>
 ${p.go.length ? '<details class="m-text" id="queue-preview"><summary>Предпросмотр шаблона для первой карточки</summary><p class="small" style="white-space:pre-wrap;overflow-wrap:anywhere" data-preview></p></details>' : ''}
 <label class="tog m-text"><input type="checkbox" data-ro="demo" ${runOpts.demo ? 'checked' : ''}><span class="sw"></span>Сделать демо-сайт тем, у кого его нет${p.needDemo ? ` (${p.needDemo})` : ''}: стиль подберётся под заведение сам${p.ai ? ', тексты напишет нейросеть' : ''}${p.vercel ? ', сайт сразу выложу на Vercel' : ''}</label>
 <label class="tog m-text"><input type="checkbox" data-ro="check" ${runOpts.check ? 'checked' : ''}><span class="sw"></span>Найти мессенджеры по номеру, если ещё не искали</label>
@@ -244,7 +255,7 @@ ${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.leng
       if (!details.open || details.dataset.loading==='1') return;
       details.dataset.loading='1';
       const box=$('[data-preview]',details); box.textContent='Готовлю предпросмотр…';
-      try {const id=encodeURIComponent(p.go[0].id); const v=await api('/api/leads/'+id+'/queue-draft-preview?variant='+encodeURIComponent(runOpts.variant)); if(box.isConnected) box.textContent=(VARIANT_LABEL[v.variant] || '')+' · '+p.go[0].name+'\n\n'+v.text; } catch(e){box.textContent=e.message;delete details.dataset.loading;}
+      try {const id=encodeURIComponent(p.go[0].id); const v=await api('/api/leads/'+id+'/queue-draft-preview?variant='+encodeURIComponent(runOpts.variant===ROTATE ? p.go[0].variant || '' : runOpts.variant)); if(box.isConnected) box.textContent=(VARIANT_LABEL[v.variant] || '')+' · '+p.go[0].name+'\n\n'+v.text; } catch(e){box.textContent=e.message;delete details.dataset.loading;}
     });
     r.querySelectorAll('[data-ro]').forEach((x) => x.addEventListener('change', () => { runOpts[x.dataset.ro] = x.checked; draw(r).catch((e) => toast(e.message, 'err')); }));
   };

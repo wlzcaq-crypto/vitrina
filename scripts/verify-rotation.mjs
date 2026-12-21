@@ -1,0 +1,42 @@
+// Авторассылка «По очереди» целиком, с подменённым мессенджером: сети и настоящих контактов нет.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { registerHooks } from 'node:module';
+process.env.VITRINA_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'vitrina-rotation-'));
+const timer = globalThis.setTimeout;
+const now = Date.now.bind(Date); let skip = 0; Date.now = () => now() + skip;
+// паузы между сообщениями проматываем вместе с часами
+globalThis.setTimeout = (fn, ms, ...a) => (ms > 0 && ms <= 16000 ? timer(() => { skip += ms; fn(...a); }, 1) : timer(fn, ms, ...a));
+globalThis.fetch = () => { throw Error('Сеть в проверке выключена'); };
+const out = [];
+globalThis.__send = async (ch, target, text) => { out.push({ ch, text }); };
+registerHooks({ load(url, ctx, next) { return url.endsWith('/lib/messengers.js') ? { format: 'module', shortCircuit: true, source: 'export const sendMessage=(...a)=>globalThis.__send(...a);export const setVisible=async()=>{};' } : next(url, ctx); } });
+const store = await import('../lib/store.js');
+const { createOutreachApi, cfg } = await import('../lib/outreach.js');
+assert.equal(cfg().variant, 'rotate', 'по умолчанию по очереди');
+store.updateSettings({ outreach: { watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, daily: 60, perDay: { tg: 50, max: 0, wa: 0, vk: 0 }, logged: { tg: 1 }, order: ['tg'] } });
+const ids = [];
+const add = (id, o) => { ids.push(id); store.addLead({ id, name: 'Тест ' + id, kind: 'barber', presence: 'nothing', contacts: { telegram: 'https://t.me/fixture_' + id, phones: [] } }); store.patchLead(id, { status: 'demo', demo: { slug: id }, ...o }); };
+for (let i = 0; i < 12; i++) add('r' + i, { kind: i % 2 ? 'cafe' : 'barber' });
+add('nodemo', { demo: null, status: 'new' });
+add('remind', { status: 'sent', touches: [{ at: now() - 5 * 864e5, kind: 'first', variant: 'demo', ch: 'tg' }] });
+const { followupDue } = await import('../lib/followup.js');
+const readyMessage = async (l, v) => { const variant = followupDue(l, store.settings()) ? 'followup' : v || 'demo'; return { text: 'текст ' + variant, variant }; };
+const api = createOutreachApi({ json: (_, code, data) => ({ code, data }), readBody: async (r) => r.body, readyMessage, withDemoInfo: (x) => x });
+const call = (p, body = {}, method = 'POST') => api({ method, body }, {}, new URL('http://localhost/api/outreach' + p));
+const opts = { variant: 'rotate', check: false, demo: false };
+const plan = (await call('/send/plan', { ids, opts })).data;
+const n = {}; for (const x of plan.go) n[x.variant || '-'] = (n[x.variant || '-'] || 0) + 1;
+assert.deepEqual(n, { demo: 3, mix: 3, problem: 3, auto: 3, '-': 2 }); assert.equal(out.length, 0);
+console.log('PASS план: поровну, без демо и напоминание вне сравнения, ничего не отправлено');
+assert.equal((await call('/send/start', { ids, opts, confirm: true })).code, 200);
+for (let i = 0; i < 400 && (await call('', {}, 'GET')).data.send.running; i++) await new Promise((r) => timer(r, 25));
+assert.equal(out.length, 14, JSON.stringify((await call('', {}, 'GET')).data.send.errors));
+const t = (id) => store.getLead(id).touches.at(-1), got = {};
+for (let i = 0; i < 12; i++) { const x = t('r' + i); assert.equal(x.ab, 'demo,mix,problem,auto'); assert.equal(x.ch, 'tg'); got[x.variant] = (got[x.variant] || 0) + 1; }
+assert.deepEqual(got, { demo: 3, mix: 3, problem: 3, auto: 3 });
+assert.equal(t('nodemo').ab, undefined); assert.equal(t('remind').ab, undefined); assert.equal(t('remind').variant, 'followup');
+console.log('PASS отправка: в карточке записано, какой текст ушёл, поровну; остальные без отметки сравнения');
+process.exit(0);

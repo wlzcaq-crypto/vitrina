@@ -21,6 +21,7 @@ import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { auditHtml, invoiceHtml, contractHtml, materialsHtml, phoneCardHtml } from './lib/docs.js';
+import { buildPack, packName } from './lib/leadpack.js';
 import { cleanClient, cleanOrder, cleanCare, newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
 import { DEFAULT_PRICELIST, cleanPricelist, pricelistOf, fontCss, cardHtml as priceCardHtml0, pdfHtml as pricePdfHtml0 } from './lib/pricelist.js';
@@ -32,6 +33,7 @@ import { buildXlsx } from './lib/xlsx.js';
 import { parseLeadTable } from './lib/import-table.js';
 import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
+import { wantOffer } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
@@ -1030,6 +1032,36 @@ async function enrichLead(lead) {
   return { ...withDemoInfo(cur), enrichReport: report };
 }
 
+// ───────── карточка целиком для настоящего сайта ─────────
+
+const packing = new Set();
+/** Свежие данные с карт, все фото и прайс в папку заведения и в один архив. Карты не ответили: берём то, что уже есть в базе. */
+async function packLead(id) {
+  let lead = store.getLead(id);
+  let full = {}, note = '';
+  // добавленные вручную тоже можно выгрузить с карт, если в карточке есть прямая ссылка на организацию
+  const pid = PROVIDER_BY_SOURCE[lead.source] || (/\/maps\/org\//.test(lead.links?.yandex || '') ? 'yandex' : '');
+  if (pid && pid !== 'demo') {
+    const stop = new AbortController();
+    try {
+      const prov = await loadProvider(pid);
+      if (prov.error || typeof prov.mod?.fetchDetails !== 'function') throw new Error(`Источник «${providerName(pid)}» недоступен`);
+      full = (await withTimeout(Promise.resolve(prov.mod.fetchDetails(lead, { key: store.settings().dgisKey, full: true, signal: stop.signal })), 300000, 'Карты не ответили за 5 минут')) || {};
+      if (!store.getLead(id)) throw Object.assign(new Error('Карточку удалили, пока собиралась выгрузка'), { gone: true });
+      // в базе, как и раньше, короткий набор: полный нужен только в файле
+      const short = { ...full, ...(full.goods ? { goods: full.goods.slice(0, 60) } : {}), ...(full.photos ? { photos: full.photos.slice(0, 12) } : {}) };
+      lead = store.patchLead(id, { ...applyDetails(store.getLead(id), short), detailsAt: Date.now() });
+      if (!full.goods?.length && !full.photos?.length) note = 'Карты не отдали свежие данные, взято то, что уже было в карточке';
+    } catch (e) {
+      stop.abort();
+      if (e.gone) throw e;
+      note = `${e.message}. Взято то, что уже было в карточке`;
+    }
+  }
+  const out = await buildPack({ lead: withDemoInfo(lead), full, dir: orderDir(ORDERS_DIR, lead) });
+  return { ...out, note };
+}
+
 // ───────── демо-сайт ─────────
 
 async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
@@ -1047,7 +1079,7 @@ async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
           // выбор нейросети берём, только если он среди лучших вариантов автоподбора:
           // так она уточняет характер, но не ставит кафе чужой шаблон или случайную палитру
           const top = designOptions(decorate(lead), priceLevel(lead.goods, lead.kind), { limit: 4, mood: cfg.theme.mood });
-          const okLayout = new Set([cfg.theme.layout, templateFor(cfg.kind).id]);
+          const okLayout = new Set([cfg.theme.layout, ...(cfg.theme.layout === 'showroom' ? [] : [templateFor(cfg.kind).id])]);
           if (d.palette && top.some((o) => o.palette === d.palette)) {
             cfg.theme.palette = d.palette;
             if (d.font) cfg.theme.font = d.font;
@@ -1079,7 +1111,7 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
   let publishError = '';
   if (s.vercelToken && publish) {
     try {
-      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug)), 45000);
+      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug, wantOffer(lead, s, config))), 45000);
       upd = store.patchLead(lead.id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : upd.demo.publicLink ? { publicLink: null } : {}) } });
       await registerSite(slug, lead.name);
     } catch (e) {
@@ -1106,7 +1138,7 @@ async function recordVideos(lead, modes = ['phone', 'desktop']) {
       videoState.mode = mode;
       videoState.p = 0;
       const r = await withTimeout(
-        pr.scrollVideo(selfUrl(`/demo/${slug}/`), { muxerSrc, device: mode, onProgress: (p) => (videoState.p = p) }),
+        pr.scrollVideo(selfUrl(`/demo/${slug}/?clean`), { muxerSrc, device: mode, onProgress: (p) => (videoState.p = p) }),
         900000,
         'Видео записывалось слишком долго',
       );
@@ -1284,6 +1316,7 @@ async function api(req, res, url) {
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
+    if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
@@ -1760,6 +1793,25 @@ async function api(req, res, url) {
         ordering.delete(id);
       }
     }
+    // Карточка целиком для настоящего сайта: папка и архив. Долго: до пары минут.
+    if (sub === 'pack' && !parts[4] && m === 'POST') {
+      if (packing.has(id)) return json(res, 409, { error: 'Карточка уже выгружается' });
+      packing.add(id);
+      try {
+        const out = await packLead(id);
+        const cur = store.patchLead(id, { packAt: Date.now() });
+        return json(res, 200, { ...out, lead: withDemoInfo(cur) });
+      } finally {
+        packing.delete(id);
+      }
+    }
+    // Тот же архив скачать
+    if (sub === 'pack' && parts[4] === 'file' && m === 'GET') {
+      const f = path.join(orderDir(ORDERS_DIR, lead), `${packName}.zip`);
+      if (!fs.existsSync(f)) return json(res, 404, { error: 'Сначала выгрузите карточку' });
+      res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="site-${id}.zip"; filename*=UTF-8''${encodeURIComponent(path.basename(path.dirname(f)).replace(/ \([^)]*\)$/, '') + '.zip').replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`, 'content-length': fs.statSync(f).size, 'cache-control': 'no-store' });
+      return fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
+    }
     // Папка с файлами заказа в проводнике
     if (sub === 'order' && parts[4] === 'reveal' && m === 'POST') {
       const dir = orderDir(ORDERS_DIR, lead);
@@ -1886,7 +1938,7 @@ async function api(req, res, url) {
         const { slug, html } = writeSiteFiles(lead, lead.demo.config);
         try {
           const publisher = url.searchParams.get('verifyPublic') === '1' ? publishPublicDemo : publishToVercel;
-          const r = await publisher(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug));
+          const r = await publisher(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug, wantOffer(lead, s)));
           const upd = store.patchLead(id, { demo: { ...lead.demo, slug, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : lead.demo.publicLink ? { publicLink: null } : {}) } });
           await registerSite(slug, lead.name);
           return json(res, 200, { lead: withDemoInfo(upd), url: r.url });
@@ -1922,7 +1974,7 @@ async function api(req, res, url) {
         if (!lead.demo?.slug) return json(res, 400, { error: 'Сначала сохраните демо' });
         const slug = lead.demo.slug;
         const dir = path.join(store.SITES_DIR, slug);
-        fs.writeFileSync(path.join(dir, 'phone.html'), phoneCardHtml(`/demo/${slug}/`, lead.name));
+        fs.writeFileSync(path.join(dir, 'phone.html'), phoneCardHtml(`/demo/${slug}/?clean`, lead.name));
         const pr = await printer();
         const png = await pr.screenshot(selfUrl(`/demo/${slug}/phone.html`), { width: 560, height: 980, scale: 2 });
         const current = store.getLead(id);
