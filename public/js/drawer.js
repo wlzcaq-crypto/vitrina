@@ -5,7 +5,7 @@ import { meter, siteBadge, channelHref, channelValue, phoneButtons } from './car
 import { toast as toast2 } from './util.js';
 import { OBJECTIONS, objectionText } from './objections.js';
 import { vulnsOf, vulnsText } from './vulns.js';
-import { variantsFor, normVariant } from './pitch.js';
+import { variantsFor, normVariant, VARIANT_LABEL } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
 import { msgrBlock, srcTag, autoSendButton, drawerAction } from './outreach.js';
 
@@ -423,7 +423,7 @@ function touchesBlock(l) {
   return `<div class="sect"><div class="touches ${late ? 'late' : ''}">
 <div class="tc-h">${icon('bell', 16)}<b>${due ? (late ? 'Пора написать ещё раз' : 'Следующее напоминание ' + dueText(due)) : l.status === 'sent' ? 'Напоминаний больше не будет' : 'Ответили, напоминания остановлены'}</b>${late && variant !== 'followup' ? `<button class="btn sm" data-act="variant" data-v="followup">Текст напоминания</button>` : ''}</div>
 ${l.reply?.text ? `<div class="tc-reply ${l.reply.kind === 'no' ? 'no' : ''}"><b>${l.reply.kind === 'no' ? 'Отказ' : 'Ответ'}${l.reply.ch ? ` · ${({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[l.reply.ch] || ''}` : ''}</b> <span class="muted">${fmtDate(l.reply.at)}</span><div>${esc(l.reply.text)}</div></div>` : ''}
-<ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : 'Первое сообщение'}${x.ch ? ` <span class="muted small">· ${esc(String(x.ch).split('+').map((c) => ({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[c] || c).join(' + '))}${x.auto ? ', сам' : ''}</span>` : ''}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
+<ol class="tc-list">${t.map((x, i) => `<li><i></i><span>${i ? `Напоминание ${i}` : `Первое сообщение${VARIANT_LABEL[x.variant] ? ` «${VARIANT_LABEL[x.variant]}»` : ''}`}${x.ch ? ` <span class="muted small">· ${esc(String(x.ch).split('+').map((c) => ({ tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' })[c] || c).join(' + '))}${x.auto ? ', сам' : ''}</span>` : ''}</span><span class="muted">${fmtDate(x.at)}</span>${i === t.length - 1 ? `<button class="ibtn" data-act="untouch" title="Убрать эту отметку">${icon('x', 12)}</button>` : ''}</li>`).join('')}</ol></div></div>`;
 }
 
 // ───────── сделка: цена, предоплата, документы, оплаты, абонплата ─────────

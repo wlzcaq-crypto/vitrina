@@ -17,6 +17,9 @@ export const VARIANTS = [
   { id: 'case', label: 'Опыт', rate: 8, hint: 'Похожая работа из вашего портфолио (заполняется в настройках).' },
 ];
 
+// Не подход, а выбор для авторассылки: программа раздаёт подходы по очереди, чтобы их сравнить (lib/rotation.js)
+export const ROTATE = 'rotate';
+
 // Старые названия (до 16.12): Тепло, Коротко, Деловой
 const OLD = { warm: 'demo', short: 'problem', direct: 'demo' };
 
