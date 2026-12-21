@@ -1217,6 +1217,9 @@ async function makeDemoFor(id, { onStep = () => {} } = {}) {
 }
 
 // Ответ заведения (lib/outreach.js нашёл его в переписке): уведомление в Telegram-пульт
+function onOutreachAlert(a) {
+  return botEvent('guard', a).catch(() => {});
+}
 function onLeadReply(lead, reply) {
   return botEvent('reply', { id: lead.id, name: lead.name, ...reply }).catch(() => {});
 }
@@ -1247,7 +1250,7 @@ async function api(req, res, url) {
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
   // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
-  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply }))(req, res, url);
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -2087,7 +2090,7 @@ export const ready = new Promise((resolve, reject) => {
     console.log(`Витрина запущена: ${url}`);
     if (process.env.NO_OPEN !== '1' && process.platform === 'win32') exec(`start "" ${url}`);
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
-    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply }); // фоновая проверка мессенджеров по номеру
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert }); // фоновая проверка мессенджеров по номеру
     // боты в контактах (Telegram на «bot», ссылки ?start=) из старых карточек: убрать из мессенджеров
     try {
       for (const l of store.allLeads()) {
