@@ -1,5 +1,7 @@
 // Путь заказа после «да» и обслуживание: чистый расчёт без интерфейса.
 // Один и тот же код берут карточка, страница «Заказы» и сервер (lib/care.js).
+import { payText } from './pay.js';
+
 export const DAY = 864e5;
 export const WAIT_DAYS = 3; // сколько ждём клиента, прежде чем советовать напомнить
 export const SOON_DAYS = 3; // за сколько дней предупреждать об оплате обслуживания
@@ -168,7 +170,7 @@ export function stepMessage(lead, s = {}, link = '', now = Date.now()) {
   const st = orderState(lead, s, now);
   if (!st?.current) return '';
   const m = st.money, days = num(lead.deal.days || s.devDays) || 7;
-  const bank = s.bizBank ? `\n\nРеквизиты:\n${s.bizBank}` : '';
+  const pay = payText(s), bank = pay ? `\n\n${pay}` : '';
   const need = st.waiting.length ? `\n\nЧтобы сделать сайт, мне нужно от вас:\n${list(st.waiting)}\n\nМожно присылать по частям, прямо сюда.` : '';
   const term = `${days} рабочих ${plural(days, 'день', 'дня', 'дней')}`;
   switch (st.current.id) {
@@ -187,5 +189,5 @@ export function careMessage(lead, s = {}, now = Date.now()) {
   const c = careInfo(lead?.deal, now);
   if (!c) return '';
   const site = c.url ? ` ${c.url.replace(/^https?:\/\//, '').replace(/\/$/, '')}` : '';
-  return `Здравствуйте! ${c.days < 0 ? 'Напоминаю про оплату' : 'Подходит оплата'} за обслуживание сайта${site}: ${rub(c.rate)} за месяц, с ${dm(c.next)} по ${dm(addMonths(c.next, 1) - DAY)}.${s.bizBank ? `\n\nРеквизиты:\n${s.bizBank}` : ''}\n\nКак переведёте, напишите мне, пожалуйста.`;
+  return `Здравствуйте! ${c.days < 0 ? 'Напоминаю про оплату' : 'Подходит оплата'} за обслуживание сайта${site}: ${rub(c.rate)} за месяц, с ${dm(c.next)} по ${dm(addMonths(c.next, 1) - DAY)}.${payText(s) ? `\n\n${payText(s)}` : ''}\n\nКак переведёте, напишите мне, пожалуйста.`;
 }
