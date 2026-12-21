@@ -67,7 +67,7 @@ try{
   await cdp('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/#/crm'});
   await until(()=>run("!!document.querySelector('#oa-variant')"));
   const at=s=>'document.querySelector('+JSON.stringify(s)+')';
-  assert.equal(await run(at('#oa-variant')+'.value'),'');
+  assert.equal(await run(at('#oa-variant')+'.value'),'rotate');
   await run("const v=document.querySelector('#oa-variant');v.value='mix';v.dispatchEvent(new Event('change',{bubbles:true}));");
   await until(()=>apiCalls.includes('/api/outreach/settings'));
   await until(()=>run(at('#oa-variant')+".value==='mix'"));
