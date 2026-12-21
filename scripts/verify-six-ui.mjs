@@ -1,5 +1,6 @@
 // Read-only UI scenarios except one synthetic fixture in a temporary empty database.
 // An EXIT with nonzero code means at least one of the six reported regressions remains.
+import { closeTestEdge } from './close-test-edge.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';import os from 'node:os';import net from 'node:net';import path from 'node:path';import {fileURLToPath} from 'node:url';import {setTimeout as wait} from 'node:timers/promises';
@@ -32,4 +33,4 @@ try{
  await check('05-draft-name',async()=>{await click('[data-act=mode][data-v=board]');await show('.mini');await click('.mini');await show('.drawer.on');await click('#drawer [data-act=tab][data-v=msg]');await until(()=>run('!!document.querySelector("#msg-text:not(:disabled)")'));const dom=await call('DOM.getDocument');const qn=await call('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'#msg-text'});const x=await call('Accessibility.getPartialAXTree',{nodeId:qn.nodeId,fetchRelatives:false});const ax=x.nodes[0];await key('Escape');assert.ok(ax.role.value==='textbox'&&ax.name?.value,JSON.stringify({role:ax.role.value,name:ax.name?.value}));return {role:ax.role.value,name:ax.name.value}});
  await check('06-city-target',async()=>{await route('search','[data-act=p-city-del]');const out=[];for(const [w,h]of [[1920,1080],[1024,700],[800,600],[390,720]]){await measure(w,h);const r=await run('(()=>{const e=document.querySelector("[data-act=p-city-del]"),r=e.getBoundingClientRect();return [r.width,r.height,e.getAttribute("aria-label")]})()');out.push([w,...r]);}await click('[data-act=p-city-del]');const gone=await run('!document.querySelector("[data-act=p-city-del]")');assert.ok(out.every(a=>a[1]>=24&&a[2]>=24&&a[3].includes('Москва'))&&gone,JSON.stringify({out,gone}));return out});
  console.log(JSON.stringify({passed:results.filter(x=>x.pass).length,total:results.length,results},null,2));if(results.some(x=>!x.pass))process.exitCode=1;
-} finally{ws?.close();browser?.kill();server?.kill()}
+} finally{ws?.close();browser?.kill();closeTestEdge(fixture);server?.kill()}

@@ -1,4 +1,5 @@
 // Real Chromium input against the local review app. Starts isolated empty data and browser profiles.
+import { closeTestEdge } from './close-test-edge.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -164,5 +165,6 @@ try {
 } finally {
   ws?.close();
   browser?.kill();
+  closeTestEdge(fixture);
   app?.kill();
 }

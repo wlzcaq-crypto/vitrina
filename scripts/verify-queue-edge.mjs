@@ -1,3 +1,4 @@
+import { closeTestEdge } from './close-test-edge.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -97,6 +98,7 @@ try{
   if(backend && backend.exitCode===null){const p=new Promise(r=>backend.once('exit',r));backend.kill();await Promise.race([p,wait(2000)])}
   if(liveSocket && liveSocket.readyState===1)liveSocket.close();
   if(edge && edge.exitCode===null){const p=new Promise(r=>edge.once('exit',r));edge.kill();await Promise.race([p,wait(2000)])}
+  closeTestEdge(temp);
   if(server)await new Promise(ok=>{server.close(ok);server.closeAllConnections()});
   // Delete only the mkdtemp owned by this invocation, never an externally supplied path.
   assert.equal(path.dirname(temp),os.tmpdir());assert.match(path.basename(temp),/^vitrina-queue-edge-[A-Za-z0-9]+$/);
