@@ -8,6 +8,7 @@ import { buildToday, doneToday, AUTO_OPENS } from './today-rules.js';
 const LIMIT = 6;
 const GROUPS = [
   ['reply', 'Ответить', 'Ждут вашего ответа. Сначала заявки и те, кому интересно'],
+  ['order', 'Заказы', 'Следующий шаг, оплаты и сайты клиентов'],
   ['call', 'Позвонить', 'Сначала те, кто недавно открывал демо'],
   ['write', 'Напомнить', 'Сначала те, кто ждёт дольше'],
   ['start', 'Довести начатое', 'Не срочно: взяли в работу, но не написали. Сначала с большим потенциалом'],
@@ -95,6 +96,9 @@ ${items.length > LIMIT + 1 ? `<button class="btn ghost sm" data-act="td-more" da
 
 function row(k, x) {
   const l = state.leads.get(x.id);
+  if (k === 'order')
+    return `<li class="td-row${x.hot ? ' hot' : ''}" data-id="${l.id}" data-kind="order"><div class="td-t"><button type="button" class="lead-open" data-act="td-open" data-tab="deal">${esc(l.name)}</button>${l.city ? `<span class="muted">${esc(l.city)}</span>` : ''}<p class="td-why">${esc(x.why)}</p></div>
+<div class="td-a"><button class="btn sm pri" data-act="td-go" data-tab="deal">${icon('wallet', 14)}Открыть заказ</button></div></li>`;
   const call = k === 'call' || x.call;
   const meta = [(l.rubrics || [])[0] || state.kinds[l.kind], l.city].filter(Boolean).join(', ');
   const off = busy.has(l.id) ? 'disabled' : '';
@@ -116,10 +120,11 @@ function rules() {
   const days = `${d} ${plural(d, 'день', 'дня', 'дней')}`;
   return `<details class="td-rules" ${rulesOpen ? 'open' : ''}><summary data-act="td-rules">Откуда берутся дела</summary><dl>
 <dt>Ответить</dt><dd>Заведение ответило или оставило заявку на демо, а вы ещё не отметили свой ответ.</dd>
+<dt>Заказы</dt><dd>Клиент согласился, и следующий шаг за вами, или он молчит 3 дня. Ещё подошла оплата за обслуживание или не открывается сайт клиента.</dd>
 <dt>Позвонить</dt><dd>Демо открыли после вашего сообщения, но за 3 часа не ответили. Или напоминания кончились, а ответа нет. Или вы сами отложили звонок.</dd>
 <dt>Напомнить</dt><dd>После сообщения прошло ${days}, ответа нет. Второе напоминание через вдвое больший срок. Срок и число напоминаний меняются в <a href="#/settings">настройках</a>.</dd>
 <dt>Довести начатое</dt><dd>Больше суток назад взяли в работу или сделали демо, но не написали.</dd>
-<dt>Не считается</dt><dd>Первые ${AUTO_OPENS} открытия демо и открытия сразу после публикации: сайт проверяют автоматы, это не клиент. Отказы, сделки и чёрный список сюда не попадают.</dd></dl></details>`;
+<dt>Не считается</dt><dd>Первые ${AUTO_OPENS} открытия демо и открытия сразу после публикации: сайт проверяют автоматы, это не клиент. Отказы и чёрный список сюда не попадают.</dd></dl></details>`;
 }
 
 async function mark(id, body, msg) {
@@ -160,7 +165,7 @@ function onClick(e) {
   switch (act) {
     case 'td-more': open.has(v) ? open.delete(v) : open.add(v); return paint();
     case 'td-rules': rulesOpen = !b.parentElement.open; return;
-    case 'td-open': return openDrawer(id);
+    case 'td-open': return openDrawer(id, b.dataset.tab);
     case 'td-go': return openDrawer(id, b.dataset.tab);
     case 'td-answered': return mark(id, { act: 'answered' }, 'Отмечено: вы ответили');
     case 'td-written': {
