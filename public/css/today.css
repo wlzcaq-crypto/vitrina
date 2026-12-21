@@ -1,0 +1,45 @@
+/* Экран «Сегодня»: дела списком, причина сразу под названием. */
+.td-page { flex: 1; min-height: 0; overflow: auto; padding: 24px 24px 96px; display: grid; gap: 28px; align-content: start; }
+.td-page > * { width: 100%; max-width: 960px; }
+.td-g { display: grid; gap: 10px; }
+.td-g > header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.td-g h2 { font: 500 16px/24px var(--sans); }
+.td-g header .mono { color: var(--t3); font-size: 13px; }
+.td-g header small { font-size: 12px; line-height: 16px; color: var(--t3); }
+.td-g > ul { border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.td-g > .btn { justify-self: start; }
+.td-row { display: flex; align-items: flex-start; gap: 20px; padding: 14px 16px; border-top: 1px solid var(--line); transition: background-color .12s var(--ease); }
+.td-row:first-child { border-top: 0; border-radius: 12px 12px 0 0; }
+.td-row:last-child { border-radius: 0 0 12px 12px; }
+.td-row:only-child { border-radius: 12px; }
+.td-row:hover { background: rgba(237,237,237,.03); }
+.td-t { flex: 1; min-width: 0; }
+.td-t .lead-open { font: 500 15px/20px var(--sans); margin-right: 10px; }
+.td-t .lead-open:hover { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+.td-t > .muted { font-size: 13px; }
+.td-why { margin-top: 4px; font-size: 13px; line-height: 20px; color: var(--t2); overflow-wrap: anywhere; }
+.td-row.hot .td-why { color: var(--accent); }
+.td-q { margin-top: 4px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.td-ph { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.td-a { display: flex; gap: 6px; flex: none; }
+.td-a .menu { min-width: 220px; width: max-content; }
+.td-a .menu button { white-space: nowrap; }
+.td-a .menu.up { top: auto; bottom: calc(100% + 4px); }
+.td-a .menu .muted { font-size: 12px; }
+.td-calm { display: flex; align-items: center; gap: 14px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.td-calm > .ic { color: var(--good); }
+.td-calm > div { flex: 1; min-width: 0; }
+.td-calm b { font-weight: 500; }
+.td-calm p { font-size: 13px; color: var(--t2); }
+.td-rules { font-size: 13px; line-height: 20px; color: var(--t2); }
+.td-rules summary { cursor: pointer; color: var(--t3); width: max-content; }
+.td-rules summary:hover { color: var(--t1); }
+.td-rules dl { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 8px 16px; margin-top: 12px; }
+.td-rules dt { color: var(--t1); }
+.td-rules a { color: var(--t1); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 1100px) {
+  .td-row { flex-direction: column; gap: 10px; }
+  .td-a { flex-wrap: wrap; }
+  .td-a .menu { right: auto; left: 0; }
+}
+@media (max-width: 640px) { .td-rules dl { grid-template-columns: 1fr; gap: 2px; } .td-rules dd { margin-bottom: 8px; } }
