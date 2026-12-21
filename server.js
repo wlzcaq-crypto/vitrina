@@ -41,6 +41,7 @@ import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createOutreachApi, markSource, manualSource, autoQueue } from './lib/outreach.js';
 import { updateApi, startUpdateLoop } from './lib/updater.js';
+import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
 import { startBot, stopBot, restartBot, tgbotApi, event as botEvent } from './lib/tgbot.js';
 import { assistantApi } from './lib/assistant.js';
@@ -1329,6 +1330,8 @@ async function api(req, res, url) {
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
       settings: publicSettings(),
+      // skip: проверочные запуски (scripts/verify-*) с пустой базой, окно условий им мешало бы
+      terms: { app: VERSION, accepted: store.settings().terms, skip: process.env.VITRINA_NO_TERMS === '1' },
       groups: GROUPS,
       statuses: STATUSES,
       kinds: KIND_LABEL,
@@ -1337,6 +1340,14 @@ async function api(req, res, url) {
       leads: store.allLeads().map(withDemoInfo),
       blacklist: store.blacklist().length,
     });
+  }
+
+  // согласие с условиями (public/terms.md, окно: public/js/terms.js). Работу сервера оно не держит
+  if (p === '/api/terms/accept' && m === 'POST') {
+    const b = await readBody(req);
+    const terms = { edition: String(b.edition || '').replace(/\D/g, '').slice(0, 6), app: VERSION, at: Date.now() };
+    store.updateSettings({ terms });
+    return json(res, 200, terms);
   }
 
   if (p === '/api/settings' && m === 'PUT') {
@@ -1355,7 +1366,7 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;

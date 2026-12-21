@@ -31,7 +31,7 @@ async function request(route,body,method='POST') {
   assert.ok(r.ok,route+' '+r.status); return r.json();
 }
 try {
-  app=spawn(process.execPath,['server.js'],{cwd:root,windowsHide:true,env:{...process.env,PORT:String(p),VITRINA_REVIEW:'1', VITRINA_OFFLINE:'1', VITRINA_NO_UPDATES:'1',
+  app=spawn(process.execPath,['server.js'],{cwd:root,windowsHide:true,env:{...process.env,PORT:String(p),VITRINA_REVIEW:'1', VITRINA_OFFLINE:'1', VITRINA_NO_UPDATES:'1',VITRINA_NO_TERMS:'1',
     VITRINA_APP_DIR:root, VITRINA_DATA_DIR:path.join(fixture,'data')},stdio:'ignore'});
   app.on('error',e=>console.error(e));
   const state=await until(async()=>request('/api/state'));

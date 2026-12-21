@@ -20,7 +20,7 @@ try{
   await new Promise((ok,no)=>{reserve.on('error',no);reserve.listen(0,'127.0.0.1',ok)});
   const portB=reserve.address().port;await new Promise(ok=>reserve.close(ok));
   const driver="const {ready}=await import('./server.js'); await ready;console.log('FIXTURE_READY');";
-  backend=spawn(process.execPath,['--input-type=module','-e',driver],{cwd:root,windowsHide:true,env:{...process.env,VITRINA_OFFLINE:'1',VITRINA_NO_UPDATES:'1',VITRINA_APP:'1',VITRINA_REVIEW:'1',NO_OPEN:'1',PORT:String(portB)},stdio:['ignore','pipe','pipe']});
+  backend=spawn(process.execPath,['--input-type=module','-e',driver],{cwd:root,windowsHide:true,env:{...process.env,VITRINA_OFFLINE:'1',VITRINA_NO_UPDATES:'1',VITRINA_NO_TERMS:'1',VITRINA_APP:'1',VITRINA_REVIEW:'1',NO_OPEN:'1',PORT:String(portB)},stdio:['ignore','pipe','pipe']});
   let backendOut='', backendErr='';
   backend.stdout.setEncoding('utf8');backend.stderr.setEncoding('utf8');
   backend.stdout.on('data',x=>{backendOut+=x;calls=backendOut.split('MOCK_PHOTO_ONCE').length-1});
