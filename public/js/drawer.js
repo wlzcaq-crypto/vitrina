@@ -38,7 +38,11 @@ export function dueText(t) {
   return `пора, ${-d} ${plural(-d, 'день', 'дня', 'дней')} назад`;
 }
 
-export function openDrawer(leadId, t = 'overview') {
+let drawerReturn = null;
+const focusInside = (node) => node?.focus?.({preventScroll:true});
+export function openDrawer(leadId, t = 'overview', trigger = document.activeElement) {
+  const opening = !id;
+  if (opening) drawerReturn = trigger;
   id = leadId;
   tab = t;
   // кому пора напомнить, сразу открываем напоминание
@@ -48,16 +52,22 @@ export function openDrawer(leadId, t = 'overview') {
   else if (variant !== 'followup') variant = normVariant(variant);
   const root = $('#drawer-root');
   if (!root.firstElementChild) {
-    root.innerHTML = '<div class="scrim" id="dr-scrim"></div><aside class="drawer" id="drawer" role="dialog" aria-label="Карточка заведения"></aside>';
+    root.innerHTML = '<div class="scrim" id="dr-scrim"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true" tabindex="-1" aria-label="Карточка заведения"></aside>';
     $('#dr-scrim').addEventListener('click', closeDrawer);
     $('#drawer').addEventListener('click', onClick);
     $('#drawer').addEventListener('change', onChange);
     $('#drawer').addEventListener('focusout', onBlur);
   }
+  const panel = $('#drawer');
+  panel.inert = false;
   render();
+  if (!id) return;
+  if (opening) $('#app').inert = true;
   requestAnimationFrame(() => {
+    if (id !== leadId || panel.inert) return;
     $('#dr-scrim').classList.add('on');
-    $('#drawer').classList.add('on');
+    panel.classList.add('on');
+    if (opening) focusInside(panel.querySelector('[data-act="close"]'));
   });
   if (tab === 'msg') loadMessage(false);
   if (l0 && (l0.seenOpen === false || l0.seenInquiry === false)) {
@@ -67,11 +77,31 @@ export function openDrawer(leadId, t = 'overview') {
   }
 }
 export function closeDrawer() {
-  $('#dr-scrim')?.classList.remove('on');
-  $('#drawer')?.classList.remove('on');
+  const panel = $('#drawer');
+  if (!panel || !id) return;
+  const previous = drawerReturn, oldId = id;
+  drawerReturn = null;
   id = null;
+  $('#dr-scrim')?.classList.remove('on');
+  panel.classList.remove('on');
+  $('#app').inert = false;
+  panel.inert = true;
+  const fallback = () => document.querySelector('[data-act="open-detail"][data-id="'+CSS.escape(oldId)+'"],.mini[data-id="'+CSS.escape(oldId)+'"]');
+  const target = previous?.isConnected && previous !== document.body && previous.tabIndex >= 0 ? previous : fallback();
+  if (target && !target.closest('[inert]')) focusInside(target);
 }
-document.addEventListener('keydown', (e) => e.key === 'Escape' && id && !$('#modal-root').firstElementChild && !$('#builder-root .builder.on') && closeDrawer());
+document.addEventListener('keydown', (e) => {
+  if (!id || $('#modal-root').firstElementChild || $('#builder-root .builder.on') || e.target.closest?.('.ai-chat.open')) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeDrawer(); return; }
+  if (e.key !== 'Tab') return;
+  const panel = $('#drawer');
+  const items = [...panel.querySelectorAll('button,a[href],input,select,textarea,summary,[tabindex]')].filter(el =>
+    el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert],[hidden]') && el.getClientRects().length);
+  const first = items[0], last = items.at(-1), active = document.activeElement;
+  if (!first || !panel.contains(active) || (e.shiftKey ? active === first : active === last)) {
+    e.preventDefault(); focusInside((e.shiftKey ? last : first) || panel);
+  }
+}, true);
 on('lead', (l) => id === l.id && tab !== 'contacts' && document.activeElement?.tagName !== 'TEXTAREA' && render());
 
 export const invalidateMessage = (leadId) => { msg[leadId] = null; };
@@ -352,7 +382,7 @@ ${touchesBlock(l)}
 <button class="btn sm ${state.settings.shortMsg ? 'on' : ''}" data-act="short" aria-pressed="${state.settings.shortMsg ? 'true' : 'false'}" title="Короткие сообщения и ответы: одна-две фразы вместо трёх-четырёх">${state.settings.shortMsg ? 'Коротко: вкл' : 'Коротко'}</button>
 ${variant === 'followup' ? '' : `<button class="btn sm" data-act="regen" ${m.loading ? 'disabled' : ''}>${icon('pen', 14)}${state.settings.has.ai ? 'Написать через ИИ' : 'Обновить из шаблона'}</button>`}</div>
 ${(variant === 'demo' || variant === 'mix') && !hasLink && !l.demo?.slug ? '<div class=notice>Демо пока нет. Текст предлагает подготовить пример сайта.</div>' : (variant === 'demo' || variant === 'mix') && !(state.settings.linkFirst && hasLink) ? `<div class="notice" style="margin:0">${icon('info')}<div>Ссылки в первом сообщении нет специально: сначала спрашиваем разрешения. Когда ответят «давайте», ниже в ответах выберите «Давайте, скидывайте»${hasLink ? '' : ', а демо пока сделайте и опубликуйте'}. Скрин сайта на телефоне есть в обзоре.</div></div>` : ''}
-<textarea class="txt msg-ta" id="msg-text" ${m.loading ? 'disabled' : ''}>${esc(m.loading ? 'Пишу текст…' : m.text)}</textarea>
+<textarea class="txt msg-ta" id="msg-text" aria-label="Текст сообщения клиенту" ${m.loading ? 'disabled' : ''}>${esc(m.loading ? 'Пишу текст…' : m.text)}</textarea>
 <div class="muted" style="font-size:12px;line-height:16px">${m.ai ? `Текст написал ${esc(state.settings.ai?.name || 'ИИ')}, прочитайте и поправьте перед отправкой.` : 'Шаблонный текст. Подключите нейросеть в настройках, и сообщение будет под конкретное заведение.'}</div></div>
 <div class="sect"><h3>Отправить</h3><div class="row">
 <button class="btn sm" data-act="save-bot-draft" ${m.loading ? 'disabled' : ''} title="Сохранить этот вариант для личного Telegram-бота; ничего не отправляется клиенту">В мои черновики бота</button>
@@ -705,7 +735,9 @@ export function bindGlobalActions() {
     if (!b || b.closest('#drawer')) return;
     const act = b.dataset.act, lid = b.dataset.id;
     if (stop && act === 'open') return;
-    if (act === 'open' && !e.target.closest('a,button,input,select')) openDrawer(lid);
+    if (act === 'open-detail' || (act === 'open' && !e.target.closest('a,button,input,select'))) {
+      openDrawer(lid, 'overview', b.matches('[data-act="open-detail"],.mini') ? b : b.querySelector('[data-act="open-detail"]') || b);
+    }
     else if (act === 'work') {
       e.stopPropagation();
       await patch(lid, { status: 'work' });

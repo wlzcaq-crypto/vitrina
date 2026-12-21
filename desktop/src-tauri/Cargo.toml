@@ -1,6 +1,6 @@
 [package]
 name = "vitrina"
-version = "0.4.9"
+version = "0.5.0"
 description = "Витрина: поиск заведений без сайта, CRM и демо-сайты"
 edition = "2021"
 rust-version = "1.92"

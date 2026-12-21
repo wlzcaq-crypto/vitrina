@@ -59,7 +59,8 @@ function route() {
   closeDrawer();
   if ($('#builder-root .builder')) closeBuilder();
   const old = $('#main-view');
-  const fresh = old.cloneNode(false);
+  const fresh = document.createElement('main');
+  fresh.className = 'main';
   old.replaceWith(fresh);
   fresh.id = 'main-view';
   const navR = r === 'crm' && params.get('due') ? 'due' : r;

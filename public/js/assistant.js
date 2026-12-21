@@ -329,6 +329,9 @@ function refresh() {
 function toggle(open = !root.classList.contains('open')) {
   if (!open && rec) voiceStop({ cancel: true });
   root.classList.toggle('open', open);
+  const panel = root.querySelector('.ai-panel'), fab = root.querySelector('.ai-fab');
+  if (!open && panel.contains(document.activeElement)) fab.focus({preventScroll:true});
+  panel.inert = !open;
   root.querySelector('.ai-fab').setAttribute('aria-expanded', String(open));
   clearInterval(tick);
   if (open) {
@@ -337,7 +340,7 @@ function toggle(open = !root.classList.contains('open')) {
     renderList();
     // экран меняется без общих событий: проверяем раз в секунду, пока чат открыт
     tick = setInterval(() => { if (ctxEl.dataset.sig !== sig()) refresh(); }, 1000);
-    setTimeout(() => input.focus(), 60);
+    setTimeout(() => { if (!panel.inert) input.focus(); }, 60);
   }
 }
 
@@ -478,7 +481,7 @@ export function initAssistant() {
   if (root) return;
   root = document.createElement('div');
   root.className = 'ai-chat';
-  root.innerHTML = `<section class="ai-panel" role="dialog" aria-label="Помощник">
+  root.innerHTML = `<section class="ai-panel" inert role="dialog" aria-label="Помощник">
 <header class="ai-head"><div><div class="ai-t">Помощник</div><div class="ai-ctx" id="ai-ctx"></div></div>
 <button type="button" class="ai-ib" data-ai="clear" title="Очистить переписку">${ICON_TRASH}</button>
 <button type="button" class="ai-ib" data-ai="close" title="Свернуть (Esc)">${ICON_X}</button></header>

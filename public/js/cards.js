@@ -136,7 +136,7 @@ export function leadCard(l, { i = 0, enter = false } = {}) {
   const hasDemo = !!l.demo?.slug;
   const info = [l.address, l.hours].filter(Boolean);
   return `<article class="lead ${enter ? 'enter' : ''}${l.pinned ? ' pinned' : ''}" data-act="open" data-id="${l.id}" style="--i:${i}">
-<div class="lead-top">${pick(l)}<div class="lead-h"><div class="lead-name">${esc(l.name)}</div><div class="lead-meta"><span>${esc(rubric(l))}</span>${ratingHtml(l)}</div></div>${pinBtn(l)}${meter(l.potential)}</div>
+<div class="lead-top">${pick(l)}<div class="lead-h"><button type="button" class="lead-name lead-open" data-act="open-detail" data-id="${esc(l.id)}" aria-label="Открыть карточку: ${esc(l.name)}">${esc(l.name)}</button><div class="lead-meta"><span>${esc(rubric(l))}</span>${ratingHtml(l)}</div></div>${pinBtn(l)}${meter(l.potential)}</div>
 ${info.length ? `<div class="lead-info">${l.address ? `<span>${icon('pin', 14)}${esc(l.address)}</span>` : ''}${l.hours ? `<span>${icon('clock', 14)}${esc(l.hours)}</span>` : ''}</div>` : ''}
 ${siteBadge(l)}${pulseTags(l)}${channels(l)}
 <div class="lead-foot"><div class="links">${mapLinks(l)}</div>
@@ -159,7 +159,7 @@ export function leadRow(l, { i = 0, enter = false } = {}) {
   return `<tr class="${enter ? 'enter' : ''}${l.pinned ? ' pinned' : ''}" data-act="open" data-id="${l.id}" style="--i:${i}">
 <td class="c-pick">${pick(l)}</td>
 <td>${meter(l.potential)}</td>
-<td><div class="nm">${esc(l.name)}</div><div class="muted sub">${esc([l.city, l.address].filter(Boolean).join(', '))}</div></td>
+<td><button type="button" class="nm lead-open" data-act="open-detail" data-id="${esc(l.id)}" aria-label="Открыть карточку: ${esc(l.name)}">${esc(l.name)}</button><div class="muted sub">${esc([l.city, l.address].filter(Boolean).join(', '))}</div></td>
 <td class="sec c-rub">${esc(rubric(l))}</td>
 <td class="num">${l.rating ? `${fmtRating(l.rating)}<div class="muted sub">${l.reviews} ${plural(l.reviews, 'отзыв', 'отзыва', 'отзывов')}</div>` : '–'}</td>
 <td>${siteBadge(l, { reasons: 0 })}</td><td>${channelIcons(l)}</td><td>${stBadge(l)}</td>
