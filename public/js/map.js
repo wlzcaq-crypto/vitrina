@@ -34,7 +34,46 @@ function color(p) {
 }
 const radius = (p) => 5 + Math.round((Math.max(0, p - 30) / 70) * 7);
 
-const views = new WeakMap(); // контейнер -> { map, layer, fitted }
+// Track only tiles intersecting this viewport, not Leaflet's offscreen buffer.
+function watchBasemap(host, map, tiles) {
+  const hint = document.createElement('div');
+  hint.className = 'map-offline-hint';
+  hint.setAttribute('role', 'status');
+  hint.setAttribute('aria-live', 'polite');
+  hint.setAttribute('aria-atomic', 'true');
+  host.append(hint);
+
+  const states = new Map();
+  let frame = 0;
+  const refresh = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!host.isConnected) return;
+      const view = host.getBoundingClientRect();
+      let loaded = false, failed = false, pending = false;
+      for (const [tile, state] of states) {
+        if (!host.contains(tile)) continue;
+        const box = tile.getBoundingClientRect();
+        if (box.right <= view.left || box.left >= view.right || box.bottom <= view.top || box.top >= view.bottom) continue;
+        if (state === 'loaded') loaded = true;
+        else if (state === 'failed') failed = true;
+        else pending = true;
+      }
+      const text = loaded || !failed ? ''
+        : pending ? hint.textContent : 'Подложка карты недоступна. Точки заведений по-прежнему видны.';
+      if (hint.textContent !== text) hint.textContent = text;
+    });
+  };
+  const set = state => ({ tile }) => { states.set(tile, state); refresh(); };
+  tiles.on('tileloadstart', set('pending'));
+  tiles.on('tileload', set('loaded'));
+  tiles.on('tileerror', set('failed'));
+  tiles.on('tileunload', ({ tile }) => { states.delete(tile); refresh(); });
+  map.on('moveend zoomend resize', refresh);
+}
+
+const views = new WeakMap(); // контейнер -> { map, layer, sig }
 
 /** Нарисовать лиды на карте внутри host. onOpen(id) открывает карточку. */
 export async function renderMap(host, leads, { onOpen } = {}) {
@@ -44,11 +83,13 @@ export async function renderMap(host, leads, { onOpen } = {}) {
   if (!v) {
     host.innerHTML = '';
     const map = L.map(host, { zoomControl: true, attributionControl: true, preferCanvas: true, worldCopyJump: true }).setView([55.75, 37.62], 10);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    const tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
       subdomains: 'abcd',
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap, &copy; CARTO',
-    }).addTo(map);
+    });
+    watchBasemap(host, map, tiles);
+    tiles.addTo(map);
     v = { map, layer: L.layerGroup().addTo(map), sig: '' };
     views.set(host, v);
     // карта появляется в контейнере, который только что получил размер
