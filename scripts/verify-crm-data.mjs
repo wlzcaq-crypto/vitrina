@@ -17,7 +17,7 @@ await fs.writeFile(path.join(data,'db.json'),JSON.stringify({leads:{},settings:{
 const server = net.createServer(); server.listen(0,'127.0.0.1'); await once(server,'listening');
 const port=server.address().port; await new Promise(resolve=>server.close(resolve));
 const env={SystemRoot:process.env.SystemRoot, Path:process.env.Path, TEMP:fixture,TMP:fixture, HOME:fixture,USERPROFILE:fixture,
-  APPDATA:fixture,LOCALAPPDATA:fixture,VITRINA_OFFLINE:'1',VITRINA_NO_UPDATES:'1',NO_OPEN:'1',VITRINA_APP:'1',PORT:String(port),
+  APPDATA:fixture,LOCALAPPDATA:fixture,VITRINA_OFFLINE:'1',VITRINA_NO_UPDATES:'1',VITRINA_NO_TERMS:'1',NO_OPEN:'1',VITRINA_APP:'1',PORT:String(port),
   VITRINA_APP_DIR:root,VITRINA_DATA_DIR:data};
 const child=spawn(process.execPath,['server.js'],{cwd:root,env,windowsHide:true,stdio:'ignore'});
 const base='http://127.0.0.1:'+port;
