@@ -6,6 +6,7 @@
 // (или сразу, если включено «Делать сразу»). Удалять и отправлять сообщения он не умеет.
 import { esc, api, copyText, toast } from './util.js';
 import { state, on, patch, upsert, bulkStatus } from './state.js';
+import { voiceAllowed } from './voicepack.js';
 import { openLeadId, openTab, draftText, setMessageText, openDrawer, openBuilder } from './drawer.js';
 
 const KEY = 'vitrina.chat';
@@ -383,7 +384,7 @@ function refresh() {
 function toggle(open = !root.classList.contains('open')) {
   if (!open) {
     voiceEpoch++; // запрос доступа к микрофону отменить нельзя: если его разрешат позже, запись не начнётся
-    if (rec) voiceStop({ cancel: true });
+    if (rec && !rec.target) voiceStop({ cancel: true });
   }
   root.classList.toggle('open', open);
   const panel = root.querySelector('.ai-panel'), fab = root.querySelector('.ai-fab');
@@ -419,23 +420,39 @@ function trackSelection() {
 
 // ───────── голосовой ввод ─────────
 // Встроенное распознавание браузера в окне программы (WebView2) не работает, поэтому пишем речь сами
-// (WAV 16 кГц моно) и отдаём программе, а она распознаёт через подключённую нейросеть (lib/voice.js).
+// (WAV 16 кГц моно) и отдаём программе, а она распознаёт на компьютере или через нейросеть (lib/voice.js).
+// Микрофон есть в чате и в любом большом поле программы: тогда rec.target это поле, куда вписать текст.
 // Запись останавливается кнопкой, Enter (сразу отправить), Esc (отмена), после 2,5 с тишины или через 2 минуты.
 const VOICE_MAX = 120e3, VOICE_RATE = 16000, SILENCE_MS = 2500;
-let rec = null; // { stream, ctx, node, chunks, rate, started, spoke, quietSince, timer }
+let rec = null; // { target, stream, ctx, node, chunks, rate, started, spoke, quietSince, timer }
 let voiceBusy = false, acquiring = false, voiceEpoch = 0;
 
-function micState(st) {
-  const b = root.querySelector('#ai-mic');
+function micState(st, target = null) {
+  const b = target ? fieldMic : root.querySelector('#ai-mic');
   b.classList.toggle('rec', st === 'rec');
   b.classList.toggle('busy', st === 'busy');
   b.innerHTML = (st === 'rec' ? ICON_STOP : ICON_MIC) + '<i class="ai-lvl" aria-hidden="true"></i>';
-  b.title = st === 'rec' ? 'Закончить (Enter: закончить и отправить, Esc: отмена)' : st === 'busy' ? 'Распознаю речь…' : 'Голосовой ввод: нажмите и говорите, нажмите ещё раз, чтобы закончить';
+  b.title = st === 'rec' ? (target ? 'Закончить (Esc: отмена)' : 'Закончить (Enter: закончить и отправить, Esc: отмена)') : st === 'busy' ? 'Распознаю речь…' : 'Голосовой ввод: нажмите и говорите, нажмите ещё раз, чтобы закончить';
   b.setAttribute('aria-pressed', String(st === 'rec'));
+  if (target) return;
   input.placeholder = st === 'rec' ? 'Говорите… 0:00' : st === 'busy' ? 'Распознаю речь…' : replyMode ? 'Вставьте сообщение клиента, напишу ответ…' : 'Спросите или попросите сделать (Ctrl+J)…';
 }
 
-async function voiceToggle() {
+async function micClick(target = null) {
+  if (!rec) {
+    if (voiceBusy || acquiring) return;
+    try {
+      if (!(await voiceAllowed())) return;
+    } catch (e) {
+      return toast(e.message, 'err');
+    }
+    // модель загружается около секунды: пусть успеет, пока человек говорит
+    api('/api/assistant/voice/warm', { method: 'POST' }).catch(() => {});
+  }
+  return voiceToggle(target);
+}
+
+async function voiceToggle(target = null) {
   if (voiceBusy || acquiring) return;
   if (rec) return voiceStop();
   if (!navigator.mediaDevices?.getUserMedia) return toast('Микрофон недоступен в этом окне', 'err');
@@ -448,7 +465,7 @@ async function voiceToggle() {
     if (epoch !== voiceEpoch) return;
     return toast(e.name === 'NotAllowedError' ? 'Нет доступа к микрофону: разрешите его программе (Windows: Параметры → Конфиденциальность → Микрофон)' : e.name === 'NotFoundError' ? 'Микрофон не найден' : 'Микрофон не включился: ' + e.message, 'err');
   } finally { acquiring = false; }
-  if (epoch !== voiceEpoch || !root.classList.contains('open')) {
+  if (epoch !== voiceEpoch || (!target && !root.classList.contains('open'))) {
     stream.getTracks().forEach(t => t.stop());
     return;
   }
@@ -464,8 +481,8 @@ async function voiceToggle() {
     ctx?.close().catch(() => {});
     return toast('Не удалось запустить микрофон: ' + e.message, 'err');
   }
-  const r = rec = { stream, ctx, src, node, chunks: [], rate: ctx.sampleRate, started: Date.now(), spoke: false, quietSince: 0 };
-  const lvl = root.querySelector('#ai-mic');
+  const r = rec = { target, stream, ctx, src, node, chunks: [], rate: ctx.sampleRate, started: Date.now(), spoke: false, quietSince: 0 };
+  const lvl = target ? fieldMic : root.querySelector('#ai-mic');
   node.onaudioprocess = (ev) => {
     if (rec !== r) return;
     const d = ev.inputBuffer.getChannelData(0);
@@ -480,10 +497,10 @@ async function voiceToggle() {
   };
   r.timer = setInterval(() => {
     const t = Math.floor((Date.now() - r.started) / 1000);
-    input.placeholder = `Говорите… ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    if (!target) input.placeholder = `Говорите… ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     if (Date.now() - r.started > VOICE_MAX) voiceStop();
   }, 250);
-  micState('rec');
+  micState('rec', target);
 }
 
 function toWav(chunks, rate) {
@@ -521,20 +538,23 @@ async function voiceStop({ cancel = false, andSend = false } = {}) {
   try { r.src?.disconnect(); r.node.disconnect(); } catch {}
   r.stream.getTracks().forEach((t) => t.stop());
   r.ctx.close().catch(() => {});
-  root.querySelector('#ai-mic').style.removeProperty('--lvl');
+  const target = r.target || null;
+  if (target) micField = target; // кнопка остаётся у поля, пока речь распознаётся
+  (target ? fieldMic : root.querySelector('#ai-mic')).style.removeProperty('--lvl');
   if (cancel || !r.spoke || Date.now() - r.started < 500) {
-    micState('');
+    micState('', target);
     if (!cancel) toast('Речь не услышал. Проверьте микрофон и говорите чуть громче');
     return;
   }
   voiceBusy = true;
-  micState('busy');
+  micState('busy', target);
   try {
     const res = await fetch('/api/assistant/voice', { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: toWav(r.chunks, r.rate) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok || !out.ok) throw new Error(out.message || out.error || 'Не удалось распознать речь');
     const text = String(out.text || '').trim();
     if (!text) toast('Речь не разобрал, попробуйте ещё раз');
+    else if (target) await dictated(target, text);
     else {
       input.value = input.value.trim() ? input.value.trimEnd() + ' ' + text : text;
       fit();
@@ -544,11 +564,75 @@ async function voiceStop({ cancel = false, andSend = false } = {}) {
     toast(e.message, 'err');
   }
   voiceBusy = false;
-  micState('');
+  micState('', target);
+  if (target) return;
   // чат свернули, пока речь распознавалась: текст остаётся в поле, фокус не отбираем
   if (!root.classList.contains('open')) return;
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
+}
+
+// ───────── микрофон в полях программы ─────────
+// Маленькая кнопка в углу большого поля (заметки, сообщение, тексты сайта), пока в нём стоит курсор.
+let fieldMic = null;
+let micField = null; // поле, у которого сейчас кнопка
+
+/** Вписать надиктованное туда, где стоит курсор */
+async function dictated(el, text) {
+  // карточку могли перерисовать, пока шло распознавание: ищем то же поле по id
+  const field = el.isConnected || !el.id ? el : document.getElementById(el.id);
+  const before = field?.value?.slice(0, field.selectionStart) || '';
+  if (insertInto(field, (/\S$/.test(before) ? ' ' : '') + text)) return;
+  await copyText(text, { quiet: true });
+  toast('Поле закрыто, текст скопирован');
+}
+
+function placeFieldMic() {
+  const field = rec?.target || micField;
+  const box = field?.isConnected && !field.disabled ? field.getBoundingClientRect() : null;
+  fieldMic.hidden = !box?.width;
+  if (fieldMic.hidden) {
+    if (rec?.target) voiceStop({ cancel: true }); // поле закрыли: дописывать некуда
+    micField = null;
+    return;
+  }
+  // правый нижний угол поля, но левее уголка, за который его растягивают, и не за краем окна
+  fieldMic.style.left = `${box.right - 50}px`;
+  fieldMic.style.top = `${Math.max(box.top + 4, Math.min(box.bottom, innerHeight) - 38)}px`;
+  // угол поля прокручен под шапку или кнопки карточки: кнопку не показываем
+  const seen = document.elementFromPoint(box.right - 54, parseFloat(fieldMic.style.top) + 15);
+  fieldMic.style.visibility = rec?.target || seen === field ? '' : 'hidden';
+  requestAnimationFrame(placeFieldMic);
+}
+
+function initFieldMic() {
+  fieldMic = document.createElement('button');
+  fieldMic.type = 'button';
+  fieldMic.className = 'ai-mic field-mic';
+  fieldMic.hidden = true;
+  fieldMic.setAttribute('aria-label', 'Надиктовать в поле');
+  document.body.appendChild(fieldMic);
+  micState('', true);
+  fieldMic.addEventListener('mousedown', (e) => e.preventDefault()); // курсор остаётся в поле
+  fieldMic.addEventListener('click', () => micClick(rec?.target || micField));
+  document.addEventListener('focusin', (e) => {
+    const el = e.target;
+    if (el === fieldMic) return;
+    const fits = el.tagName === 'TEXTAREA' && !root.contains(el) && !el.readOnly && !SECRET.test(`${el.id} ${el.name}`);
+    const idle = fieldMic.hidden;
+    micField = fits ? el : voiceBusy ? micField : null;
+    if (micField && idle) placeFieldMic();
+  });
+  document.addEventListener('focusout', (e) => {
+    if (e.target === micField && e.relatedTarget !== fieldMic && !voiceBusy) micField = null;
+  });
+  // Esc во время диктовки отменяет её, а не закрывает карточку (её обработчик стоит на document, поэтому window)
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !rec?.target) return;
+    e.preventDefault();
+    e.stopPropagation();
+    voiceStop({ cancel: true });
+  }, true);
 }
 
 export function initAssistant() {
@@ -602,7 +686,7 @@ export function initAssistant() {
     }
     else if (act === 'photo' && !busy) root.querySelector('#ai-photo-file').click();
     else if (act === 'photo-remove' && !busy) { showPhoto(null); input.focus(); }
-    else if (act === 'mic') voiceToggle();
+    else if (act === 'mic') micClick();
     else if (act === 'act') doAction(i, j);
     else if (act === 'act-skip') { const a = msgs[i]?.actions?.[j]; if (a) { a.state = 'skip'; keep(); renderList(); } }
     else if (act === 'act-all') (async () => { for (const [jj, a] of (msgs[i]?.actions || []).entries()) if (a.state === 'wait') await doAction(i, jj); })();
@@ -628,6 +712,7 @@ export function initAssistant() {
   });
   window.addEventListener('resize', () => { if (root.classList.contains('open')) fit(); });
   document.addEventListener('focusin', trackFocus);
+  initFieldMic();
   document.addEventListener('selectionchange', trackSelection);
   // Ctrl+J: открыть или свернуть помощника из любого места программы
   document.addEventListener('keydown', (e) => {

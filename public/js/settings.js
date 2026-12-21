@@ -4,20 +4,22 @@ import { openAddLead, openImport, confirmModal } from './modals.js';
 import { botCardHtml, mountBotCard } from './tgbot.js';
 import { outreachCardHtml, mountOutreachCard } from './outreach.js';
 import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
+import { voiceCardHtml, mountVoiceCard } from './voicepack.js';
+import { payCardHtml, mountPayCard } from './pay-settings.js';
 
 // Разделы настроек. Новая настройка: добавьте карточку <section class="set-card"> в cards нужного раздела;
 // если карточке нужно что-то загрузить, допишите функцию в mount. Поиск по настройкам найдёт её сам, по тексту.
 // Простое поле, которое сохраняется само при изменении, достаточно вписать в FIELDS.
 // Ссылка сразу на раздел: #/settings?s=<id>.
 const SECTIONS = [
-  { id: 'me', name: 'Вы и реквизиты', icon: 'user', hint: 'Имя, контакт, цены, данные для счёта и договора', cards: (s) => [meCard(s), bizCard(s)] },
+  { id: 'me', name: 'Вы и реквизиты', icon: 'user', hint: 'Имя, контакт, цены, данные для договора, куда вам платить', cards: (s) => [meCard(s), bizCard(s), payCardHtml()], mount: [mountPayCard] },
   { id: 'price', name: 'Прайс', icon: 'wallet', hint: 'Картинка с ценами и PDF для клиента', cards: () => [pricelistCardHtml()], mount: [mountPricelistCard] },
   { id: 'search', name: 'Поиск заведений', icon: 'search', hint: 'Откуда брать заведения и кого не показывать', cards: (s) => [sourceCard(s), dgisCard(s), browserCard(s), blacklistCard(s)], mount: [loadBlacklist] },
   { id: 'messages', name: 'Сообщения', icon: 'pen', hint: 'Как писать и когда напоминать о себе', cards: (s) => [writingCard(s), followupCard(s)] },
   { id: 'outreach', name: 'Мессенджеры и рассылка', icon: 'send', hint: 'Вход в мессенджеры, лимиты, паузы, ответы', cards: () => [outreachCardHtml()], mount: [mountOutreachCard] },
   { id: 'sites', name: 'Демо-сайты', icon: 'globe', hint: 'Публикация демо в интернете', cards: (s) => [publishCard(s)] },
   { id: 'bot', name: 'Telegram и заявки', icon: 'bell', hint: 'Бот-пульт, уведомления и заявки с демо', cards: (s) => [botCardHtml(), hubCard(s)], mount: [(el) => mountBotCard(el, state.settings)] },
-  { id: 'ai', name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`] },
+  { id: 'ai', name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов, голосовой ввод', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`, voiceCardHtml()], mount: [mountVoiceCard] },
   { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', cards: (s) => [backupCard(s), dataCard(s)], mount: [loadBackups] },
   { id: 'app', name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows', cards: () => [autostartCard()], mount: [loadAutostart] },
   { id: 'show', name: 'Discord и TikTok', icon: 'play', hint: 'Статус в Discord и цифры для видео', cards: (s) => [discordCard(s), tiktokCard(s)], mount: [loadDiscord] },
@@ -193,11 +195,10 @@ const followupCard = (s) => `<section class="set-card"><h2>Повторные к
 <div class="row2"><div class="field"><label for="followupDays">Напомнить через, дней</label><input class="inp mono" id="followupDays" type="number" min="1" max="30" value="${s.followupDays ?? 3}"></div><div class="field"><label for="followupMax">Сколько напоминаний</label><select class="sel" id="followupMax">${[0, 1, 2, 3].map((n) => `<option value="${n}" ${Number(s.followupMax ?? 2) === n ? 'selected' : ''}>${n === 0 ? 'Не напоминать' : n}</option>`).join('')}</select></div></div>
 <div><button class="btn" data-act="save-me">Сохранить</button></div></section>`;
 
-const bizCard = (s) => `<section class="set-card"><h2>Реквизиты для счёта и договора</h2>
+const bizCard = (s) => `<section class="set-card"><h2>Данные для счёта и договора</h2>
 <p class="hint">Попадают в счёт и договор. Договор это шаблон под самозанятого или ИП: прочитайте его перед первой отправкой.</p>
 <div class="row2"><div class="field"><label for="bizName">ФИО или название</label><input class="inp" id="bizName" value="${esc(s.bizName || '')}" placeholder="Иванов Иван Иванович"></div><div class="field"><label for="bizStatus">Статус</label><select class="sel" id="bizStatus">${['Самозанятый', 'ИП', 'ООО'].map((x) => `<option ${s.bizStatus === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>
 <div class="row2"><div class="field"><label for="bizInn">ИНН</label><input class="inp mono" id="bizInn" value="${esc(s.bizInn || '')}" inputmode="numeric"></div><div class="field"><label for="bizCity">Город в договоре</label><input class="inp" id="bizCity" value="${esc(s.bizCity || '')}" placeholder="г. Москва"></div></div>
-<div class="field"><label for="bizBank">Реквизиты для оплаты</label><textarea class="txt" id="bizBank" rows="3" placeholder="Банк, БИК, счёт или номер карты и телефон для СБП">${esc(s.bizBank || '')}</textarea></div>
 <div class="row2"><div class="field"><label for="prepayPercent">Предоплата по умолчанию, %</label><input class="inp mono" id="prepayPercent" type="number" min="0" max="100" step="10" value="${s.prepayPercent ?? 50}"></div><div class="field"><label for="devDays">Срок по умолчанию, дней</label><input class="inp mono" id="devDays" type="number" min="1" max="90" value="${s.devDays ?? 7}"></div></div>
 <div><button class="btn" data-act="save-me">Сохранить</button></div></section>`;
 

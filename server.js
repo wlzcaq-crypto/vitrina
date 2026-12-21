@@ -20,6 +20,7 @@ import { followupMessage, followupDue } from './lib/followup.js';
 import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
+import { cleanPay } from './public/js/pay.js';
 import { auditHtml, invoiceHtml, contractHtml, materialsHtml } from './lib/docs.js';
 import { buildPack, packName } from './lib/leadpack.js';
 import { cleanClient, cleanOrder, cleanCare, newOrder, orderDir, removeOrderDir } from './lib/order.js';
@@ -1403,6 +1404,7 @@ async function api(req, res, url) {
     if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
     if ('tiktokMode' in patch) patch.tiktokMode = !!patch.tiktokMode;
     if ('tiktokStats' in patch) patch.tiktokStats = cleanTiktok(patch.tiktokStats);
+    if ('pay' in patch) patch.pay = cleanPay(patch.pay);
     if ('pricelist' in patch) patch.pricelist = cleanPricelist(patch.pricelist);
     if ('discordAppId' in patch) patch.discordAppId = String(patch.discordAppId || '').replace(/\D/g, '').slice(0, 24);
     if ('provider' in patch && !PROVIDER_IDS.includes(patch.provider)) delete patch.provider;
