@@ -9,6 +9,8 @@ import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, dete
 import { writeMessage, writeSiteContent, templateMessage } from './lib/ai.js';
 import { AI_PROVIDERS, AI_KEY_FIELDS, aiConfig, hasAi, pingAi, listModels } from './lib/aiprov.js';
 import { publishToVercel, unpublishFromVercel, pingVercel, slugify } from './lib/publish.js';
+import { publishPublicDemo } from './lib/publish-public.js';
+import { publicDemoProof, verifiedDemoUrl } from './lib/public-demo-record.js';
 import { buildConfig, priceLevel } from './lib/sitegen/content.js';
 import { designOptions, nextDesign } from './lib/sitegen/autodesign.js';
 import { renderSite } from './lib/sitegen/render.js';
@@ -985,7 +987,7 @@ async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
 }
 
 // Сохранить демо: файлы на диск, статус «Демо», по желанию сразу на Vercel. Общий для конструктора и «Демо всем».
-async function saveDemo(lead, config, { publish = false } = {}) {
+async function saveDemo(lead, config, { publish = false, publisher = publishToVercel } = {}) {
   const { slug } = writeSiteFiles(lead, config);
   const changed = JSON.stringify(lead.demo?.config) !== JSON.stringify(config);
   if (changed) {
@@ -997,8 +999,8 @@ async function saveDemo(lead, config, { publish = false } = {}) {
   let publishError = '';
   if (s.vercelToken && publish) {
     try {
-      const r = await withTimeout(publishToVercel(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug)), 45000);
-      upd = store.patchLead(lead.id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl } });
+      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug)), 45000);
+      upd = store.patchLead(lead.id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : upd.demo.publicLink ? { publicLink: null } : {}) } });
       await registerSite(slug, lead.name);
     } catch (e) {
       publishError = e.message;
@@ -1057,6 +1059,7 @@ const bulkView = () => ({
 
 async function runBulkDemo() {
   const o = bulkDemo.opts;
+  const publisher = o.verifyPublic ? publishPublicDemo : publishToVercel;
   const s = store.settings();
   for (const it of bulkDemo.items) {
     if (bulkDemo.cancel) {
@@ -1069,6 +1072,7 @@ async function runBulkDemo() {
       it.state = 'work';
       const has = !!lead.demo?.slug;
       const did = [];
+      let publicFailure = '';
       if (!has || o.rebuild) {
         // товары, цены и фото с карт, как при первом открытии конструктора
         if (!lead.detailsAt && !(lead.goods || []).length && lead.source === '2gis' && s.dgisKey) {
@@ -1079,17 +1083,22 @@ async function runBulkDemo() {
         const r = await ensureConfig(lead, { regenerate: true, ai: !!o.ai });
         if (r.aiError) it.error = 'ИИ: ' + r.aiError;
         it.step = o.publish && s.vercelToken ? 'Сохраняю и публикую' : 'Сохраняю';
-        const saved = await saveDemo(lead, r.config, { publish: !!o.publish });
+        const saved = await saveDemo(lead, r.config, { publish: !!o.publish, publisher });
         lead = saved.lead;
-        if (saved.publishError) it.error = 'Vercel: ' + saved.publishError;
+        if (saved.publishError) {
+          it.error = 'Vercel: ' + saved.publishError;
+          if (o.verifyPublic) publicFailure = saved.publishError;
+        }
         did.push(has ? 'пересобрано' : 'демо готово');
         if (o.publish && lead.demo?.publishedUrl && !saved.publishError) did.push('опубликовано');
-      } else if (o.publish && !lead.demo.publishedUrl && s.vercelToken && lead.demo.config) {
+      } else if (o.publish && !(o.verifyPublic ? verifiedDemoUrl(lead.demo) : lead.demo.publishedUrl) && s.vercelToken && lead.demo.config) {
         it.step = 'Публикую';
-        const saved = await saveDemo(lead, lead.demo.config, { publish: true });
+        const saved = await saveDemo(lead, lead.demo.config, { publish: true, publisher });
         lead = saved.lead;
-        if (saved.publishError) it.error = 'Vercel: ' + saved.publishError;
-        else did.push('опубликовано');
+        if (saved.publishError) {
+          it.error = 'Vercel: ' + saved.publishError;
+          if (o.verifyPublic) publicFailure = saved.publishError;
+        } else did.push('опубликовано');
       }
       if (o.video) {
         const modes = (o.videoModes || ['phone', 'desktop']).filter((x) => VIDEO_FILES[x]);
@@ -1097,8 +1106,9 @@ async function runBulkDemo() {
         lead = await recordVideos(lead, modes);
         did.push('видео записано');
       }
-      it.url = lead.demo?.publishedUrl || (lead.demo?.slug ? `/demo/${lead.demo.slug}/` : '');
-      if (did.length) Object.assign(it, { state: 'ok', step: did.join(', ').replace(/^./, (c) => c.toUpperCase()) });
+      it.url = (o.verifyPublic ? verifiedDemoUrl(lead.demo) : lead.demo?.publishedUrl) || (lead.demo?.slug ? `/demo/${lead.demo.slug}/` : '');
+      if (publicFailure) Object.assign(it, { state: 'err', step: 'Демо сохранено локально', error: 'Демо сохранено локально. ' + publicFailure });
+      else if (did.length) Object.assign(it, { state: 'ok', step: did.join(', ').replace(/^./, (c) => c.toUpperCase()) });
       else Object.assign(it, { state: 'skip', step: 'Демо уже было' });
     } catch (e) {
       Object.assign(it, { state: 'err', step: 'Ошибка', error: e.message });
@@ -1411,7 +1421,7 @@ async function api(req, res, url) {
     if (!ids.length) return json(res, 400, { error: 'Не выбрано ни одного заведения' });
     Object.assign(bulkDemo, {
       running: true, cancel: false, startedAt: Date.now(), finishedAt: 0,
-      opts: { ai: b.ai !== false, publish: !!b.publish, video: !!b.video, rebuild: !!b.rebuild, videoModes: Array.isArray(b.videoModes) ? b.videoModes : ['phone', 'desktop'] },
+      opts: { ai: b.ai !== false, publish: !!b.publish, verifyPublic: !!b.publish && url.searchParams.get('verifyPublic') === '1', video: !!b.video, rebuild: !!b.rebuild, videoModes: Array.isArray(b.videoModes) ? b.videoModes : ['phone', 'desktop'] },
       items: ids.map((id) => ({ id, name: store.getLead(id).name, state: 'wait', step: 'В очереди', error: '', url: '' })),
     });
     runBulkDemo().catch((e) => { bulkDemo.running = false; console.error('bulk demo', e); });
@@ -1748,7 +1758,7 @@ async function api(req, res, url) {
         const b = await readBody(req);
         // сразу выкладываем на Vercel: в сообщение уйдёт готовая ссылка
         const s = store.settings();
-        const r = await saveDemo(lead, b.config, { publish: s.autoPublish === true && b.publish === true });
+        const r = await saveDemo(lead, b.config, { publish: s.autoPublish === true && b.publish === true, publisher: url.searchParams.get('verifyPublic') === '1' ? publishPublicDemo : publishToVercel });
         return json(res, 200, { lead: withDemoInfo(r.lead), localUrl: `/demo/${r.slug}/`, publishedUrl: r.lead.demo.publishedUrl || '', publishError: r.publishError });
       }
       // Автоподбор оформления под это заведение: следующий вариант из списка (лучший первым)
@@ -1766,8 +1776,9 @@ async function api(req, res, url) {
         if (!lead.demo?.config) return json(res, 400, { error: 'Сначала сохраните демо' });
         const { slug, html } = writeSiteFiles(lead, lead.demo.config);
         try {
-          const r = await publishToVercel(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug));
-          const upd = store.patchLead(id, { demo: { ...lead.demo, slug, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl } });
+          const publisher = url.searchParams.get('verifyPublic') === '1' ? publishPublicDemo : publishToVercel;
+          const r = await publisher(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug));
+          const upd = store.patchLead(id, { demo: { ...lead.demo, slug, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : lead.demo.publicLink ? { publicLink: null } : {}) } });
           await registerSite(slug, lead.name);
           return json(res, 200, { lead: withDemoInfo(upd), url: r.url });
         } catch (e) {

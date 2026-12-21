@@ -148,7 +148,7 @@ ${l.status !== 'new' ? stBadge(l) : `<button class="btn sm" data-act="work" data
 export function miniCard(l, { i = 0, enter = false } = {}) {
   const c = l.contacts || {};
   const ch = CHANNELS.filter(([k]) => ['telegram', 'whatsapp', 'max', 'vk'].includes(k) && c[k]);
-  return `<article class="mini ${enter ? 'enter' : ''}${l.pinned ? ' pinned' : ''}" draggable="true" data-act="open" data-id="${l.id}" style="--i:${i}">
+  return `<article class="mini ${enter ? 'enter' : ''}${l.pinned ? ' pinned' : ''}" draggable="true" tabindex="0" aria-label="Карточка: ${esc(l.name)}. Enter: открыть" data-act="open" data-id="${l.id}" style="--i:${i}">
 <div class="lead-top"><div class="lead-name">${esc(l.name)}</div>${pinBtn(l, 13)}${meter(l.potential, { tip: false })}</div>
 <div class="lead-meta"><span>${esc(rubric(l))}</span>${l.rating ? `<span class="r">${icon('star', 12)}<span class="mono">${fmtRating(l.rating)}</span></span>` : ''}</div>
 ${siteBadge(l, { reasons: 0 })}${pulseTags(l)}

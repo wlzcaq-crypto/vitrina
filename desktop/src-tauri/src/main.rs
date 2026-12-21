@@ -330,8 +330,11 @@ fn main() {
                     // target=_blank и window.open: в браузер по умолчанию, в том числе демо-сайт
                     open_outside(&url);
                     NewWindowResponse::Deny
-                })
-                .build()?;
+                });
+            // Preserve HTML5 drag and drop inside WebView2 for the funnel board.
+            #[cfg(windows)]
+            let win = win.disable_drag_drop_handler();
+            let win = win.build()?;
             start_server(&handle, win);
             Ok(())
         })

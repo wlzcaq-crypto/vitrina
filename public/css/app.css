@@ -334,6 +334,32 @@ button.chip:hover{border-color:var(--line-2);color:var(--t1)}
 .tbl tr.picked td{background:color-mix(in srgb,var(--accent) 6%,var(--bg))}
 .tbl .c-pick{width:44px;padding-right:0}
 .lv-body{container-type:inline-size}
+/* Funnel board: blank lanes stay full-height drop targets, each lane scrolls on its own. */
+.lv-body[data-mode=board] > .board-note{margin:0;padding:7px 24px 0;flex:none}
+.lv-body[data-mode=board] > .board{
+  --board-pad:14px;--lane-gap:10px;--visible-lanes:3;
+  gap:var(--lane-gap);padding:10px var(--board-pad) 16px;
+  min-width:0;align-items:stretch;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain
+}
+.lv-body[data-mode=board] > .board:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* Floating notices must not mask destinations during a board drag. */
+body:has(.board .mini.drag) #toasts,body:has(.board .mini.drag) #toasts *{pointer-events:none}
+.board > .col{
+  flex:0 0 max(202px,calc((100cqw - 2 * var(--board-pad) - (var(--visible-lanes) - 1) * var(--lane-gap)) / var(--visible-lanes)));
+  width:auto;min-width:0;min-height:0
+}
+.board > .col > .col-b{flex:1;min-height:0;grid-auto-rows:max-content;overflow-x:hidden;overflow-y:auto}
+.board > .col > .col-h{padding-inline:12px}
+@container (min-width: 870px){.lv-body[data-mode=board] > .board{--visible-lanes:4}}
+@container (min-width: 1090px){.lv-body[data-mode=board] > .board{--visible-lanes:5}}
+@container (min-width: 1300px){.lv-body[data-mode=board] > .board{--visible-lanes:6}}
+@container (min-width: 1510px){.lv-body[data-mode=board] > .board{--visible-lanes:7}}
+@container (max-width: 710px){.lv-body[data-mode=board] > .board{--visible-lanes:2}}
+@container (max-width: 490px){.lv-body[data-mode=board] > .board{--visible-lanes:1.2}}
+@media (max-width: 640px){
+  .lv-body[data-mode=board] > .board{height:clamp(18rem,65svh,33rem)}
+  .lv-body[data-mode=board] > .board-note{padding-inline:16px}
+}
 .tbl .site{flex-wrap:nowrap;white-space:nowrap}
 .tbl td.num .sub{font-family:var(--sans)}
 .tbl .nm{max-width:240px}
@@ -546,3 +572,22 @@ button.chip:hover{border-color:var(--line-2);color:var(--t1)}
 .vuln dd{margin:0;color:var(--t2);display:grid;gap:2px}
 .vuln dd.say{color:var(--t1)}
 .vuln .row{padding:8px 16px 14px}
+
+/* Compact workspaces: only views that need width scroll sideways. */
+.lv,.lv-body{min-inline-size:0}
+.lv-body[data-mode=board] > .board-note{padding-inline:var(--workspace-pad,24px);text-wrap:pretty}
+.lv-body[data-mode=board] > .board{max-inline-size:100%;scroll-padding-inline:var(--board-pad)}
+.board > .col > .col-b{grid-template-columns:minmax(0,1fr);scrollbar-gutter:stable}
+.board .mini{min-inline-size:0;overflow-wrap:anywhere}
+.board .mini:focus-visible{outline-offset:-2px}
+.board .mini .lead-name{
+  min-inline-size:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden
+}
+.board .mini .mini-ch{flex-wrap:wrap;row-gap:2px;min-inline-size:0}
+.board .mini .ticks{gap:1px}
+.board .mini .ticks i{width:3px}
+.board .mini .site,.board .mini .lead-meta{min-inline-size:0}
+@container (min-width: 828px) and (max-width: 869px){
+  .lv-body[data-mode=board] > .board{--visible-lanes:4;--board-pad:10px;--lane-gap:8px}
+  .board > .col{flex-basis:max(192px, calc((100cqw - 44px) / 4))}
+}

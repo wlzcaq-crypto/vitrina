@@ -1,5 +1,6 @@
 import { $, $$, esc, icon, api, toast, copyText, plural, hostOf, fmtPhone, verificationFields, readVerification, BOOKING_LABELS } from './util.js';
 import { state, patch, upsert, remove, on, emit, enrichLead, CHANNELS } from './state.js';
+import { verifiedDemoUrl } from './public-demo-link.js';
 import { meter, siteBadge, channelHref, channelValue, phoneButtons } from './cards.js';
 import { toast as toast2 } from './util.js';
 import { OBJECTIONS, objectionText } from './objections.js';
@@ -177,7 +178,7 @@ function insightsBlock(l) {
 }
 
 function statusSelect(l) {
-  return `<select class="sel" data-act="status" style="width:164px;height:32px">${state.statuses.map((s) => `<option value="${s.id}" ${l.status === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}</select>`;
+  return `<select class="sel" data-act="status" aria-label="Статус заведения" style="width:164px;height:32px">${state.statuses.map((s) => `<option value="${s.id}" ${l.status === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}</select>`;
 }
 
 function footer(l) {
@@ -280,12 +281,13 @@ function issuesList(list = []) {
 }
 
 function demoBlock(l) {
+  const checkedUrl = verifiedDemoUrl(l.demo);
   if (!l.demo?.slug)
     return `<div class="box"><p class="sec" style="font-size:13px;line-height:20px">Демо ещё нет. Программа соберёт сайт из данных заведения: название, адрес, телефон, рейтинг, услуги. Дальше выберите дизайн и опубликуйте.</p><div><button class="btn pri" data-act="demo">${icon('play')}Сделать демо</button></div></div>`;
   return `<div class="box"><div class="demo-card"><div class="thumb"><iframe src="${demoUrl(l)}" tabindex="-1" loading="lazy" title="Превью"></iframe></div>
 <div style="display:grid;gap:8px"><div class="row"><button class="btn sm" data-act="demo">${icon('pen', 14)}Редактировать</button><a class="btn sm" href="${demoUrl(l)}" target="_blank" rel="noopener">${icon('eye', 14)}Открыть</a></div>
-<div class="muted" style="font-size:12px;line-height:16px">${l.demo.publishedUrl ? 'Опубликовано, ссылкой можно делиться' : 'Пока только на этом компьютере. Опубликуйте, чтобы получить ссылку.'}</div></div></div>
-${l.demo.publishedUrl ? `<div class="link-line"><span>${esc(l.demo.publishedUrl)}</span><button class="ibtn" data-act="copy-url" title="Копировать ссылку">${icon('copy', 14)}</button><a class="ibtn" href="${esc(l.demo.publishedUrl)}#v-owner" target="_blank" rel="noopener" title="Открыть. Ваши открытия не считаются">${icon('ext', 14)}</a></div>${hubInfo(l)}` : `<div class="row"><button class="btn sm" data-act="publish" ${busy3 ? 'disabled' : ''} title="${state.settings.has.vercelToken ? 'Выложить на Vercel и получить ссылку' : 'Нужен бесплатный токен Vercel: Настройки, Публикация'}">${icon(busy3 === 'publish' ? 'refresh' : 'upload', 14)}${busy3 === 'publish' ? 'Публикую…' : 'Опубликовать и получить ссылку'}</button></div>`}
+<div class="muted" style="font-size:12px;line-height:16px">${checkedUrl ? 'Публичная ссылка проверена' : l.demo.publishedUrl ? 'Старая ссылка не подтверждена. Опубликуйте заново, чтобы получить публичную ссылку.' : 'Пока только на этом компьютере. Опубликуйте, чтобы получить ссылку.'}</div></div></div>
+${checkedUrl ? `<div class="link-line"><span>${esc(checkedUrl)}</span><button class="ibtn" data-act="copy-url" title="Копировать ссылку">${icon('copy', 14)}</button><a class="ibtn" href="${esc(checkedUrl)}#v-owner" target="_blank" rel="noopener" title="Открыть. Ваши открытия не считаются">${icon('ext', 14)}</a></div>${hubInfo(l)}` : `<div class="row"><button class="btn sm" data-act="publish" ${busy3 ? 'disabled' : ''} title="${state.settings.has.vercelToken ? 'Выложить на Vercel и получить ссылку' : 'Нужен бесплатный токен Vercel: Настройки, Публикация'}">${icon(busy3 === 'publish' ? 'refresh' : 'upload', 14)}${busy3 === 'publish' ? 'Публикую…' : l.demo.publishedUrl ? 'Опубликовать заново' : 'Опубликовать и получить ссылку'}</button></div>`}
 <div class="phone-shot">${l.demo.shotAt ? `<a href="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" target="_blank" rel="noopener" class="ps-img"><img src="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" alt="Демо на телефоне"></a>` : ''}
 <div class="ps-t"><b>Картинка для мессенджера</b><p class="muted small">Сайт на экране телефона. Отправьте её вместе со ссылкой: так сообщение заметнее.</p><div class="row"><button class="btn sm" data-act="shot" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'shot' ? 'refresh' : 'phoneui', 14)}${busy3 === 'shot' ? 'Снимаю…' : l.demo.shotAt ? 'Снять заново' : 'Сделать картинку'}</button>${l.demo.shotAt ? `<button class="btn sm" data-act="copy-shot">${icon('copy', 14)}Копировать</button>` : ''}</div></div></div>
 ${videoBlock(l)}</div>`;
@@ -487,7 +489,10 @@ async function onClick(e) {
         const upd = await api(`/api/leads/${id}/analyze`, { method: 'POST', body: {} });
         busy2 = false; upsert(upd); return;
       }
-      case 'copy-url': return copyText(l.demo.publishedUrl);
+      case 'copy-url': {
+        const checkedUrl = verifiedDemoUrl(l.demo);
+        return checkedUrl ? copyText(checkedUrl) : toast('Ссылка не подтверждена. Опубликуйте демо заново.', 'err');
+      }
       case 'block': {
         if (!(await confirmModal({ title: `Добавить «${l.name}» в чёрный список?`, text: 'Заведение останется в базе, но в новых поисках больше не появится, даже если найдётся в другом источнике. Убрать из списка можно в настройках.', ok: 'В чёрный список', danger: false }))) return;
         const out = await api('/api/blacklist', { body: { ids: [id], reason: 'вручную' } });
@@ -560,9 +565,11 @@ async function onClick(e) {
       }
       case 'publish': {
         busy3 = 'publish'; render();
-        const out = await api(`/api/leads/${id}/demo/publish`, { body: {} });
+        const out = await api(`/api/leads/${id}/demo/publish?verifyPublic=1`, { body: {} });
         busy3 = ''; upsert(out.lead); msg[id] = null;
-        copyText(out.url);
+        const checkedUrl = verifiedDemoUrl(out.lead?.demo);
+        if (checkedUrl) copyText(checkedUrl);
+        else toast('Демо сохранено локально. Публичная ссылка не подтверждена.', 'err');
         return;
       }
       case 'deal-save': {

@@ -40,7 +40,7 @@ ${withDemo ? `<label class="tog"><input type="checkbox" id="bd-rebuild"><span cl
       rebuild: !!$('#bd-rebuild', root)?.checked,
     };
     try {
-      const st = await api('/api/demo/bulk', { body });
+      const st = await api('/api/demo/bulk?verifyPublic=1', { body });
       close();
       seen = new Set();
       open = true;

@@ -45,7 +45,7 @@ const n = (x, a, b, c) => `${x} ${plural(x, a, b, c)}`;
 export function createLeadsView(opts) {
   const f = (filtersByView[opts.name] ||= { online: false, yclients: false, dikidi: false, maps: false, q: '', pres: '', msg: false, due: false, kind: '', status: '', minRating: 0 });
   const sel = new Set();
-  let root = null, vis = [], lastPick = null, raf = 0, firstPaint = true, dragId = null, animateNext = false;
+  let root = null, vis = [], lastPick = null, raf = 0, firstPaint = true, animateNext = false;
   const narrow = () => window.matchMedia('(max-width: 640px)').matches;
   const mode = () => {
     const m = opts.modes.includes(state.prefs[opts.modeKey]) ? state.prefs[opts.modeKey] : opts.modes[0];
@@ -168,8 +168,8 @@ ${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Ви�
       else if (m === 'table')
         body.innerHTML = `<div class="scroll"><table class="tbl"><thead><tr><th class="c-pick"><button class="pick" role="checkbox" aria-checked="false" aria-label="Выбрать все видимые" data-act="sel-all-t"></button></th><th><span data-tip="Потенциал из 100: нужен ли сайт, живой ли бизнес, можно ли написать">Потенциал</span></th><th>Название</th><th class="c-rub">Рубрика</th><th class="num">Рейтинг</th><th>Сайт</th><th>Контакты</th><th>Статус</th><th></th></tr></thead><tbody data-list></tbody></table></div>`;
       else {
-        body.innerHTML = `<div class="board">${state.statuses.map((s) => `<section class="col" data-status="${s.id}" data-empty-text="Перетащите карточку сюда"><div class="col-h"><i class="dot ${s.id === 'deal' ? 'ok' : s.id === 'rejected' ? '' : s.id === 'new' ? '' : 'warn'}"></i><b>${s.name}</b><span class="n" data-n></span></div><div class="col-b" data-col></div></section>`).join('')}</div>`;
-        bindDnD(body);
+        body.innerHTML = `<p class="board-note small muted" id="board-hint-${opts.name}">По горизонтали: полоса прокрутки, Shift + колесо или стрелки при фокусе на доске. Без перетаскивания: откройте карточку и выберите статус.</p><div class="board" tabindex="0" role="region" aria-label="Доска воронки" aria-describedby="board-hint-${opts.name}">${state.statuses.map((s) => `<section class="col" data-status="${s.id}" data-empty-text="Перетащите карточку сюда"><div class="col-h"><i class="dot ${s.id === 'deal' ? 'ok' : s.id === 'rejected' ? '' : s.id === 'new' ? '' : 'warn'}"></i><b>${s.name}</b><span class="n" data-n></span></div><div class="col-b" data-col></div></section>`).join('')}</div>`;
+        bindDnD($('.board', body));
       }
     }
     if (m === 'map') {
@@ -406,40 +406,124 @@ ${demo ? `<button role="menuitem" data-act="m-demo">Удалить демо-да
   }
 
   function bindDnD(view) {
-    view.addEventListener('dragstart', (e) => {
-      const c = e.target.closest('.mini');
-      if (!c) return;
-      dragId = c.dataset.id;
-      c.classList.add('drag');
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', dragId);
+    const cardType = 'application/x-vitrina-board-card';
+    const pendingMoves = new Set();
+    let drag = null, edgeFrame = 0, pointer = null;
+    const stopEdge = () => {
+      cancelAnimationFrame(edgeFrame);
+      edgeFrame = 0;
+      pointer = null;
+    };
+    const clearOver = (except) => {
+      for (const col of view.querySelectorAll('.col.over')) if (col !== except) col.classList.remove('over');
+    };
+    const clearDrag = () => {
+      drag?.card.classList.remove('drag');
+      drag = null;
+      stopEdge();
+      clearOver();
+    };
+    const columnFor = (node) => {
+      const col = node?.closest?.('.col');
+      return col?.parentElement === view ? col : null;
+    };
+    const columnAt = (e) => columnFor(e.target);
+    const highlight = (col) => {
+      clearOver(col);
+      col?.classList.add('over');
+    };
+    const scrollEdge = () => {
+      edgeFrame = 0;
+      if (!drag || !pointer || !view.isConnected) return;
+      const r = view.getBoundingClientRect();
+      if (pointer.y < r.top || pointer.y >= r.bottom || pointer.x < r.left || pointer.x >= r.right) return;
+      const zone = 30;
+      const start = r.left + zone, end = r.right - zone;
+      const speed = pointer.x < start ? -Math.ceil((start - pointer.x) / 3)
+        : pointer.x > end ? Math.ceil((pointer.x - end) / 3) : 0;
+      if (!speed) return;
+      const before = view.scrollLeft;
+      view.scrollLeft += speed;
+      if (before === view.scrollLeft) return;
+      highlight(columnFor(document.elementFromPoint(pointer.x, pointer.y)));
+      edgeFrame = requestAnimationFrame(scrollEdge);
+    };
+    view.addEventListener('wheel', (e) => {
+      // Preserve the vertical wheel over cards, and native horizontal trackpad input.
+      if (!e.shiftKey || e.ctrlKey || !e.deltaY || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? view.clientWidth : 1;
+      const x = view.scrollLeft;
+      view.scrollLeft += e.deltaY * unit;
+      if (x !== view.scrollLeft) e.preventDefault();
+    }, { passive: false });
+    view.addEventListener('keydown', (e) => {
+      if (e.target.matches?.('.mini[draggable="true"]') &&
+          e.key === 'Enter' && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        e.target.click();
+        return;
+      }
+      if (e.target !== view || e.altKey || e.ctrlKey || e.metaKey || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      const col = view.querySelector('.col');
+      if (!col || view.scrollWidth <= view.clientWidth) return;
+      e.preventDefault();
+      view.scrollLeft += (e.key === 'ArrowLeft' ? -1 : 1) * (col.offsetWidth + 10);
     });
-    view.addEventListener('dragend', (e) => {
-      e.target.closest?.('.mini')?.classList.remove('drag');
-      view.querySelectorAll('.col.over').forEach((c) => c.classList.remove('over'));
+    const isCardDrag = (e) => drag && Array.from(e.dataTransfer?.types || []).includes(cardType);
+
+    view.addEventListener('dragstart', (e) => {
+      clearDrag();
+      const card = e.target.closest?.('.mini[draggable="true"]');
+      const id = card?.dataset.id;
+      if (!id || !view.contains(card) || !e.dataTransfer) return;
+      if (pendingMoves.has(id)) { e.preventDefault(); return; }
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData(cardType, id);
+      drag = { card, id };
+      card.classList.add('drag');
+    });
+    view.addEventListener('dragend', clearDrag);
+    view.addEventListener('dragleave', (e) => {
+      const col = columnAt(e);
+      const next = e.relatedTarget instanceof Node ? e.relatedTarget : null;
+      if (col && !col.contains(next)) col.classList.remove('over');
+      if (next && !view.contains(next)) stopEdge();
     });
     view.addEventListener('dragover', (e) => {
-      const col = e.target.closest('.col');
-      if (!col || !dragId) return;
-      e.preventDefault();
-      view.querySelectorAll('.col.over').forEach((c) => c !== col && c.classList.remove('over'));
-      col.classList.add('over');
+      if (!isCardDrag(e)) { stopEdge(); clearOver(); return; }
+      pointer = { x: e.clientX, y: e.clientY };
+      if (!edgeFrame) edgeFrame = requestAnimationFrame(scrollEdge);
+      const col = columnAt(e);
+      highlight(col);
+      if (col) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+      }
     });
     view.addEventListener('drop', async (e) => {
-      const col = e.target.closest('.col');
-      if (!col || !dragId) return;
+      const col = columnAt(e);
+      const currentDrag = isCardDrag(e) && e.dataTransfer.getData(cardType) === drag.id ? drag : null;
+      clearDrag();
+      if (!col || !currentDrag) return;
       e.preventDefault();
-      col.classList.remove('over');
-      const id = dragId;
-      dragId = null;
+      const { id, card } = currentDrag;
       const lead = state.leads.get(id);
-      if (!lead || lead.status === col.dataset.status) return;
-      upsert({ ...lead, status: col.dataset.status, updatedAt: Date.now() });
-      requestAnimationFrame(() => col.querySelector(`.mini[data-id="${id}"]`)?.classList.add('dropped'));
+      const nextStatus = col.dataset.status;
+      if (!lead || lead.status === nextStatus || pendingMoves.has(id)) return;
+
+      // Keep the existing status endpoint and confirm before visually moving the card.
+      pendingMoves.add(id);
+      card.setAttribute('aria-busy', 'true');
       try {
-        await patch(id, { status: col.dataset.status });
+        await patch(id, { status: nextStatus });
+        requestAnimationFrame(() => {
+          [...col.querySelectorAll('.mini')].find((item) => item.dataset.id === id)?.classList.add('dropped');
+        });
       } catch (err) {
         toast(err.message, 'err');
+      } finally {
+        pendingMoves.delete(id);
+        card.removeAttribute('aria-busy');
       }
     });
   }
