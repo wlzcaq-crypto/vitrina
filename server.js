@@ -571,8 +571,10 @@ async function drainVercelTrash() {
   if (failed) scheduleVercelTrash(10 * 60e3);
 }
 
-function statusPatch(lead, status) {
-  const at = Date.now();
+// время действия из бота, сделанного при выключенном компьютере: только прошлое, не старше двух месяцев
+const pastTime = (t) => (Number.isFinite(t) && t > Date.now() - 60 * 864e5 && t < Date.now() ? t : Date.now());
+
+function statusPatch(lead, status, at = Date.now()) {
   const patch = status === lead.status ? {} : { status, statusAt: at };
   if (status === 'sent' && !lead.touches?.length) {
     patch.sentVariant = lead.lastVariant === 'followup' ? '' : lead.lastVariant || '';
@@ -1671,7 +1673,12 @@ async function api(req, res, url) {
       }
       if ('status' in patch) {
         if (!STATUSES.some((s) => s.id === patch.status)) return json(res, 400, { error: 'Нет такого статуса' });
-        Object.assign(patch, statusPatch(lead, patch.status));
+        Object.assign(patch, statusPatch(lead, patch.status, pastTime(b.at)));
+      }
+      // напомнить в заданный день: { at, set }, 0 = убрать
+      if ('remind' in b) {
+        const at = Number(b.remind) || 0;
+        patch.remind = at > 0 ? { at, set: pastTime(b.at) } : null;
       }
       if (patch.deal) patch.deal = cleanDeal(patch.deal, lead.deal);
       return json(res, 200, withDemoInfo(store.patchLead(id, patch)));
@@ -1681,9 +1688,10 @@ async function api(req, res, url) {
     if (sub === 'touch' && m === 'POST') {
       const b = await readBody(req);
       const touches = [...(lead.touches || [])];
-      touches.push({ at: Date.now(), kind: touches.length ? 'follow' : 'first', variant: String(b.variant || '').slice(0, 20) });
+      const at = pastTime(b.at);
+      touches.push({ at, kind: touches.length ? 'follow' : 'first', variant: String(b.variant || '').slice(0, 20) });
       const patch = { touches };
-      if (['new', 'work', 'demo'].includes(lead.status)) Object.assign(patch, { status: 'sent', statusAt: Date.now() });
+      if (['new', 'work', 'demo'].includes(lead.status)) Object.assign(patch, { status: 'sent', statusAt: at });
       if (touches.length === 1) patch.sentVariant = b.variant === 'followup' ? '' : touches[0].variant;
       return json(res, 200, withDemoInfo(store.patchLead(id, patch)));
     }
