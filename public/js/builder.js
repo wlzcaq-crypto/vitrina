@@ -6,7 +6,7 @@ import { TEMPLATES, PRESETS, PALETTES, FONT_PAIRS, RADII, BUTTONS, SECTIONS, CAL
 import { sectionOrder } from '/lib/sitegen/defaults.js';
 import { openDrawer, invalidateMessage } from './drawer.js';
 
-let B = null, resizeObs = null;
+let B = null, resizeObs = null, openGeneration = 0;
 
 // Схемы шаблонов для выбора: у каждого свой первый экран
 const TPL_SVG = (() => {
@@ -29,6 +29,11 @@ const UP = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="
 const DOWN = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 
 export async function openBuilder(leadId) {
+  // Уже открыт другой сайт с правками (например, помощник открывает демо): сначала сохраняем его
+  if (B?.dirty) { try { await save(true, false); } catch { return; } }
+  const opening = ++openGeneration;
+  resizeObs?.disconnect();
+  B = null;
   const lead = state.leads.get(leadId);
   const root = $('#builder-root');
   root.innerHTML = `<div class="builder on"><div class="b-head"><h2>Загружаю конструктор</h2></div><div></div></div>`;
@@ -39,20 +44,24 @@ export async function openBuilder(leadId) {
     try {
       const r = await api(`/api/leads/${leadId}/enrich`, { method: 'POST', body: {} });
       if (r?.id) upsert(r);
+      if (opening !== openGeneration) return;
       const n = r?.enrichReport?.found?.length;
       if (n) toast(`С карт: ${r.enrichReport.found.join(', ')}`);
     } catch {}
+    if (opening !== openGeneration) return;
     if (h) h.textContent = 'Собираю сайт';
   }
   try {
     const out = await api(`/api/leads/${leadId}/demo`, { body: {} });
+    if (opening !== openGeneration) return;
     B = {
-      id: leadId, cfg: normalizeConfig(out.config), tab: 'data', device: 'desktop', dirty: false, renders: 0, listMode: false,
+      editVersion: 0, id: leadId, cfg: normalizeConfig(out.config), tab: 'data', device: 'desktop', dirty: false, renders: 0, listMode: false,
       styles: styleOptions(out.config),
       localUrl: lead?.demo?.slug ? `/demo/${lead.demo.slug}/` : '', published: verifiedDemoUrl(lead?.demo), busy: '',
     };
     if (out.aiError) toast('ИИ не ответил: ' + out.aiError, 'err');
   } catch (e) {
+    if (opening !== openGeneration) return;
     root.innerHTML = '';
     return toast(e.message, 'err');
   }
@@ -64,6 +73,7 @@ export async function openBuilder(leadId) {
 }
 
 export function closeBuilder() {
+  ++openGeneration;
   resizeObs?.disconnect();
   $('#builder-root').innerHTML = '';
   B = null;
@@ -158,15 +168,34 @@ const LINE_SEP = ' | ';
 const servicesText = () => (B.cfg.services || []).map((s) => [s.cat || '', s.name || '', s.price || '', s.desc || ''].join(LINE_SEP).replace(/(\s\|\s)+$/, '')).join('\n');
 function parseServicesText(text) {
   const old = B.cfg.services || [];
-  return text
+  const rows = text
     .split('\n')
     .map((l) => l.split('|').map((x) => x.trim()))
     .filter((p) => p.some(Boolean))
-    .map((p, i) => {
-      const [cat = '', name = '', price = '', desc = ''] = p.length === 1 ? ['', p[0]] : p;
-      const prev = old.find((o) => o.name === name);
-      return { cat, name, price, desc, photo: prev?.photo || '' };
+    .map(p => {
+      const [cat = '', name = '', price = '', ...extra] = p.length === 1 ? ['', p[0]] : p;
+      return { cat, name, price, desc: extra.join(' | ') };
     });
+  // Identify unchanged services first: an insertion or a move must not steal another row's photo.
+  const source = Array(rows.length).fill(-1), used = new Set();
+  function take(i, j) { source[i] = j; used.add(j); }
+  for (const fields of [['name','cat','price','desc'], ['name','cat']]) {
+    rows.forEach((r, i) => {
+      if (source[i] !== -1) return;
+      const j = old.findIndex((o, k) => !used.has(k) && fields.every(f => (o[f] || '') === r[f]));
+      if (j >= 0) take(i, j);
+    });
+  }
+  rows.forEach((r, i) => {
+    if (source[i] !== -1) return;
+    const matches = old.map((o,k) => o.name === r.name && !used.has(k) ? k : -1).filter(k => k >= 0);
+    if (matches.length === 1 && rows.filter((x,k) => source[k] === -1 && x.name === r.name).length === 1) take(i, matches[0]);
+  });
+  return rows.map((r, i) => {
+    if (source[i] === -1 && rows.length === old.length && !used.has(i) &&
+        ['cat','price','desc'].every(f => (old[i][f] || '') === r[f])) take(i,i);
+    return { photo: '', ...old[source[i]], ...r };
+  });
 }
 
 // Три стартовых сочетания без подмены композиции и содержимого другой нишей.
@@ -288,6 +317,7 @@ function setPath(path, value) {
   o[keys.at(-1)] = value;
 }
 function touch(redrawPane = false) {
+  B.editVersion++;
   B.dirty = true;
   stateLabel();
   if (redrawPane) drawPane();
@@ -323,13 +353,15 @@ function onInput(e) {
 }
 
 async function save(silent, publish = !silent) {
+  const session = B, version = session.editVersion;
   B.busy = 'Сохраняю';
   stateLabel();
   try {
     const out = await api(`/api/leads/${B.id}/demo${publish && !silent ? '?verifyPublic=1' : ''}`, { method: 'PUT', body: { config: B.cfg, publish } });
     if (out.lead) upsert(out.lead);
+    if (B !== session) return;
     B.localUrl = out.localUrl || B.localUrl;
-    B.dirty = false;
+    B.dirty = B.editVersion !== version;
     B.busy = '';
     const checkedUrl = verifiedDemoUrl(out.lead?.demo);
     if (checkedUrl && !out.publishError) {
@@ -342,6 +374,7 @@ async function save(silent, publish = !silent) {
     const o = $('#b-open');
     if (o && B.localUrl) { o.href = B.localUrl; o.hidden = false; }
   } catch (e) {
+    if (B !== session) return;
     B.busy = '';
     stateLabel();
     toast(e.message, 'err');
@@ -351,11 +384,13 @@ async function save(silent, publish = !silent) {
 }
 
 async function back() {
-  if (B?.busy) return;
+  const session = B;
+  if (!session || session.busy) return;
   if (B?.dirty) {
     try { await save(true, false); } catch { return; }
   }
-  const id = B?.id;
+  if (B !== session || B.dirty) return;
+  const id = B.id;
   closeBuilder();
   if (id) openDrawer(id);
 }
@@ -364,7 +399,8 @@ const swap = (arr, i, j) => { if (j < 0 || j >= arr.length) return; [arr[i], arr
 
 async function onClick(e) {
   const b = e.target.closest('[data-act]');
-  if (!b || b.disabled || B?.busy) return;
+  const session = B;
+  if (!b || b.disabled || !session || session.busy) return;
   const act = b.dataset.act, v = b.dataset.v;
   const t = B.cfg.theme;
   switch (act) {
@@ -408,13 +444,16 @@ async function onClick(e) {
     }
     case 'auto': {
       // подбор на сервере: там все данные заведения (рубрики, прайс, описание), варианты от лучшего к худшему
+      if (B.autoBusy) return;
       B.autoBusy = true;
       try {
         const o = await api(`/api/leads/${B.id}/demo/design`, { body: { kind: B.cfg.kind, current: { layout: t.layout, palette: t.palette, font: t.font, mood: moodOf(t) } } });
+        if (B !== session) return;
         const { reason, index, total, score, paletteName, fontName, ...theme } = o;
-        Object.assign(t, theme);
+        Object.assign(B.cfg.theme, theme);
         B.autoWhy = `Вариант ${index + 1} из ${total}: ${paletteName}, ${fontName}.${reason ? ' ' + reason + '.' : ''}`;
       } catch {
+        if (B !== session) return;
         if (moodOf(t) === 'bright') Object.assign(t, autoDesign(B.cfg.kind, t));
         B.autoWhy = '';
       }
@@ -460,15 +499,23 @@ async function onClick(e) {
     case 'ai': {
       if (!state.settings?.has?.ai) return toast('Подключите нейросеть в настройках', 'err');
       if (!confirm('Тексты и оформление будут заменены новыми. Прайс с карт останется. Продолжить?')) return;
+      const version = B.editVersion;
       B.busy = 'ИИ пишет тексты';
       draw();
       try {
         const out = await api(`/api/leads/${B.id}/demo`, { body: { regenerate: true, ai: true } });
-        B.cfg = normalizeConfig(out.config);
-        B.dirty = true;
-        if (out.aiError) toast('ИИ не ответил: ' + out.aiError, 'err');
-        else toast('Тексты обновлены');
+        if (B !== session) return;
+        if (out.aiError) toast('ИИ не ответил, ваши тексты остались: ' + out.aiError, 'err');
+        else if (B.editVersion === version) {
+          const { photos, theme } = B.cfg; // добавленные вручную фото нейросеть не трогает
+          B.cfg = normalizeConfig(out.config);
+          if (photos?.length) { B.cfg.photos = photos; B.cfg.theme.heroImage = theme.heroImage || ''; }
+          B.editVersion++;
+          B.dirty = true;
+          toast('Тексты обновлены');
+        } else toast('Вы продолжили редактирование. Оставил ваши правки.');
       } catch (err) {
+        if (B !== session) return;
         toast(err.message, 'err');
       }
       B.busy = '';
@@ -483,15 +530,19 @@ async function onClick(e) {
       drawPane();
       try {
         await save(true, false);
+        if (B !== session) return;
+        if (B.dirty) throw new Error('В демо появились новые правки. Повторите публикацию, чтобы они попали на сайт.');
         B.busy = 'Публикую на Vercel';
         stateLabel();
         const out = await api(`/api/leads/${B.id}/demo/publish?verifyPublic=1`, { method: 'POST', body: {} });
         if (out.lead) upsert(out.lead);
+        if (B !== session) return;
         B.published = verifiedDemoUrl(out.lead?.demo);
         if (!B.published) throw new Error('Демо сохранено локально. Публичная ссылка не подтверждена.');
         invalidateMessage(B.id);
         toast('Опубликовано');
       } catch (err) {
+        if (B !== session) return;
         toast(err.message, 'err');
       }
       B.busy = '';
@@ -500,9 +551,17 @@ async function onClick(e) {
       return;
     }
     case 'copy-pub': return copyText(B.published);
-    case 'to-settings': closeBuilder(); return;
+    case 'to-settings': {
+      e.preventDefault();
+      if (B.dirty) { try { await save(true, false); } catch { return; } }
+      if (B !== session || B.dirty) return;
+      closeBuilder();
+      location.hash = '#/settings';
+      return;
+    }
     case 'to-msg': {
       if (B.dirty) { try { await save(true, false); } catch { return; } }
+      if (B !== session || B.dirty) return;
       const id = B.id;
       closeBuilder();
       invalidateMessage(id);

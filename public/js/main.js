@@ -4,6 +4,7 @@ import { mountSearch } from './search.js';
 import { mountCrm } from './crm.js';
 import { mountSettings } from './settings.js';
 import { bindGlobalActions, closeDrawer, openDrawer } from './drawer.js';
+import { mountToday, todayCount } from './today.js';
 import { initFx, setNum, enterView } from './fx.js';
 import { initSend } from './send.js';
 import { initHubPoll } from './hubpoll.js';
@@ -13,12 +14,13 @@ import { initAssistant } from './assistant.js';
 import { initOutreach } from './outreach.js';
 const closeBuilder = () => import('./builder.js').then((m) => m.closeBuilder()).catch(() => {});
 
-const ROUTES = { search: 'Поиск', crm: 'Воронка', stats: 'Статистика', phone: 'Сайты на телефоне', settings: 'Настройки' };
-const HINTS = { search: 'Найти заведения без сайта', crm: 'Статусы, демо и переписка', stats: 'Что продаёт лучше: ниши, тексты, деньги', phone: 'Как сайты заведений работают на телефоне: проблемы по всем', settings: 'Источник, ключи, реквизиты' };
+const ROUTES = { today: 'Сегодня', search: 'Поиск', crm: 'Воронка', stats: 'Статистика', phone: 'Сайты на телефоне', settings: 'Настройки' };
+const HINTS = { today: 'Кому ответить, позвонить и напомнить', search: 'Найти заведения без сайта', crm: 'Статусы, демо и переписка', stats: 'Что продаёт лучше: ниши, тексты, деньги', phone: 'Как сайты заведений работают на телефоне: проблемы по всем', settings: 'Источник, ключи, реквизиты' };
 
 function shell() {
   $('#app').innerHTML = `<div class="app"><aside class="side">
 <div class="brand"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#232325"/><path d="M6 10h20v4H6z" fill="#e8a33d"/><rect x="7" y="16" width="18" height="9" fill="none" stroke="#ededed" stroke-width="2"/></svg><span>Витрина</span></div>
+<a class="nav-i" href="#/today" data-r="today" title="${HINTS.today}">${icon('today', 18)}<span>Сегодня</span><span class="n" id="n-today"></span></a>
 <a class="nav-i" href="#/search" data-r="search" title="${HINTS.search}">${icon('search', 18)}<span>Поиск</span></a>
 <a class="nav-i" href="#/crm" data-r="crm" title="${HINTS.crm}">${icon('board', 18)}<span>Воронка</span><span class="n" id="n-all"></span></a>
 <a class="nav-i" href="#/stats" data-r="stats" title="${HINTS.stats}">${icon('chart', 18)}<span>Статистика</span></a>
@@ -35,6 +37,8 @@ function counts() {
   for (const l of state.leads.values()) by[l.status] = (by[l.status] || 0) + 1;
   const all = $('#n-all');
   if (all) setNum(all, state.leads.size || '');
+  const td = $('#n-today');
+  if (td) setNum(td, todayCount() || '');
   const f = $('#funnel');
   const list = state.statuses.filter((s) => s.id !== 'rejected');
   if (f && f.children.length !== list.length)
@@ -54,7 +58,8 @@ function counts() {
 
 function route() {
   const [path, qs] = location.hash.replace(/^#\/?/, '').split('?');
-  const r = ROUTES[path] ? path : 'search';
+  // открыли программу: сразу список дел, а пока база пустая, поиск
+  const r = ROUTES[path] ? path : state.leads.size ? 'today' : 'search';
   const params = new URLSearchParams(qs || '');
   closeDrawer();
   if ($('#builder-root .builder')) closeBuilder();
@@ -66,7 +71,8 @@ function route() {
   const navR = r === 'crm' && params.get('due') ? 'due' : r;
   document.querySelectorAll('.nav-i').forEach((a) => a.classList.toggle('on', a.dataset.r === navR));
   document.querySelectorAll('.fun').forEach((a) => a.classList.toggle('on', r === 'crm' && a.dataset.s === params.get('status')));
-  if (r === 'search') mountSearch(fresh);
+  if (r === 'today') mountToday(fresh);
+  else if (r === 'search') mountSearch(fresh);
   else if (r === 'crm') mountCrm(fresh, { status: params.get('status') || '', due: params.get('due') === '1' });
   else if (r === 'stats') import('./stats.js').then((m) => m.mountStats(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Статистика не загрузилась</h2><p>${esc(e.message)}</p></div>`));
   else if (r === 'phone') import('./sitecheck.js').then((m) => m.mountProblems(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Страница не загрузилась</h2><p>${esc(e.message)}</p></div>`));
@@ -116,4 +122,6 @@ function route() {
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && repaint());
   window.addEventListener('focus', repaint);
   route();
+  // напоминания наступают по часам, а не только от событий
+  setInterval(counts, 60e3);
 })();
