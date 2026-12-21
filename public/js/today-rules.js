@@ -2,6 +2,8 @@
 // Без DOM и без сети: одни и те же правила читают программа и сервер (lib/duty.js, lib/hub.js).
 // Дело появляется только из записанного события (ответ, заявка, отметка, дата), случайного отбора здесь нет.
 
+import { orderTodos } from './order-math.js';
+
 const MIN = 60e3, HOUR = 36e5, DAY = 864e5;
 
 // Первые открытия демо приходят сами: сайт только что выложен и его проверяют автоматы, а не клиент.
@@ -138,6 +140,9 @@ export function taskOf(l, s = {}, now = Date.now()) {
   const ctx = { s, now };
   let base = null;
   for (const r of RULES) if ((base = r(l, ctx))) break;
+  // заказ уже идёт: его шаги показывает группа «Заказы», здесь остаётся только новый ответ или заявка клиента
+  const started = l.deal?.order?.startedAt;
+  if (started && !(base?.rule === 'inquiry' || (base?.rule === 'replied' && (l.reply?.at || 0) > started))) return null;
   const p = planOf(l);
   if (p) {
     // клиент написал уже после того, как дело отложили: показываем сразу
@@ -166,10 +171,17 @@ const ORDER = {
   start: (a, b) => (b.potential || 0) - (a.potential || 0) || byAge(a, b),
 };
 
-/** Все дела: { reply, call, write, start, urgent, next }. next: ближайшая дата, когда появится ещё что-то. */
+/** Дела по заказам и обслуживанию (order-math.js): только то, что пора делать сегодня. */
+function orderTasks(l, s, now) {
+  if (l.source === 'demo') return [];
+  return orderTodos(l, s, now).filter((t) => t.urgent || dayStart(t.at) <= dayStart(now)).map((t) => ({ id: l.id, rule: t.kind, kind: 'order', at: t.at, why: t.text, hot: t.kind === 'down' }));
+}
+
+/** Все дела: { order, reply, call, write, start, urgent, next }. next: ближайшая дата, когда появится ещё что-то. */
 export function buildToday(leads, s = {}, now = Date.now()) {
-  const out = { reply: [], call: [], write: [], start: [], urgent: 0, next: 0 };
+  const out = { order: [], reply: [], call: [], write: [], start: [], urgent: 0, next: 0 };
   for (const l of leads) {
+    out.order.push(...orderTasks(l, s, now));
     const t = taskOf(l, s, now);
     if (t) { out[t.kind].push({ ...t, potential: l.potential || 0 }); continue; }
     if (l.blocked || l.source === 'demo' || ['rejected', 'deal'].includes(l.status)) continue;
@@ -178,7 +190,8 @@ export function buildToday(leads, s = {}, now = Date.now()) {
     if (at && (!out.next || at < out.next)) out.next = at;
   }
   for (const k of KINDS) out[k].sort((a, b) => ORDER[k](a, b) || (a.id < b.id ? -1 : 1));
-  out.urgent = out.reply.length + out.call.length + out.write.length;
+  out.order.sort((a, b) => (b.hot ? 1 : 0) - (a.hot ? 1 : 0) || byAge(a, b) || (a.id < b.id ? -1 : 1));
+  out.urgent = out.order.length + out.reply.length + out.call.length + out.write.length;
   return out;
 }
 
