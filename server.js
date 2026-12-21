@@ -35,6 +35,7 @@ import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, star
 import { withBeacon } from './lib/hubsrc.js';
 import { wantOffer } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
+import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createOutreachApi, markSource, manualSource, autoQueue } from './lib/outreach.js';
@@ -164,6 +165,7 @@ const BUNDLED_MODULES = {
   'lib/browser/cdp.js': () => import('./lib/browser/cdp.js'),
   'lib/printer.js': () => import('./lib/printer.js'),
   'lib/sitecheck.js': () => import('./lib/sitecheck.js'),
+  'lib/promo-record.js': () => import('./lib/promo-record.js'),
 };
 async function loadModule(rel) {
   if (modCache.has(rel)) return { mod: modCache.get(rel) };
@@ -1106,7 +1108,7 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
     const dir = path.join(store.SITES_DIR, slug);
     for (const name of ['phone.png', 'phone.html']) fs.rmSync(path.join(dir, name), { force: true });
   }
-  let upd = store.patchLead(lead.id, { demo: { ...(lead.demo || {}), ...(changed ? { shotAt: null, videoAt: null, videoInfo: null, videoDeskAt: null, videoDeskInfo: null } : {}), config, slug, savedAt: Date.now() }, ...(lead.status === 'new' || lead.status === 'work' ? { status: 'demo', statusAt: Date.now() } : {}) });
+  let upd = store.patchLead(lead.id, { demo: { ...(lead.demo || {}), ...(changed ? { shotAt: null, videoAt: null, videoInfo: null, videoDeskAt: null, videoDeskInfo: null, promoAt: null, promoInfo: null } : {}), config, slug, savedAt: Date.now() }, ...(lead.status === 'new' || lead.status === 'work' ? { status: 'demo', statusAt: Date.now() } : {}) });
   const s = store.settings();
   let publishError = '';
   if (s.vercelToken && publish) {
@@ -1123,7 +1125,8 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
 
 // ───────── видео демо: телефон (вертикальное) и компьютер (горизонтальное) ─────────
 const VIDEO_FILES = { phone: 'preview.mp4', desktop: 'preview-desktop.mp4' };
-const videoState = { id: '', name: '', mode: '', p: 0, startedAt: 0 };
+const videoState = { id: '', name: '', mode: '', step: '', p: 0, startedAt: 0 };
+const readMuxer = () => (readEmbedded('public/vendor/mp4-muxer.js') || fs.readFileSync(path.join(PUBLIC, 'vendor', 'mp4-muxer.js'))).toString('utf8');
 async function recordVideos(lead, modes = ['phone', 'desktop']) {
   if (!lead.demo?.slug) throw new Error('Сначала сохраните демо');
   if (videoBusy) throw Object.assign(new Error('Уже записываю другое видео, подождите'), { code: 409 });
@@ -1131,7 +1134,7 @@ async function recordVideos(lead, modes = ['phone', 'desktop']) {
   Object.assign(videoState, { id: lead.id, name: lead.name, mode: modes[0], p: 0, startedAt: Date.now() });
   try {
     const slug = lead.demo.slug;
-    const muxerSrc = (readEmbedded('public/vendor/mp4-muxer.js') || fs.readFileSync(path.join(PUBLIC, 'vendor', 'mp4-muxer.js'))).toString('utf8');
+    const muxerSrc = readMuxer();
     const pr = await printer();
     const out = {};
     for (const mode of modes) {
@@ -1153,6 +1156,44 @@ async function recordVideos(lead, modes = ['phone', 'desktop']) {
   } finally {
     videoBusy = false;
     Object.assign(videoState, { id: '', name: '', mode: '', p: 0, startedAt: 0 });
+  }
+}
+
+// ───────── личное видео для клиента: карты, проблема сайта, новый сайт с заявкой (lib/promo.js) ─────────
+async function recordPromo(id, { problem = true, price = false } = {}) {
+  let lead = store.getLead(id);
+  if (!lead?.demo?.slug) throw new Error('Сначала сохраните демо');
+  if (videoBusy) throw Object.assign(new Error('Уже записываю другое видео, подождите'), { code: 409 });
+  videoBusy = true;
+  const step = (t) => (videoState.step = t);
+  Object.assign(videoState, { id, name: lead.name, mode: 'promo', step: '', p: 0, startedAt: Date.now() });
+  try {
+    // проблему сайта показываем только по свежей проверке: владелец мог всё починить
+    if (problem && needsCheck(lead)) {
+      step('Проверяю нынешний сайт заведения');
+      try { lead = await withTimeout(runMobileCheck(id, step), 300000, 'Сайт проверялся слишком долго'); } catch (e) { console.error('Видео, проверка сайта:', e.message); }
+      lead = store.getLead(id);
+      if (!lead?.demo?.slug) throw new Error('Демо удалили во время съёмки');
+    }
+    const { slug } = lead.demo;
+    const plan = promoPlan(lead, store.settings(), { problem, price });
+    const shot = plan.problem?.shot ? path.join(CHECKS_DIR(id), path.basename(plan.problem.shot)) : '';
+    const { mod, error } = await loadModule('lib/promo-record.js');
+    if (!mod) throw new Error(`Видео недоступно: ${error}`);
+    step('Снимаю сайт');
+    const r = await withTimeout(
+      mod.makePromo({ demoUrl: selfUrl(`/demo/${slug}/?clean`), stageUrl: selfUrl('/promo.html'), plan, shotFile: shot, muxerSrc: readMuxer(), onProgress: (p, t) => { videoState.p = p; step(t); } }),
+      900000,
+      'Видео записывалось слишком долго',
+    );
+    const cur = store.getLead(id);
+    // пока снимали, демо поменяли или удалили: ролик уже не про него
+    if (!cur?.demo?.slug || JSON.stringify(cur.demo.config) !== JSON.stringify(lead.demo.config)) throw new Error('Демо поменялось во время съёмки, запишите видео ещё раз');
+    fs.writeFileSync(path.join(store.SITES_DIR, slug, 'promo.mp4'), r.mp4);
+    return store.patchLead(id, { demo: { ...cur.demo, promoAt: Date.now(), promoInfo: { seconds: r.seconds, size: r.mp4.length, codec: r.codec, lines: promoLines(plan, r), message: promoMessage(lead, r.seconds, plan) } } });
+  } finally {
+    videoBusy = false;
+    Object.assign(videoState, { id: '', name: '', mode: '', step: '', p: 0, startedAt: 0 });
   }
 }
 
@@ -1947,9 +1988,16 @@ async function api(req, res, url) {
         }
       }
       // Видео демо: телефон и компьютер, 60 кадров в секунду. Ход записи: GET .../demo/video
-      if (act === 'video' && m === 'GET') return json(res, 200, { busy: videoBusy, ...(videoState.id === id ? { mode: videoState.mode, p: Math.round(videoState.p * 100) } : {}) });
+      if (act === 'video' && m === 'GET') return json(res, 200, { busy: videoBusy, ...(videoState.id === id ? { mode: videoState.mode, step: videoState.step, p: Math.round(videoState.p * 100) } : {}) });
       if (act === 'video' && m === 'POST') {
         const b = await readBody(req);
+        if (b.mode === 'promo') {
+          try {
+            return json(res, 200, { lead: withDemoInfo(await recordPromo(id, { problem: b.problem !== false, price: !!b.price })) });
+          } catch (e) {
+            return json(res, e.code === 409 ? 409 : 500, { error: e.message });
+          }
+        }
         const modes = b.mode === 'phone' || b.mode === 'desktop' ? [b.mode] : ['phone', 'desktop'];
         try {
           const upd = await recordVideos(lead, modes);
@@ -1961,7 +2009,7 @@ async function api(req, res, url) {
       // Показать файл в папке (Windows): чтобы перетащить видео в мессенджер
       if (act === 'reveal' && m === 'POST') {
         const b = await readBody(req);
-        const name = b.file === 'video' ? 'preview.mp4' : b.file === 'video-desktop' ? 'preview-desktop.mp4' : 'phone.png';
+        const name = b.file === 'video' ? 'preview.mp4' : b.file === 'video-desktop' ? 'preview-desktop.mp4' : b.file === 'promo' ? 'promo.mp4' : 'phone.png';
         const f = path.join(store.SITES_DIR, lead.demo?.slug || '_', name);
         if (!fs.existsSync(f)) return json(res, 404, { error: 'Файла ещё нет' });
         if (process.platform === 'win32') execFile('explorer.exe', [`/select,${f}`], () => {});
