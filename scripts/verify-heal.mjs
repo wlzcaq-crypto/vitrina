@@ -1,0 +1,45 @@
+// Самоисправление ложных «Ответили» и «Отправлено». Мессенджеры подменены, данные вымышленные.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { registerHooks } from 'node:module';
+process.env.VITRINA_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'vitrina-heal-')); process.env.VITRINA_WATCH_DELAY = '50';
+const timer = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...a) => timer(fn, ms >= 4000 && ms <= 10000 ? 5 : ms, ...a);
+globalThis.fetch = () => { throw Error('Сеть в проверке выключена'); };
+const chats = {};
+globalThis.__read = async (ch, target) => chats[ch + target] || { status: 'ok', items: [], replied: false, texts: [], mine: true };
+registerHooks({ load(url, ctx, next) { return url.endsWith('/lib/messengers.js') ? { format: 'module', shortCircuit: true, source: 'export const readChat=(...a)=>globalThis.__read(...a);' } : next(url, ctx); } });
+const store = await import('../lib/store.js');
+const { createOutreachApi } = await import('../lib/outreach.js');
+store.updateSettings({ outreach: { autoCheck: false, logged: { tg: 1, wa: 1, vk: 1 } } });
+const at = Date.now() - 2 * 36e5;
+const add = (id, ch, reply, x = {}) => { store.addLead({ id, name: id, status: 'new', contacts: { telegram: 'https://t.me/fix_' + id, whatsapp: '79990000001', vk: 'https://vk.com/fix_' + id, phones: [] } }); store.patchLead(id, { status: reply ? 'replied' : 'sent', statusAt: at, touches: [{ at: at - 1e6, ch, auto: true }], ...(reply ? { reply: { at, ch, text: reply, kind: 'other' } } : {}), ...x }); };
+const AUTO = 'Спасибо за ваше сообщение Я свяжусь с Вами в ближайшее время';
+add('auto', 'wa', AUTO); add('page', 'vk', 'Подписаться\nРазделы'); add('icon', 'tg', '\uE956');
+add('human', 'wa', '1 непрочитанное сообщение\nСпасибо не нужен сайт', { status: 'rejected' });
+add('byhand', 'wa', AUTO, { status: 'demo', statusAt: at + 1e6 });
+add('empty1', 'tg'); add('empty2', 'tg', null, { demo: { slug: 'x' } }); add('both', 'tg+wa'); add('later', 'tg'); add('hand', 'tg', null, { touches: [{ at: at - 1e6, ch: 'tg' }] });
+for (const x of ['empty1', 'empty2', 'both', 'hand']) store.patchLead(x, { replyCheck: { at: at - 1e6, ch: 'tg', status: 'ok', empty: true } });
+const gone = { status: 'ok', items: [], empty: true, mine: false, replied: false, texts: [] };
+for (const x of ['icon', 'empty1', 'empty2', 'both', 'hand']) chats['tghttps://t.me/fix_' + x] = chats['tgfix_' + x] = gone;
+chats['tghttps://t.me/fix_later'] = chats['tgfix_later'] = { status: 'ok', items: [], mine: true, replied: true, texts: [AUTO, 'Да, скиньте ссылку'] };
+const replies = [], alerts = [];
+createOutreachApi({ onReply: async (l, r) => { replies.push([l.id, r.text]); }, onAlert: (a) => alerts.push(a), json: () => {}, readBody: async () => ({}), readyMessage: async () => ({}), withDemoInfo: (x) => x });
+const L = (id) => store.getLead(id);
+// сразу после запуска: старые отметки пересмотрены, копия есть
+assert(fs.readdirSync(store.BACKUP_DIR).some((n) => /before-replies/.test(n)));
+assert.deepEqual([L('auto').status, L('auto').reply, L('auto').autoReply.text], ['sent', null, AUTO]);
+assert.deepEqual([L('page').status, L('page').reply, L('page').autoReply], ['sent', null, undefined]);
+assert.deepEqual([L('human').status, L('human').reply.text], ['rejected', 'Спасибо не нужен сайт']);
+assert.equal(L('byhand').status, 'demo', 'статус, поставленный человеком, не трогаем'); assert.equal(L('byhand').autoReply.text, AUTO);
+await new Promise((r) => timer(r, 1500));
+// после чтения: пустые чаты больше не «Отправлено»
+assert.deepEqual([L('empty1').status, L('empty1').touches.length, L('empty1').lost.ch], ['new', 0, 'tg']);
+assert.equal(L('empty2').status, 'demo'); assert.equal(L('icon').status, 'sent', 'пусто только один раз: пока не верим'); assert.equal(L('icon').replyCheck.empty, true);
+assert.deepEqual([L('both').status, L('both').touches[0].ch], ['sent', 'wa'], 'дошло через WhatsApp');
+assert.equal(L('hand').status, 'sent', 'писал сам — не трогаем');
+assert.deepEqual(replies, [['later', 'Да, скиньте ссылку']], 'автоответ отдельно, человек отдельно'); assert.equal(L('later').status, 'replied');
+assert.equal(L('auto').status, 'sent'); assert.equal(alerts.length, 1); assert.equal(alerts[0].level, 'slow');
+console.log('PASS ложные отметки исправлены, настоящие на месте');
+process.exit(0);
