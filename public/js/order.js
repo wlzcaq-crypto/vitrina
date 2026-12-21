@@ -4,6 +4,7 @@ import { $, esc, icon, api, toast, toastAction, copyText, plural } from './util.
 import { state, patch, upsert, emit } from './state.js';
 import { orderState, careInfo, orderTodos, stepMessage, careMessage, dealMoney, STEP_KEYS } from './order-math.js';
 import { supportInfo } from './deal-math.js';
+import { payReady } from './pay.js';
 
 export const money = (n) => `${Math.round(Number(n) || 0).toLocaleString('ru-RU')} ₽`;
 export const dm = (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
@@ -80,7 +81,7 @@ const textBtns = (l, kind) => `<div class="row ord-say"><button class="btn sm" d
 export function orderBlock(l, busy) {
   const s = state.settings;
   const st = orderState(l, s);
-  const noBiz = !s.bizName || !s.bizInn || !s.bizBank;
+  const noBiz = !s.bizName || !s.bizInn || !payReady(s);
   const warn = noBiz ? `<p class="ord-warn">${icon('info', 14)}<span>В договоре и счёте будут прочерки: не заполнены ваши имя, ИНН или реквизиты. <a class="link" href="#/settings?s=me">Заполнить в Настройках</a></span></p>` : '';
   if (!st)
     return `<div class="sect"><h3>Путь заказа</h3><div class="box ord-start"><b>Клиент согласен?</b>

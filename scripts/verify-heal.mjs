@@ -20,6 +20,7 @@ add('auto', 'wa', AUTO); add('page', 'vk', 'Подписаться\nРаздел
 add('human', 'wa', '1 непрочитанное сообщение\nСпасибо не нужен сайт', { status: 'rejected' });
 add('byhand', 'wa', AUTO, { status: 'demo', statusAt: at + 1e6 });
 add('empty1', 'tg'); add('empty2', 'tg', null, { demo: { slug: 'x' } }); add('both', 'tg+wa'); add('later', 'tg'); add('hand', 'tg', null, { touches: [{ at: at - 1e6, ch: 'tg' }] });
+for (const x of ['empty1', 'empty2', 'both', 'hand']) store.patchLead(x, { replyCheck: { at: at - 1e6, ch: 'tg', status: 'ok', empty: true } });
 const gone = { status: 'ok', items: [], empty: true, mine: false, replied: false, texts: [] };
 for (const x of ['icon', 'empty1', 'empty2', 'both', 'hand']) chats['tghttps://t.me/fix_' + x] = chats['tgfix_' + x] = gone;
 chats['tghttps://t.me/fix_later'] = chats['tgfix_later'] = { status: 'ok', items: [], mine: true, replied: true, texts: [AUTO, 'Да, скиньте ссылку'] };
@@ -35,7 +36,7 @@ assert.equal(L('byhand').status, 'demo', 'статус, поставленный
 await new Promise((r) => timer(r, 1500));
 // после чтения: пустые чаты больше не «Отправлено»
 assert.deepEqual([L('empty1').status, L('empty1').touches.length, L('empty1').lost.ch], ['new', 0, 'tg']);
-assert.equal(L('empty2').status, 'demo'); assert.equal(L('icon').status, 'new'); assert.equal(L('icon').replyCheck.empty, true);
+assert.equal(L('empty2').status, 'demo'); assert.equal(L('icon').status, 'sent', 'пусто только один раз: пока не верим'); assert.equal(L('icon').replyCheck.empty, true);
 assert.deepEqual([L('both').status, L('both').touches[0].ch], ['sent', 'wa'], 'дошло через WhatsApp');
 assert.equal(L('hand').status, 'sent', 'писал сам — не трогаем');
 assert.deepEqual(replies, [['later', 'Да, скиньте ссылку']], 'автоответ отдельно, человек отдельно'); assert.equal(L('later').status, 'replied');

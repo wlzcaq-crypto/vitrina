@@ -20,7 +20,9 @@ import { followupMessage, followupDue } from './lib/followup.js';
 import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
+import { cleanPay } from './public/js/pay.js';
 import { auditHtml, invoiceHtml, contractHtml, materialsHtml, phoneCardHtml } from './lib/docs.js';
+import { buildPack, packName } from './lib/leadpack.js';
 import { cleanClient, cleanOrder, cleanCare, newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
 import { DEFAULT_PRICELIST, cleanPricelist, pricelistOf, fontCss, cardHtml as priceCardHtml0, pdfHtml as pricePdfHtml0 } from './lib/pricelist.js';
@@ -32,7 +34,9 @@ import { buildXlsx } from './lib/xlsx.js';
 import { parseLeadTable } from './lib/import-table.js';
 import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
+import { wantOffer } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
+import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createOutreachApi, markSource, manualSource, autoQueue } from './lib/outreach.js';
@@ -162,6 +166,7 @@ const BUNDLED_MODULES = {
   'lib/browser/cdp.js': () => import('./lib/browser/cdp.js'),
   'lib/printer.js': () => import('./lib/printer.js'),
   'lib/sitecheck.js': () => import('./lib/sitecheck.js'),
+  'lib/promo-record.js': () => import('./lib/promo-record.js'),
 };
 async function loadModule(rel) {
   if (modCache.has(rel)) return { mod: modCache.get(rel) };
@@ -1030,6 +1035,36 @@ async function enrichLead(lead) {
   return { ...withDemoInfo(cur), enrichReport: report };
 }
 
+// ───────── карточка целиком для настоящего сайта ─────────
+
+const packing = new Set();
+/** Свежие данные с карт, все фото и прайс в папку заведения и в один архив. Карты не ответили: берём то, что уже есть в базе. */
+async function packLead(id) {
+  let lead = store.getLead(id);
+  let full = {}, note = '';
+  // добавленные вручную тоже можно выгрузить с карт, если в карточке есть прямая ссылка на организацию
+  const pid = PROVIDER_BY_SOURCE[lead.source] || (/\/maps\/org\//.test(lead.links?.yandex || '') ? 'yandex' : '');
+  if (pid && pid !== 'demo') {
+    const stop = new AbortController();
+    try {
+      const prov = await loadProvider(pid);
+      if (prov.error || typeof prov.mod?.fetchDetails !== 'function') throw new Error(`Источник «${providerName(pid)}» недоступен`);
+      full = (await withTimeout(Promise.resolve(prov.mod.fetchDetails(lead, { key: store.settings().dgisKey, full: true, signal: stop.signal })), 300000, 'Карты не ответили за 5 минут')) || {};
+      if (!store.getLead(id)) throw Object.assign(new Error('Карточку удалили, пока собиралась выгрузка'), { gone: true });
+      // в базе, как и раньше, короткий набор: полный нужен только в файле
+      const short = { ...full, ...(full.goods ? { goods: full.goods.slice(0, 60) } : {}), ...(full.photos ? { photos: full.photos.slice(0, 12) } : {}) };
+      lead = store.patchLead(id, { ...applyDetails(store.getLead(id), short), detailsAt: Date.now() });
+      if (!full.goods?.length && !full.photos?.length) note = 'Карты не отдали свежие данные, взято то, что уже было в карточке';
+    } catch (e) {
+      stop.abort();
+      if (e.gone) throw e;
+      note = `${e.message}. Взято то, что уже было в карточке`;
+    }
+  }
+  const out = await buildPack({ lead: withDemoInfo(lead), full, dir: orderDir(ORDERS_DIR, lead) });
+  return { ...out, note };
+}
+
 // ───────── демо-сайт ─────────
 
 async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
@@ -1074,12 +1109,12 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
     const dir = path.join(store.SITES_DIR, slug);
     for (const name of ['phone.png', 'phone.html']) fs.rmSync(path.join(dir, name), { force: true });
   }
-  let upd = store.patchLead(lead.id, { demo: { ...(lead.demo || {}), ...(changed ? { shotAt: null, videoAt: null, videoInfo: null, videoDeskAt: null, videoDeskInfo: null } : {}), config, slug, savedAt: Date.now() }, ...(lead.status === 'new' || lead.status === 'work' ? { status: 'demo', statusAt: Date.now() } : {}) });
+  let upd = store.patchLead(lead.id, { demo: { ...(lead.demo || {}), ...(changed ? { shotAt: null, videoAt: null, videoInfo: null, videoDeskAt: null, videoDeskInfo: null, promoAt: null, promoInfo: null } : {}), config, slug, savedAt: Date.now() }, ...(lead.status === 'new' || lead.status === 'work' ? { status: 'demo', statusAt: Date.now() } : {}) });
   const s = store.settings();
   let publishError = '';
   if (s.vercelToken && publish) {
     try {
-      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug)), 45000);
+      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug, wantOffer(lead, s, config))), 45000);
       upd = store.patchLead(lead.id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : upd.demo.publicLink ? { publicLink: null } : {}) } });
       await registerSite(slug, lead.name);
     } catch (e) {
@@ -1091,7 +1126,8 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
 
 // ───────── видео демо: телефон (вертикальное) и компьютер (горизонтальное) ─────────
 const VIDEO_FILES = { phone: 'preview.mp4', desktop: 'preview-desktop.mp4' };
-const videoState = { id: '', name: '', mode: '', p: 0, startedAt: 0 };
+const videoState = { id: '', name: '', mode: '', step: '', p: 0, startedAt: 0 };
+const readMuxer = () => (readEmbedded('public/vendor/mp4-muxer.js') || fs.readFileSync(path.join(PUBLIC, 'vendor', 'mp4-muxer.js'))).toString('utf8');
 async function recordVideos(lead, modes = ['phone', 'desktop']) {
   if (!lead.demo?.slug) throw new Error('Сначала сохраните демо');
   if (videoBusy) throw Object.assign(new Error('Уже записываю другое видео, подождите'), { code: 409 });
@@ -1099,7 +1135,7 @@ async function recordVideos(lead, modes = ['phone', 'desktop']) {
   Object.assign(videoState, { id: lead.id, name: lead.name, mode: modes[0], p: 0, startedAt: Date.now() });
   try {
     const slug = lead.demo.slug;
-    const muxerSrc = (readEmbedded('public/vendor/mp4-muxer.js') || fs.readFileSync(path.join(PUBLIC, 'vendor', 'mp4-muxer.js'))).toString('utf8');
+    const muxerSrc = readMuxer();
     const pr = await printer();
     const out = {};
     for (const mode of modes) {
@@ -1121,6 +1157,44 @@ async function recordVideos(lead, modes = ['phone', 'desktop']) {
   } finally {
     videoBusy = false;
     Object.assign(videoState, { id: '', name: '', mode: '', p: 0, startedAt: 0 });
+  }
+}
+
+// ───────── личное видео для клиента: карты, проблема сайта, новый сайт с заявкой (lib/promo.js) ─────────
+async function recordPromo(id, { problem = true, price = false } = {}) {
+  let lead = store.getLead(id);
+  if (!lead?.demo?.slug) throw new Error('Сначала сохраните демо');
+  if (videoBusy) throw Object.assign(new Error('Уже записываю другое видео, подождите'), { code: 409 });
+  videoBusy = true;
+  const step = (t) => (videoState.step = t);
+  Object.assign(videoState, { id, name: lead.name, mode: 'promo', step: '', p: 0, startedAt: Date.now() });
+  try {
+    // проблему сайта показываем только по свежей проверке: владелец мог всё починить
+    if (problem && needsCheck(lead)) {
+      step('Проверяю нынешний сайт заведения');
+      try { lead = await withTimeout(runMobileCheck(id, step), 300000, 'Сайт проверялся слишком долго'); } catch (e) { console.error('Видео, проверка сайта:', e.message); }
+      lead = store.getLead(id);
+      if (!lead?.demo?.slug) throw new Error('Демо удалили во время съёмки');
+    }
+    const { slug } = lead.demo;
+    const plan = promoPlan(lead, store.settings(), { problem, price });
+    const shot = plan.problem?.shot ? path.join(CHECKS_DIR(id), path.basename(plan.problem.shot)) : '';
+    const { mod, error } = await loadModule('lib/promo-record.js');
+    if (!mod) throw new Error(`Видео недоступно: ${error}`);
+    step('Снимаю сайт');
+    const r = await withTimeout(
+      mod.makePromo({ demoUrl: selfUrl(`/demo/${slug}/?clean`), stageUrl: selfUrl('/promo.html'), plan, shotFile: shot, muxerSrc: readMuxer(), onProgress: (p, t) => { videoState.p = p; step(t); } }),
+      900000,
+      'Видео записывалось слишком долго',
+    );
+    const cur = store.getLead(id);
+    // пока снимали, демо поменяли или удалили: ролик уже не про него
+    if (!cur?.demo?.slug || JSON.stringify(cur.demo.config) !== JSON.stringify(lead.demo.config)) throw new Error('Демо поменялось во время съёмки, запишите видео ещё раз');
+    fs.writeFileSync(path.join(store.SITES_DIR, slug, 'promo.mp4'), r.mp4);
+    return store.patchLead(id, { demo: { ...cur.demo, promoAt: Date.now(), promoInfo: { seconds: r.seconds, size: r.mp4.length, codec: r.codec, lines: promoLines(plan, r), message: promoMessage(lead, r.seconds, plan) } } });
+  } finally {
+    videoBusy = false;
+    Object.assign(videoState, { id: '', name: '', mode: '', step: '', p: 0, startedAt: 0 });
   }
 }
 
@@ -1284,6 +1358,7 @@ async function api(req, res, url) {
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
+    if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
@@ -1291,6 +1366,7 @@ async function api(req, res, url) {
     if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
     if ('tiktokMode' in patch) patch.tiktokMode = !!patch.tiktokMode;
     if ('tiktokStats' in patch) patch.tiktokStats = cleanTiktok(patch.tiktokStats);
+    if ('pay' in patch) patch.pay = cleanPay(patch.pay);
     if ('pricelist' in patch) patch.pricelist = cleanPricelist(patch.pricelist);
     if ('discordAppId' in patch) patch.discordAppId = String(patch.discordAppId || '').replace(/\D/g, '').slice(0, 24);
     if ('provider' in patch && !PROVIDER_IDS.includes(patch.provider)) delete patch.provider;
@@ -1760,6 +1836,25 @@ async function api(req, res, url) {
         ordering.delete(id);
       }
     }
+    // Карточка целиком для настоящего сайта: папка и архив. Долго: до пары минут.
+    if (sub === 'pack' && !parts[4] && m === 'POST') {
+      if (packing.has(id)) return json(res, 409, { error: 'Карточка уже выгружается' });
+      packing.add(id);
+      try {
+        const out = await packLead(id);
+        const cur = store.patchLead(id, { packAt: Date.now() });
+        return json(res, 200, { ...out, lead: withDemoInfo(cur) });
+      } finally {
+        packing.delete(id);
+      }
+    }
+    // Тот же архив скачать
+    if (sub === 'pack' && parts[4] === 'file' && m === 'GET') {
+      const f = path.join(orderDir(ORDERS_DIR, lead), `${packName}.zip`);
+      if (!fs.existsSync(f)) return json(res, 404, { error: 'Сначала выгрузите карточку' });
+      res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="site-${id}.zip"; filename*=UTF-8''${encodeURIComponent(path.basename(path.dirname(f)).replace(/ \([^)]*\)$/, '') + '.zip').replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`, 'content-length': fs.statSync(f).size, 'cache-control': 'no-store' });
+      return fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
+    }
     // Папка с файлами заказа в проводнике
     if (sub === 'order' && parts[4] === 'reveal' && m === 'POST') {
       const dir = orderDir(ORDERS_DIR, lead);
@@ -1886,7 +1981,7 @@ async function api(req, res, url) {
         const { slug, html } = writeSiteFiles(lead, lead.demo.config);
         try {
           const publisher = url.searchParams.get('verifyPublic') === '1' ? publishPublicDemo : publishToVercel;
-          const r = await publisher(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug));
+          const r = await publisher(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug, wantOffer(lead, s)));
           const upd = store.patchLead(id, { demo: { ...lead.demo, slug, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : lead.demo.publicLink ? { publicLink: null } : {}) } });
           await registerSite(slug, lead.name);
           return json(res, 200, { lead: withDemoInfo(upd), url: r.url });
@@ -1895,9 +1990,16 @@ async function api(req, res, url) {
         }
       }
       // Видео демо: телефон и компьютер, 60 кадров в секунду. Ход записи: GET .../demo/video
-      if (act === 'video' && m === 'GET') return json(res, 200, { busy: videoBusy, ...(videoState.id === id ? { mode: videoState.mode, p: Math.round(videoState.p * 100) } : {}) });
+      if (act === 'video' && m === 'GET') return json(res, 200, { busy: videoBusy, ...(videoState.id === id ? { mode: videoState.mode, step: videoState.step, p: Math.round(videoState.p * 100) } : {}) });
       if (act === 'video' && m === 'POST') {
         const b = await readBody(req);
+        if (b.mode === 'promo') {
+          try {
+            return json(res, 200, { lead: withDemoInfo(await recordPromo(id, { problem: b.problem !== false, price: !!b.price })) });
+          } catch (e) {
+            return json(res, e.code === 409 ? 409 : 500, { error: e.message });
+          }
+        }
         const modes = b.mode === 'phone' || b.mode === 'desktop' ? [b.mode] : ['phone', 'desktop'];
         try {
           const upd = await recordVideos(lead, modes);
@@ -1909,7 +2011,7 @@ async function api(req, res, url) {
       // Показать файл в папке (Windows): чтобы перетащить видео в мессенджер
       if (act === 'reveal' && m === 'POST') {
         const b = await readBody(req);
-        const name = b.file === 'video' ? 'preview.mp4' : b.file === 'video-desktop' ? 'preview-desktop.mp4' : 'phone.png';
+        const name = b.file === 'video' ? 'preview.mp4' : b.file === 'video-desktop' ? 'preview-desktop.mp4' : b.file === 'promo' ? 'promo.mp4' : 'phone.png';
         const f = path.join(store.SITES_DIR, lead.demo?.slug || '_', name);
         if (!fs.existsSync(f)) return json(res, 404, { error: 'Файла ещё нет' });
         if (process.platform === 'win32') execFile('explorer.exe', [`/select,${f}`], () => {});
