@@ -1106,7 +1106,7 @@ async function recordVideos(lead, modes = ['phone', 'desktop']) {
       videoState.mode = mode;
       videoState.p = 0;
       const r = await withTimeout(
-        pr.scrollVideo(selfUrl(`/demo/${slug}/`), { muxerSrc, device: mode, onProgress: (p) => (videoState.p = p) }),
+        pr.scrollVideo(selfUrl(`/demo/${slug}/?clean`), { muxerSrc, device: mode, onProgress: (p) => (videoState.p = p) }),
         900000,
         'Видео записывалось слишком долго',
       );
@@ -1922,7 +1922,7 @@ async function api(req, res, url) {
         if (!lead.demo?.slug) return json(res, 400, { error: 'Сначала сохраните демо' });
         const slug = lead.demo.slug;
         const dir = path.join(store.SITES_DIR, slug);
-        fs.writeFileSync(path.join(dir, 'phone.html'), phoneCardHtml(`/demo/${slug}/`, lead.name));
+        fs.writeFileSync(path.join(dir, 'phone.html'), phoneCardHtml(`/demo/${slug}/?clean`, lead.name));
         const pr = await printer();
         const png = await pr.screenshot(selfUrl(`/demo/${slug}/phone.html`), { width: 560, height: 980, scale: 2 });
         const current = store.getLead(id);
