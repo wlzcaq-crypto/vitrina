@@ -1,6 +1,6 @@
 // Автоудаление демо: блок в настройках и строка в карточке. Правила: lib/demo-expire.js.
 import { $, esc, api, toast } from './util.js';
-import { state, upsert } from './state.js';
+import { state, upsert, emit } from './state.js';
 
 const when = (t) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 const WHY = { silent: 'клиент молчит', rejected: 'клиент отказал' };
@@ -23,7 +23,7 @@ export function mountExpireCard(root) {
       const { items } = await api('/api/demo-expire');
       if (!state.settings.demoExpire) return void (list.innerHTML = '');
       list.innerHTML = items.length
-        ? `<p class="muted small">На очереди: ${items.length}</p><ul class="docs">${items.slice(0, 30).map((x) => `<li><span><b>${esc(x.name)}</b><small class="muted">${WHY[x.why]}, снимется ${when(x.at)}${x.error ? `. Не получилось: ${esc(x.error)}` : ''}</small></span><button class="btn sm" data-keep="${esc(x.id)}">Оставить</button></li>`).join('')}</ul>`
+        ? `<ul class="docs">${items.slice(0, 30).map((x) => `<li><span><b>${esc(x.name)}</b><small class="muted">${WHY[x.why]}, снимется ${when(x.at)}${x.error ? `. Не получилось: ${esc(x.error)}` : ''}</small></span><button class="btn sm" data-keep="${esc(x.id)}">Оставить</button></li>`).join('')}</ul>`
         : '<p class="muted small">Сейчас удалять нечего.</p>';
     } catch (e) {
       list.innerHTML = `<p class="muted small">${esc(e.message)}</p>`;
@@ -37,6 +37,9 @@ export function mountExpireCard(root) {
       $('#demoExpireDays', box).value = r.demoExpireDays;
       toast('Сохранено');
       load();
+      // у карточек сменились даты удаления
+      for (const l of (await api('/api/state')).leads) state.leads.set(l.id, l);
+      emit('leads');
     } catch (err) {
       toast(err.message, 'err');
     }
