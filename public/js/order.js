@@ -81,7 +81,7 @@ export function orderBlock(l, busy) {
   const s = state.settings;
   const st = orderState(l, s);
   const noBiz = !s.bizName || !s.bizInn || !s.bizBank;
-  const warn = noBiz ? `<p class="ord-warn">${icon('info', 14)}<span>В договоре и счёте будут прочерки: не заполнены ваши имя, ИНН или реквизиты. <a class="link" href="#/settings">Заполнить в Настройках</a></span></p>` : '';
+  const warn = noBiz ? `<p class="ord-warn">${icon('info', 14)}<span>В договоре и счёте будут прочерки: не заполнены ваши имя, ИНН или реквизиты. <a class="link" href="#/settings?s=me">Заполнить в Настройках</a></span></p>` : '';
   if (!st)
     return `<div class="sect"><h3>Путь заказа</h3><div class="box ord-start"><b>Клиент согласен?</b>
 <p class="sec small">Одна кнопка соберёт договор, счёт и список того, что взять у клиента. Цена, предоплата и срок берутся из условий ниже.</p>${warn}
