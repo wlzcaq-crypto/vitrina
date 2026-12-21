@@ -256,7 +256,7 @@ function paintBar() {
           try { apply(await api('/api/outreach/send/stop', { body: {} })); }
           finally { stopping = false; }
           if (ost.send.stopping) setTimeout(refreshOutreach, 1000);
-          renderBar();
+          paintBar();
         }
         if (b.dataset.oa === 'show') await api('/api/outreach/show', { body: { on: true } });
         if (b.dataset.oa === 'hide') apply(await api('/api/outreach/send/stop', { body: {} }));

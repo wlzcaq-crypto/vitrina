@@ -14,7 +14,7 @@ process.env.VITRINA_DATA_DIR=data;
 process.env.VITRINA_APP_DIR=root;
 // The real db loader must not invent an empty hub secret or touch a user's folder.
 await fs.writeFile(path.join(data,'db.json'),JSON.stringify({leads:{fixtureA:{id:'fixtureA',name:'Тестовый салон',status:'new',contacts:{telegram:'https://t.me/fixtureOnlyone',phones:[]},touches:[]}},settings:{autoPublish:false,tgBot:false,discordRpc:false,outreach:{logged:{tg:1},autoCheck:false,watch:false,from:0,to:24}},blacklist:[]}));
-let calls=0;const apiCalls=[];let liveSocket,edge,server,backend;
+let calls=0,fakeRun=0;const apiCalls=[];let liveSocket,edge,server,backend;
 try{
   const reserve=net.createServer();
   await new Promise((ok,no)=>{reserve.on('error',no);reserve.listen(0,'127.0.0.1',ok)});
@@ -32,6 +32,11 @@ try{
   server=http.createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://127.0.0.1');
+      if(url.pathname==='/api/outreach/send/stop'||(fakeRun&&url.pathname==='/api/outreach')){
+        if(url.pathname.endsWith('stop')){await wait(400);fakeRun=0}
+        const r=await(await fetch('http://127.0.0.1:'+portB+'/api/outreach')).json();if(fakeRun)Object.assign(r.send,{running:true,total:3,sent:1,left:2,step:'MAX: отправляю'});
+        res.writeHead(200,{'content-type':'application/json'});return res.end(JSON.stringify(r));
+      }
       if(['/api/outreach','/api/outreach/settings','/api/outreach/send/plan','/api/leads/fixtureA/queue-draft-preview'].includes(url.pathname)){
         apiCalls.push(url.pathname);const parts=[];for await(const chunk of req)parts.push(chunk);
         const r=await fetch('http://127.0.0.1:'+portB+url.pathname+url.search,{method:req.method,
@@ -66,6 +71,16 @@ try{
   await run("const v=document.querySelector('#oa-variant');v.value='mix';v.dispatchEvent(new Event('change',{bubbles:true}));");
   await until(()=>apiCalls.includes('/api/outreach/settings'));
   await until(()=>run(at('#oa-variant')+".value==='mix'"));
+  await run("for(const [k,x] of [['bevery',3],['bmin',2],['bmax',4]]){const e=document.querySelector('#oa-'+k);e.value=x;e.dispatchEvent(new Event('change',{bubbles:true}))}");
+  await until(async()=>{const o=(await(await fetch('http://127.0.0.1:'+portB+'/api/outreach')).json()).settings;return o.breakEvery===3&&o.breakMin===2&&o.breakMax===4});
+  await until(()=>run("document.body.textContent.includes('каждые 3 сообщ. перерыв 2–4 мин')"));
+  const shot=process.env.VITRINA_TEST_SHOT;if(shot){await run("document.querySelector('#oa-bevery').scrollIntoView({block:'center'})");await fs.writeFile(shot,Buffer.from((await cdp('Page.captureScreenshot',{format:'png'})).data,'base64'))}
+  fakeRun=1;await run("import('/js/outreach.js').then(m=>m.refreshOutreach())");
+  await until(()=>run(at('[data-oa=stop]')+"?.textContent==='Остановить'"));
+  await run(at('[data-oa=stop]')+'.click()');
+  assert.equal(await run(at('[data-oa=stop]')+'.textContent'),'Останавливаю…');assert.equal(await run(at('[data-oa=stop]')+'.disabled'),true);
+  await until(()=>run("!document.querySelector('[data-oa=stop]')"));
+  console.log('PASS break settings saved from UI; Stop button reacts at once and clears');
   await run(at('#review')+'.click()');
   await until(()=>run("!!document.querySelector('#queue-variant')"));assert.equal(await run(at('#queue-variant')+'.value'),'mix');
   assert.match(await run(at('#queue-variant')+'.textContent'),/Готовое \+ проблема/);
