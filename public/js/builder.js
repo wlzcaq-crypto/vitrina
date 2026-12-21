@@ -272,7 +272,7 @@ function panePub() {
   const l = lead();
   const hasTok = state.settings?.has?.vercelToken;
   return `
-<div class="grp"><h3>Подпись на демо</h3>${check('meta.ribbon', 'Плашка «Демо-версия» сверху')}${inp('meta.author', 'Ваше имя', 'Тимур')}${inp('meta.authorContact', 'Как с вами связаться', '@telegram или телефон')}</div>
+<div class="grp"><h3>Подпись на демо</h3>${check('meta.ribbon', 'Плашка «Демо-версия» сверху')}${check('meta.styles', 'Три вида на выбор: клиент переключает прямо на демо')}${inp('meta.author', 'Ваше имя', 'Тимур')}${inp('meta.authorContact', 'Как с вами связаться', '@telegram или телефон')}</div>
 <div class="pub-box"><b style="font-weight:500">Куда выложить</b>
 <div class="row"><button class="btn" data-act="save-local">${icon('check')}Сохранить локально</button><a class="btn" href="/api/leads/${B.id}/demo/html" ${l.demo?.config || B.localUrl ? '' : 'hidden'}>${icon('download')}Скачать HTML</a></div>
 <button class="btn pri" data-act="publish" ${B.busy ? 'disabled' : ''}>${icon('upload')}Опубликовать на Vercel</button>
