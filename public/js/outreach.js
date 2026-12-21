@@ -6,6 +6,10 @@
 //  • плашка внизу экрана, пока идёт автоотправка.
 import { $, esc, icon, api, toast, plural } from './util.js';
 import { state, upsert } from './state.js';
+import { variantsFor, VARIANT_LABEL } from './pitch.js';
+function draftOptions(selected='') {
+  return [['','По карточке (обычно «Покажу готовое»)'],...variantsFor(state.settings || {}).map(x=>[x.id,x.label]),['followup','Напоминание']].map(([id,label])=>`<option value="${id}" ${selected===id?'selected':''}>${esc(label)}</option>`).join('');
+}
 
 const NAMES = { wa: 'WhatsApp', tg: 'Telegram', max: 'MAX', vk: 'VK' };
 const FIELD = { wa: 'whatsapp', tg: 'telegram', max: 'max', vk: 'vk' };
@@ -165,9 +169,14 @@ const dur = (sec) => (sec < 120 ? `${sec} с` : `${+(sec / 60).toFixed(1)} ми�
 const runOpts = { demo: true, check: true, again: false };
 export async function bulkSend(ids) {
   await refreshOutreach();
+  const saved=ost?.settings?.variant || '';
+  runOpts.variant=saved==='followup' || variantsFor(state.settings || {}).some(x=>x.id===saved) ? saved : '';
   const { show, close } = await import('./modals.js');
+  let revision=0;
   const draw = async (r) => {
+    const rev=++revision;
     const p = await api('/api/outreach/send/plan', { body: { ids, opts: runOpts } });
+    if (rev!==revision) return;
     const groups = {};
     for (const s of p.skip) (groups[s.why] ||= []).push(s.name);
     const byCh = {};
@@ -175,6 +184,9 @@ export async function bulkSend(ids) {
     const today = Math.min(p.go.length, p.leftToday);
     const caps = p.order.filter((k) => p.logged[k]).map((k) => `${NAMES[k]} ${p.chLeft[k]}`).join(' → ');
     $('.m-body', r).innerHTML = `
+<div class="field m-text"><label for="queue-variant">Текст сообщения</label><select class="sel" id="queue-variant">${draftOptions(runOpts.variant)}</select>
+<p class="hint">Тем, кому пора напомнить, останется напоминание. Предпросмотр ничего не отправляет.</p></div>
+${p.go.length ? '<details class="m-text" id="queue-preview"><summary>Предпросмотр шаблона для первой карточки</summary><p class="small" style="white-space:pre-wrap;overflow-wrap:anywhere" data-preview></p></details>' : ''}
 <label class="tog m-text"><input type="checkbox" data-ro="demo" ${runOpts.demo ? 'checked' : ''}><span class="sw"></span>Сделать демо-сайт тем, у кого его нет${p.needDemo ? ` (${p.needDemo})` : ''}: стиль подберётся под заведение сам${p.ai ? ', тексты напишет нейросеть' : ''}${p.vercel ? ', сайт сразу выложу на Vercel' : ''}</label>
 <label class="tog m-text"><input type="checkbox" data-ro="check" ${runOpts.check ? 'checked' : ''}><span class="sw"></span>Найти мессенджеры по номеру, если ещё не искали</label>
 ${p.againCount || p.again ? `<label class="tog m-text"><input type="checkbox" data-ro="again" ${runOpts.again ? 'checked' : ''}><span class="sw"></span>Написать и тем, кому уже писали («Отправлено»${p.againCount ? `, ${p.againCount}` : ''}): уйдёт напоминание, а если касаний не было, первое сообщение. «Ответили», «Сделка» и «Отказ» не трогаю</label>` : ''}
@@ -198,6 +210,14 @@ ${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.leng
         toast(e.message, 'err');
       }
     });
+    $('#queue-variant',r)?.addEventListener('change',e=>{runOpts.variant=e.target.value; draw(r).catch(err=>toast(err.message,'err'));});
+    const details=$('#queue-preview',r);
+    details?.addEventListener('toggle',async()=>{
+      if (!details.open || details.dataset.loading==='1') return;
+      details.dataset.loading='1';
+      const box=$('[data-preview]',details); box.textContent='Готовлю предпросмотр…';
+      try {const id=encodeURIComponent(p.go[0].id); const v=await api('/api/leads/'+id+'/queue-draft-preview?variant='+encodeURIComponent(runOpts.variant)); if(box.isConnected) box.textContent=(VARIANT_LABEL[v.variant] || '')+' · '+p.go[0].name+'\n\n'+v.text; } catch(e){box.textContent=e.message;delete details.dataset.loading;}
+    });
     r.querySelectorAll('[data-ro]').forEach((x) => x.addEventListener('change', () => { runOpts[x.dataset.ro] = x.checked; draw(r).catch((e) => toast(e.message, 'err')); }));
   };
   show(`<h2>Авторассылка</h2><div class="m-body"><p class="muted m-text">Считаю…</p></div>`, (r) => { draw(r).catch((e) => toast(e.message, 'err')); });
@@ -208,7 +228,7 @@ function paintBar() {
   let bar = $('#outreach-bar');
   const s = ost?.send;
   const ch = ost?.check;
-  const show = s && (s.running || s.pausedReason);
+  const show = s && (s.running || s.pausedReason || s.manuallyPaused || s.journalError);
   if (!show) {
     bar?.remove();
     return;
@@ -222,6 +242,11 @@ function paintBar() {
       const b = e.target.closest('[data-oa]');
       if (!b) return;
       try {
+        if (b.dataset.oa === 'pause' || b.dataset.oa === 'resume') {
+          b.disabled=true;
+          try { apply(await api('/api/outreach/send/'+b.dataset.oa,{body:{confirm:true}})); }
+          finally { b.disabled=false; }
+        }
         if (b.dataset.oa === 'stop') apply(await api('/api/outreach/send/stop', { body: {} }));
         if (b.dataset.oa === 'show') await api('/api/outreach/show', { body: { on: true } });
         if (b.dataset.oa === 'hide') apply(await api('/api/outreach/send/stop', { body: {} }));
@@ -234,9 +259,10 @@ function paintBar() {
   const step = s.step ? esc(s.step) + (left ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '') : '';
   const w = ost.watch || {};
   const extra = [s.demos ? `демо ${s.demos}` : '', w.found ? `ответили ${w.found}` : '', s.later ? `на завтра ${s.later}` : '', s.errors?.length ? `ошибок ${s.errors.length}` : ''].filter(Boolean).join(' · ');
-  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.pausedReason ? esc(s.pausedReason) : step || 'Работаю'}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
+  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.journalError ? esc(s.journalError) : s.manuallyPaused ? (s.inFlight ? 'Пауза после текущей карточки' : 'На паузе. Осталось: '+s.left)+(s.uncertain ? ' · Прерванную карточку проверьте вручную; повторно не поставлена.' : '') : s.pausedReason ? esc(s.pausedReason) : step || 'Работаю'}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
+${s.running || s.manuallyPaused ? `<button class="btn sm" data-oa="${s.manuallyPaused ? 'resume' : 'pause'}">${s.manuallyPaused ? 'Возобновить' : 'Пауза'}</button>` : ''}
 <button class="btn sm ghost" data-oa="show" title="Показать окно браузера, в котором идёт отправка">${icon('monitor', 14)}Окно</button>
-<button class="btn sm danger" data-oa="${s.running ? 'stop' : 'hide'}">${s.running ? 'Остановить' : 'Закрыть'}</button>`;
+<button class="btn sm danger" data-oa="${s.running || s.manuallyPaused ? 'stop' : 'hide'}">${s.journalError ? 'Сбросить паузу' : s.running || s.manuallyPaused ? 'Остановить' : 'Закрыть'}</button>`;
 }
 
 // ───────── настройки ─────────
@@ -279,6 +305,7 @@ ${lg.message && !lg.running ? `<p class="small ${lg.ok ? 'ok' : 'muted'}">${esc(
 <label class="tog"><input type="checkbox" data-oc-set="autoCheck" ${c.autoCheck ? 'checked' : ''}><span class="sw"></span>Искать мессенджеры по номеру сразу во время поиска заведений и у новых карточек (фоном, по одной, до ${c.checkDaily} номеров в день)</label>
 <p class="hint">VK по номеру человека не ищет никто: программа ищет сообщество заведения с этим номером. MAX ищет номер в поиске веб-версии.</p>
 <h3 class="small">Автоотправка</h3>
+<div class="field"><label for="oa-variant">Текст сообщения по умолчанию</label><select class="sel" id="oa-variant">${draftOptions(c.variant || '')}</select><p class="hint">Перед запуском можно выбрать другой шаблон и посмотреть пример.</p></div>
 <div class="row2"><div class="field"><label for="oa-daily">Сообщений в день, не больше</label><input class="inp mono" id="oa-daily" type="number" min="1" max="50" value="${c.daily}"></div>
 <div class="field"><label for="oa-prio">Приоритетный мессенджер</label><select class="sel" id="oa-prio">${['max', 'tg', 'wa', 'vk'].map((k) => `<option value="${k}" ${c.order[0] === k ? 'selected' : ''}>${NAMES[k]}</option>`).join('')}</select></div></div>
 <div class="field"><label>Новых сообщений в день в каждый мессенджер: кончился лимит, пишу в следующий</label><div class="row2">${['max', 'tg', 'wa', 'vk'].map((k) => `<div class="field"><label for="oa-pd-${k}" class="small">${NAMES[k]}${c.limited?.[k] ? ' · <span class="warn">сегодня лимит</span>' : ''} · ушло ${c.chLog?.[k] || 0}</label><input class="inp mono" id="oa-pd-${k}" type="number" min="0" max="50" value="${c.perDay?.[k] ?? 0}"></div>`).join('')}</div></div>
@@ -324,7 +351,7 @@ async function saveCard() {
   const c0 = ost.settings;
   const prio = v('#oa-prio');
   try {
-    apply(await api('/api/outreach/settings', { method: 'PUT', body: { daily: +v('#oa-daily'), perDay: Object.fromEntries(['max', 'tg', 'wa', 'vk'].map((k) => [k, +v('#oa-pd-' + k)])), order: [prio, ...c0.order.filter((k) => k !== prio)], mode: v('#oa-mode'), gapMin: Math.round(+v('#oa-gmin')), gapMax: Math.round(+v('#oa-gmax')), from: +v('#oa-from'), to: +v('#oa-to') } }));
+    apply(await api('/api/outreach/settings', { method: 'PUT', body: { variant:v('#oa-variant'), daily: +v('#oa-daily'), perDay: Object.fromEntries(['max', 'tg', 'wa', 'vk'].map((k) => [k, +v('#oa-pd-' + k)])), order: [prio, ...c0.order.filter((k) => k !== prio)], mode: v('#oa-mode'), gapMin: Math.round(+v('#oa-gmin')), gapMax: Math.round(+v('#oa-gmax')), from: +v('#oa-from'), to: +v('#oa-to') } }));
   } finally {
     dirty = false;
   }

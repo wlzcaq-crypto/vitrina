@@ -879,13 +879,14 @@ function exportXlsx(leads) {
 // Карточка одновременно открывает мессенджер (через /go) и копирует текст в буфер: оба запроса должны получить один текст,
 // поэтому держим его 10 минут и не генерируем ИИ дважды.
 const readyCache = new Map();
-function readyMessage(lead) {
+function readyMessage(lead, requestedVariant = '') {
   const s = store.settings();
   const link = lead.demo?.publishedUrl || '';
   const dueAt = followupDue(lead, s);
   // уже писали и срок напоминания подошёл: шлём напоминание; уже писали, но рано: всё равно напоминание, а не первое сообщение
   const due = !!dueAt && (lead.touches || []).length > 0;
-  const variant = due ? 'followup' : lead.lastVariant && lead.lastVariant !== 'followup' ? normVariant(lead.lastVariant) : 'demo';
+  // A genuinely due follow-up remains a follow-up; an explicit choice affects fresh drafts only.
+  const variant = due ? 'followup' : requestedVariant ? normVariant(requestedVariant) : lead.lastVariant && lead.lastVariant !== 'followup' ? normVariant(lead.lastVariant) : 'demo';
   const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}|${s.shortMsg ? 's' : ''}`;
   const hit = readyCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
@@ -1697,6 +1698,15 @@ async function api(req, res, url) {
 
     if (sub === 'enrich' && m === 'POST') {
       return json(res, 200, await enrichLead(lead));
+    }
+
+    if (sub === 'queue-draft-preview' && m === 'GET') {
+      const s=store.settings(), d=msgInfo(lead), link=lead.demo?.publishedUrl || '';
+      const q=url.searchParams.get('variant') || '';
+      const due=followupDue(lead,s) && (lead.touches || []).length;
+      const v=due ? 'followup' : q ? normVariant(q) : lead.lastVariant && lead.lastVariant!=='followup' ? normVariant(lead.lastVariant) : 'demo';
+      // Deterministic local sample. Do not call AI, change the card, or send anything.
+      return json(res,200,{variant:v,text:v==='followup' ? followupMessage(d,s,link) : templateMessage(d,s,v,link)});
     }
 
     // Готовое сообщение для быстрой отправки из карточки: один и тот же текст и для ссылки в мессенджер, и для буфера обмена

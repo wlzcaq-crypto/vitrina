@@ -355,6 +355,7 @@ ${(variant === 'demo' || variant === 'mix') && !hasLink && !l.demo?.slug ? '<div
 <textarea class="txt msg-ta" id="msg-text" ${m.loading ? 'disabled' : ''}>${esc(m.loading ? 'Пишу текст…' : m.text)}</textarea>
 <div class="muted" style="font-size:12px;line-height:16px">${m.ai ? `Текст написал ${esc(state.settings.ai?.name || 'ИИ')}, прочитайте и поправьте перед отправкой.` : 'Шаблонный текст. Подключите нейросеть в настройках, и сообщение будет под конкретное заведение.'}</div></div>
 <div class="sect"><h3>Отправить</h3><div class="row">
+<button class="btn sm" data-act="save-bot-draft" ${m.loading ? 'disabled' : ''} title="Сохранить этот вариант для личного Telegram-бота; ничего не отправляется клиенту">В мои черновики бота</button>
 <button class="btn" data-act="copy-msg">${icon('copy')}Копировать</button>
 <button class="btn pri" data-act="touch" title="Записать, что сообщение отправлено: программа напомнит написать ещё раз, если не ответят">${icon('check')}${(l.touches || []).length ? 'Отправил напоминание' : 'Отправил'}</button>
 ${wa ? `<button class="btn" data-act="open-wa"><i class="dot" style="background:var(--wa)"></i>WhatsApp</button>` : ''}
@@ -621,6 +622,12 @@ async function onClick(e) {
         }
         rerenderObj(l);
         return loadMessage(variant !== 'followup' && state.settings.has.ai && msg[id]?.ai);
+      }
+      case 'save-bot-draft': {
+        const text=$('#msg-text')?.value ?? '';
+        if(!text.trim()) return toast('Введите текст черновика','err');
+        await api('/api/tgbot/draft',{body:{id:l.id,variant,text}});
+        return toast('Сохранено на ПК. Личный бот получит текст при следующей синхронизации.');
       }
       case 'copy-msg': return copyText(curText());
       case 'vuln-copy': return copyText(vulnsOf(l).find((x) => x.id === v)?.say || '');
