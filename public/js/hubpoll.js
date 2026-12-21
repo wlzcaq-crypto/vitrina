@@ -3,6 +3,7 @@
 import { api, toastAction } from './util.js';
 import { state, emit } from './state.js';
 import { openDrawer } from './drawer.js';
+import { AUTO_OPENS } from './today-rules.js';
 
 let timer = null;
 
@@ -14,12 +15,12 @@ async function tick() {
     for (const l of r.leads || []) state.leads.set(l.id, l);
     emit('leads');
     const news = r.news || [];
-    const lead = news.find((x) => x.t === 'lead');
-    const open = news.find((x) => x.t === 'open');
-    const pick = lead || open;
+    // самое важное первым; первые открытия случаются сами при публикации, о них молчим
+    const of = (t) => news.find((x) => x.t === t && (t !== 'open' || x.opens > AUTO_OPENS));
+    const pick = of('want') || of('lead') || of('view') || of('open');
     if (!pick) return;
     const more = news.length > 1 ? ` и ещё ${news.length - 1}` : '';
-    const msg = lead ? `Заявка с сайта «${lead.name}»${more}` : `${open.first ? 'Впервые открыли' : 'Снова открыли'} демо «${open.name}»${more}`;
+    const msg = { want: 'Хотят такой сайт', lead: 'Заявка с сайта', view: 'Смотрели демо', open: 'Открыли демо' }[pick.t] + ` «${pick.name}»${more}`;
     toastAction(msg, 'Открыть', () => openDrawer(pick.id), 12000);
   } catch {
     /* нет сети: попробуем позже */
