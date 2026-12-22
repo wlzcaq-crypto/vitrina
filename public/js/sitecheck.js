@@ -61,6 +61,8 @@ document.addEventListener('click', (e) => {
   if (act === 'open') return import('./drawer.js').then((d) => d.openDrawer(id, 'overview'));
   if (act === 'all') return startAll(b.dataset.v === 'all' ? { skipFreshDays: 0 } : {});
   if (act === 'stop') return api('/api/sitecheck/stop', { body: {} }).then(setJob);
+  if (act === 'web') return api('/api/sitesearch/run', { body: {} }).then((j) => { if (!j.added && !j.running) toast('Все заведения без сайта уже проверены'); setWeb(j); }).catch((e2) => toast(e2.message, 'err'));
+  if (act === 'web-stop') return api('/api/sitesearch/stop', { body: {} }).then(setWeb).catch(() => {});
   if (act === 'filter') {
     filter = filter === b.dataset.v ? '' : b.dataset.v;
     return draw();
@@ -105,6 +107,37 @@ async function startAll(opts) {
 // если проверка шла, пока окно было закрыто, подхватываем её
 setTimeout(poll, 1500);
 
+// ───────── сайты, которых нет в карточке на картах ─────────
+
+let web = null;
+let webSince = 0;
+let webTimer = null;
+function setWeb(j) {
+  const was = web?.running;
+  web = j;
+  webSince = j.now || webSince;
+  for (const l of j.leads || []) if (state.leads.has(l.id)) upsert(l);
+  if (was && !j.running && !j.auto) toast(j.error ? `Поиск сайтов остановился: ${j.error}` : `Поиск сайтов закончен, нашлось: ${j.found}`, j.error ? 'err' : undefined);
+  clearTimeout(webTimer);
+  webTimer = setTimeout(pollWeb, j.running ? 3000 : 60000);
+  if (root) draw();
+}
+async function pollWeb() {
+  try {
+    setWeb(await api(`/api/sitesearch/status?since=${webSince}`));
+  } catch {
+    clearTimeout(webTimer);
+    webTimer = setTimeout(pollWeb, 60000);
+  }
+}
+setTimeout(pollWeb, 2500);
+
+function webCard() {
+  if (!web || (!web.running && !web.waiting)) return '';
+  const note = web.blocked ? 'Яндекс попросил подтвердить, что вы не робот. Нажмите кнопку и пройдите проверку в открывшемся окне.' : web.error && !web.running ? web.error : 'Сайт часто есть, но в карточку на картах его не вписали. Программа ищет его в Яндексе и сверяет по телефону и адресу. Проверка идёт и сама, понемногу.';
+  return `<div class="st-card sc-prog"><div class="row"><b>Сайты, которых нет на картах</b><span class="muted small">${web.running ? `${web.done} из ${web.total}, нашлось ${web.found}${web.current ? ` · ${esc(web.current.name)}` : ''}` : `не проверено заведений: ${web.waiting}`}</span><span class="grow"></span>${web.running ? `<button class="btn sm" data-sc="web-stop">${icon('stop', 14)}Остановить</button>` : `<button class="btn sm" data-sc="web">${icon('search', 14)}Найти сайты</button>`}</div>${web.running ? `<div class="sc-bar"><i style="width:${Math.round((web.done / Math.max(1, web.total)) * 100)}%"></i></div>` : ''}<p class="muted small">${esc(note)}</p></div>`;
+}
+
 // ───────── страница «Сайты на телефоне» ─────────
 
 let root = null;
@@ -144,6 +177,7 @@ function draw() {
 <div class="sc-top"><div><h1>Сайты на телефоне</h1><p class="muted small">Программа открывает сайты заведений в 4 размерах телефона, нажимает меню и кнопки, проверяет ссылки и записывает проблемы в карточку. Формы не отправляются, никому ничего не приходит.</p></div><span class="grow"></span>
 ${job.running ? `<button class="btn" data-sc="stop">${icon('stop', 16)}Остановить</button>` : `${checked.length ? `<button class="btn" data-sc="all" data-v="all" title="Проверить заново все сайты">${icon('refresh', 16)}Заново все</button>` : ''}<button class="btn pri" data-sc="all" ${waiting ? '' : 'disabled'}>${icon('phoneui', 16)}Проверить непроверенные${waiting ? ` (${waiting})` : ''}</button>`}</div>
 ${job.running ? `<div class="st-card sc-prog"><div class="row"><b>${job.done} из ${job.total}</b><span class="muted small">${esc(job.current?.name || '')}${job.step ? ` · ${esc(job.step)}` : ''}</span></div><div class="sc-bar"><i style="width:${pr}%"></i></div><p class="muted small">Один сайт проверяется 1–2 минуты. Окно программы можно не держать открытым на этой странице.</p></div>` : ''}
+${webCard()}
 <div class="st-tiles"><div class="st-tile"><span class="muted">Сайтов в базе</span><b>${withSite.length}</b><small class="muted">у заведений с сайтом</small></div><div class="st-tile"><span class="muted">Проверено</span><b>${checked.length}</b><small class="muted">ждут проверки: ${waiting}</small></div><div class="st-tile"><span class="muted">Плохо на телефоне</span><b>${bad.length}</b><small class="muted">повод предложить новый сайт</small></div><div class="st-tile"><span class="muted">Не открываются</span><b>${dead.length}</b><small class="muted">сайт указан, но мёртв</small></div></div>
 <div class="st-grid">
 <div class="st-card"><h2>Заведения ${filter ? `с проблемой «${esc(freq.get(filter)?.t || '')}» <button class="btn sm ghost" data-sc="filter" data-v="${esc(filter)}">${icon('x', 14)}Все</button>` : ''}</h2>
