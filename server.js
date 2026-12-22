@@ -51,7 +51,7 @@ import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './l
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createSiteFinder, needsSiteSearch, sitePatch, isFreePage } from './lib/findsite.js';
-import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending } from './lib/outreach.js';
+import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending, sendingNow } from './lib/outreach.js';
 import { updateApi, startUpdateLoop, install as installUpdate, status as updStatus } from './lib/updater.js';
 import { check as checkAccess, forget as forgetInstall, isBlocked, startUsage } from './lib/usage.js';
 import { updateHold } from './lib/update-hold.js';
@@ -614,6 +614,16 @@ function removeLeadFiles(lead) {
     const trash = store.settings().vercelTrash || [];
     if (!trash.some((t) => t.slug === d.slug)) store.updateSettings({ vercelTrash: [...trash, { slug: d.slug, project: d.project || '', name: lead.name || '', at: Date.now() }] });
     scheduleVercelTrash();
+  }
+}
+
+/** Карточки вернулись из копии, а папки их демо стёрты: собираем заново по одной, чтобы программа не замирала. */
+async function rebuildSites(ids) {
+  for (const id of ids) {
+    const lead = store.getLead(id), d = lead?.demo;
+    if (!d?.config || !d.slug || fs.existsSync(path.join(store.SITES_DIR, d.slug, 'index.html'))) continue;
+    try { writeSiteFiles(lead, d.config); } catch (e) { console.error(`Демо «${lead.name}» не собралось: ${e.message}`); }
+    await new Promise((r) => setImmediate(r));
   }
 }
 
@@ -1609,6 +1619,7 @@ async function api(req, res, url) {
       siteFilters: SITE_FILTERS,
       leads: store.allLeads().map(withDemoInfo),
       blacklist: store.blacklist().length,
+      recovered: store.recovered,
     });
   }
 
@@ -1953,23 +1964,28 @@ async function api(req, res, url) {
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'content-length': body.length, 'cache-control': 'no-store' });
     return res.end(body);
   }
-  if (p === '/api/backups' && m === 'GET') return json(res, 200, { items: store.listBackups(), dir: store.BACKUP_DIR });
-  if (p === '/api/backups' && m === 'POST') {
-    const name = store.backupNow('manual');
-    return json(res, 200, { name, items: store.listBackups(), dir: store.BACKUP_DIR });
+  const backupState = () => ({ items: store.listBackups(), ...store.backupInfo() });
+  if (p === '/api/backups' && m === 'GET') return json(res, 200, backupState());
+  if (p === '/api/backups' && m === 'POST') return json(res, 200, { name: store.backupNow('manual'), ...backupState() });
+  // Что вернёт копия: { name } → счёт, база не меняется
+  if (p === '/api/backups/preview' && m === 'POST') {
+    try { return json(res, 200, store.previewBack(String((await readBody(req)).name || ''))); } catch (e) { return json(res, 400, { error: e.message }); }
   }
-  // Восстановить из файла копии или из копии в data/backups (?name=...)
+  // ?name=: вернуть карточки и переписку из копии, &full=1: и прежний вид изменённых. Без имени: заменить базу присланным файлом
   if (p === '/api/restore' && m === 'POST') {
     // только из самой программы: чужая страница не может отправить application/json без разрешения CORS
     if (!/application\/json/i.test(req.headers['content-type'] || '')) return json(res, 415, { error: 'Нужен application/json' });
     const name = url.searchParams.get('name');
-    let obj;
-    if (name) {
-      if (!/^db-[\w.-]+\.json$/.test(name)) return json(res, 400, { error: 'Неверное имя копии' });
-      obj = JSON.parse(fs.readFileSync(path.join(store.BACKUP_DIR, name), 'utf8'));
-    } else obj = await readBody(req, 200e6);
+    const obj = name ? null : await readBody(req, 200e6);
+    // начатое сообщение отметится в карточке, которой после возврата может не быть
+    if (sendingNow()) return json(res, 409, { error: 'Идёт рассылка. Поставьте её на паузу, дождитесь конца начатого сообщения и повторите' });
     try {
-      return json(res, 200, store.restore(obj));
+      if (!name) return json(res, 200, store.restore(obj));
+      const r = store.bringBack(name, { full: url.searchParams.get('full') === '1' });
+      r.dropped.forEach(removeLeadFiles);
+      rebuildSites(r.returned);
+      scheduleVercelTrash(); // ссылки вернувшихся карточек снимать уже не надо
+      return json(res, 200, { leads: r.leads, ...r.count });
     } catch (e) {
       return json(res, 400, { error: e.message });
     }
@@ -2524,9 +2540,9 @@ const server = http.createServer(async (req, res) => {
 // ready: адрес, когда сервер слушает порт (нужен окну-приложению из app.js)
 export const ready = new Promise((resolve, reject) => {
   server.once('error', reject);
-  // резервная копия базы раз в сутки
+  // копия базы раз в день: при запуске и вскоре после полуночи
   store.autoBackup();
-  setInterval(() => store.autoBackup(), 3 * 3600e3).unref();
+  setInterval(() => store.autoBackup(), 20 * 60e3).unref();
   startHubLoop();
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
   // отметка для автора и закрытие доступа: рассылка встаёт на паузу, бот отключается, база не меняется

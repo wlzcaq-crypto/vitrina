@@ -28,12 +28,12 @@ export const close = () => {
 
 // Подтверждение действия. Возвращает true/false.
 // check: подпись галочки; если она отмечена, вместо true вернётся 'checked'
-export function confirmModal({ title, text = '', ok = 'Удалить', danger = true, check = '' }) {
+export function confirmModal({ title, text = '', ok = 'Удалить', danger = true, check = '', cancel = true }) {
   return new Promise((resolve) => {
     show(
       `<h2>${esc(title)}</h2>${text ? `<p class="sec m-text">${esc(text)}</p>` : ''}
 ${check ? `<label class="tog"><input type="checkbox" id="m-check"><span class="sw"></span>${esc(check)}</label>` : ''}
-<div class="row m-actions"><button class="btn" data-close>Отмена</button><button class="btn ${danger ? 'dang' : 'pri'}" id="m-ok">${esc(ok)}</button></div>`,
+<div class="row m-actions">${cancel ? '<button class="btn" data-close>Отмена</button>' : ''}<button class="btn ${danger ? 'dang' : 'pri'}" id="m-ok">${esc(ok)}</button></div>`,
       (r) => {
         onClose = () => resolve(false);
         $('#m-ok', r).onclick = () => {

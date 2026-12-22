@@ -3,7 +3,7 @@ import { $, esc, api, toast } from './util.js';
 import { state, upsert, emit } from './state.js';
 
 const when = (t) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-const WHY = { silent: 'клиент молчит', rejected: 'клиент отказал' };
+const WHY = { silent: 'клиент молчит', rejected: 'клиент отказал', deleted: 'карточку удаляли' };
 
 export function expireCardHtml(s) {
   return `<section class="set-card" id="expire-card"><h2>Автоудаление демо</h2>
