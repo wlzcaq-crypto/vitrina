@@ -370,17 +370,24 @@ const wsStatus = (since = 0) => ({
   leads: [...new Set(ws.finished.filter((f) => f.at > since).map((f) => f.id))].map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo),
 });
 /** Одно заведение перед демо или по «Найти контакты». Ошибка или капча не мешают: карточка просто останется непроверенной. */
-async function findSiteFor(id, quiet = true) {
-  const l = store.getLead(id);
-  if (!SEARCH_WEB || !needsSiteSearch(l)) return l;
-  const finder = createSiteFinder({ quiet });
-  try {
-    return (await saveFoundSite(id, await withTimeout(finder.find(l), 90000))) || l;
-  } catch {
-    return store.getLead(id) || l;
-  } finally {
-    await finder.close();
-  }
+let siteChain = Promise.resolve(); // демо готовятся по нескольку сразу, а в Яндекс идём по одному
+let siteRest = 0; // после капчи час не беспокоим
+function findSiteFor(id) {
+  const run = siteChain.then(async () => {
+    const l = store.getLead(id);
+    if (!SEARCH_WEB || !needsSiteSearch(l) || Date.now() < siteRest) return l;
+    const finder = createSiteFinder({ quiet: true });
+    try {
+      return (await saveFoundSite(id, await withTimeout(finder.find(l), 90000))) || l;
+    } catch {
+      if (finder.blocked) siteRest = Date.now() + 3600e3;
+      return store.getLead(id) || l;
+    } finally {
+      await finder.close();
+    }
+  });
+  siteChain = run.catch(() => {});
+  return run;
 }
 
 const CONTACTED = new Set(['sent', 'replied', 'deal', 'rejected']);
