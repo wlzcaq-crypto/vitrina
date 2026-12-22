@@ -9,8 +9,9 @@ import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContac
 import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, detectKind, groupOfKind } from './lib/taxonomy.js';
 import { writeMessage, templateMessage } from './lib/ai.js';
 import { AI_PROVIDERS, AI_KEY_FIELDS, aiConfig, hasAi, pingAi, listModels } from './lib/aiprov.js';
-import { publishToVercel, unpublishFromVercel, pingVercel, slugify } from './lib/publish.js';
-import { publishPublicDemo } from './lib/publish-public.js';
+import { unpublishFromVercel, pingVercel, slugify } from './lib/publish.js';
+import { publishPublicDemo, publishToVercel } from './lib/publish-public.js';
+import { createDemoLinks } from './lib/demo-links.js';
 import { publicDemoProof, verifiedDemoUrl } from './lib/public-demo-record.js';
 import { priceLevel } from './lib/sitegen/content.js';
 import { nextDesign } from './lib/sitegen/autodesign.js';
@@ -575,6 +576,9 @@ const demoExpire = createExpire({
   busy: (l) => isBlocked() || holdsDemo(l), // доступ закрыт: ничего у человека не удаляем
 });
 
+// Старые ссылки на демо, которые просят войти в Vercel, меняем на открытые (lib/demo-links.js)
+const demoLinks = createDemoLinks({ store });
+
 function statusPatch(lead, status, at = Date.now()) {
   const patch = status === lead.status ? {} : { status, statusAt: at };
   if (status === 'sent' && !lead.touches?.length) {
@@ -1121,7 +1125,7 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
   if (s.vercelToken && publish) {
     try {
       const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug, wantOffer(lead, s, config))), 95000); // до 40 с на проверку вида (она ждёт своей очереди) и до 41 с на ссылку
-      upd = store.patchLead(lead.id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : upd.demo.publicLink ? { publicLink: null } : {}) } });
+      upd = store.patchLead(lead.id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo || r.verified ? { publicLink: publicDemoProof(r) } : upd.demo.publicLink ? { publicLink: null } : {}) } });
       await registerSite(slug, lead.name);
     } catch (e) {
       publishError = e.message;
@@ -2063,7 +2067,7 @@ async function api(req, res, url) {
         try {
           const publisher = url.searchParams.get('verifyPublic') === '1' ? publishPublicDemo : publishToVercel;
           const r = await publisher(s.vercelToken, slug, withBeacon(html, s.hubUrl, slug, wantOffer(lead, s)));
-          const upd = store.patchLead(id, { demo: { ...lead.demo, slug, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo ? { publicLink: publicDemoProof(r) } : lead.demo.publicLink ? { publicLink: null } : {}) } });
+          const upd = store.patchLead(id, { demo: { ...lead.demo, slug, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo || r.verified ? { publicLink: publicDemoProof(r) } : lead.demo.publicLink ? { publicLink: null } : {}) } });
           await registerSite(slug, lead.name);
           return json(res, 200, { lead: withDemoInfo(upd), url: r.url });
         } catch (e) {
@@ -2271,6 +2275,7 @@ export const ready = new Promise((resolve, reject) => {
     Promise.resolve(blocked && stopBot()).catch(() => {}).then(() => restartBot()).catch(() => {});
   });
   demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)
+  demoLinks.start(); // ссылки на демо, которые просят войти в Vercel, заменить на открытые
   startUpdateLoop(); // проверка новой версии на GitHub каждую минуту
   setTimeout(() => hold.after().catch((e) => console.error('Рассылка после обновления:', e.message)), 10000); // вернуть рассылку, которую придержало обновление
   care.start(); // сайты клиентов на обслуживании и напоминания об оплате (lib/care.js)
