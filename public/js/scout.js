@@ -74,13 +74,26 @@ function paintCities() {
 }
 const addCity = (c) => { pick = []; $('#sc-city', box).value = ''; return save({ cities: [...chosen(view).cities, c] }); };
 
-async function save(patch) {
-  try {
-    take(await api(`/api/scout?since=${since}`, { body: { ...chosen(view), ...patch } }));
-  } catch (e) {
-    toast(e.message, 'err');
-  }
-  draw();
+// Правки копим на экране сразу и отправляем по очереди: быстрые нажатия не должны затирать друг друга
+let saving = Promise.resolve(), pending = 0;
+function save(patch) {
+  const body = { ...chosen(view), ...patch };
+  view = { ...view, ...body, saved: true };
+  pending++;
+  saving = saving.then(async () => {
+    let v = null;
+    try {
+      v = await api(`/api/scout?since=${since}`, { body });
+    } catch (e) {
+      toast(e.message, 'err');
+      v = await api(`/api/scout?since=${since}`).catch(() => null);
+    }
+    pending--;
+    if (pending) return; // за этой правкой уже идёт следующая, на экране она есть
+    if (v) take(v);
+    draw();
+  });
+  return saving;
 }
 function onChange(e) {
   const t = e.target, on = { 'sc-on': 'on', 'sc-bad': 'bad', 'sc-fresh': 'fresh' }[t.id];
@@ -122,7 +135,9 @@ function take(v) {
 }
 async function poll() {
   try {
-    take(await api(`/api/scout?since=${since}`));
+    const v = await api(`/api/scout?since=${since}`);
+    if (pending) return void (timer = setTimeout(poll, 3000));
+    take(v);
     // не перерисовываем под руками: человек вводит город или открыл список
     if (box?.isConnected && !box.querySelector('select:focus, input:focus')) draw();
   } catch {

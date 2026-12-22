@@ -104,9 +104,9 @@ try {
   await pg.goto(U + '/#/settings?s=search'); await pg.reload();
   await pg.waitForSelector('#sc-on'); await pg.locator('#scout-card').scrollIntoViewIfNeeded(); await shot('settings');
   await pg.fill('#sc-city', 'Сам'); await pg.press('#sc-city', 'Enter');
-  await pg.waitForFunction(() => /Самара/.test(document.querySelector('#scout-card').textContent));
-  await pg.selectOption('#sc-q', 'кафе');
+  await pg.selectOption('#sc-q', 'кафе'); // сразу вслед за городом: быстрые правки не затирают друг друга
   await pg.waitForFunction(() => /кафе/.test(document.querySelector('#scout-card .chips:nth-of-type(1)')?.parentElement.nextElementSibling?.textContent || ''));
+  await sleep(500);
   v = (await call('/api/scout')).body;
   assert.deepEqual([v.cities, v.queries], [['Казань', 'Самара'], ['барбершоп', 'кафе']]);
   await pg.click('#scout-card [data-sc="city-del"][data-v="Казань"]'); await sleep(300);
