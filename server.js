@@ -19,6 +19,7 @@ import { renderSite } from './lib/sitegen/render.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
 import { createExpire, expireAt } from './lib/demo-expire.js';
+import { createRaid, flyerLink, RAID_MAX } from './lib/raid.js';
 import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
@@ -47,6 +48,7 @@ import { pickQuotes } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
+import { createSiteFinder, needsSiteSearch, sitePatch, isFreePage } from './lib/findsite.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending } from './lib/outreach.js';
 import { updateApi, startUpdateLoop, install as installUpdate, status as updStatus } from './lib/updater.js';
 import { check as checkAccess, forget as forgetInstall, isBlocked, startUsage } from './lib/usage.js';
@@ -297,6 +299,97 @@ const scStatus = (since = 0) => ({
   errors: sc.errors.slice(-20), startedAt: sc.startedAt, endedAt: sc.endedAt, now: Date.now(),
   leads: [...new Set(sc.finished.filter((f) => f.at > since).map((f) => f.id))].map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo),
 });
+
+// ───────── сайт, которого нет в карточке на картах (lib/findsite.js) ─────────
+// Ищем в Яндексе по названию, адресу и телефону. Тихо сами после запуска, перед демо и по кнопке на странице «Сайты».
+const SEARCH_WEB = process.env.VITRINA_OFFLINE !== '1' || process.env.VITRINA_SITESEARCH === '1';
+const ws = { running: false, stop: false, auto: false, queue: [], total: 0, done: 0, found: 0, current: null, blocked: false, error: '', finished: [] };
+/** Сохранить найденное. Возвращает карточку. Пока искали, человек мог вписать сайт сам: его не трогаем. */
+async function saveFoundSite(id, found) {
+  const cur = store.getLead(id);
+  if (!cur) return null;
+  if (sanitizeContacts(cur.contacts).website) return cur;
+  const patch = sitePatch(cur, found);
+  if (patch.contacts) {
+    const src = markSource(cur, sanitizeContacts(cur.contacts), patch.contacts, 'site');
+    if (src) patch.contactSrc = src;
+    patch.site = await checkSite(found.site).catch(() => null);
+    const now = store.getLead(id);
+    if (!now) return null;
+    if (sanitizeContacts(now.contacts).website) return now;
+  }
+  return store.patchLead(id, patch);
+}
+async function wsLoop() {
+  if (ws.running) return;
+  Object.assign(ws, { running: true, stop: false, blocked: false, error: '' });
+  const ctl = new AbortController();
+  ws.ctl = ctl;
+  const finder = createSiteFinder({ quiet: ws.auto, signal: ctl.signal });
+  let fails = 0;
+  try {
+    while (ws.queue.length && !ws.stop && !isBlocked()) {
+      if (searching) { await sleep(3000); continue; } // поиск на картах сам ищет сайты своим заведениям
+      const id = ws.queue.shift();
+      const l = store.getLead(id);
+      if (l && needsSiteSearch(l)) {
+        ws.current = { id, name: l.name };
+        try {
+          const upd = await saveFoundSite(id, await finder.find(l));
+          if (ws.stop) break;
+          if (upd?.webSearch?.site) ws.found++;
+          fails = 0;
+        } catch (e) {
+          ws.error = e.message;
+          if (finder.blocked || ++fails >= 3) { ws.blocked = finder.blocked; break; }
+        }
+        ws.finished.push({ id, at: Date.now() });
+        if (ws.finished.length > 1000) ws.finished.splice(0, 200);
+        if (ws.auto && ws.queue.length) await sleep(5000 + Math.random() * 5000);
+      }
+      ws.done++;
+    }
+  } finally {
+    await finder.close();
+    Object.assign(ws, { running: false, current: null, queue: [], ctl: null });
+  }
+}
+function wsStart(auto = false) {
+  if (!SEARCH_WEB) return 0;
+  if (ws.running) { if (!auto) ws.auto = false; return 0; }
+  // сначала те, кому ещё не писали
+  const rank = (l) => (CONTACTED.has(l.status) ? 1 : 0);
+  const ids = store.allLeads().filter((l) => !['deal', 'rejected'].includes(l.status) && needsSiteSearch(l)).sort((a, b) => rank(a) - rank(b) || (b.createdAt || 0) - (a.createdAt || 0)).map((l) => l.id);
+  if (!ids.length) return 0;
+  Object.assign(ws, { auto, queue: ids, total: ids.length, done: 0, found: 0 });
+  wsLoop().catch((e) => { ws.error = e.message; });
+  return ids.length;
+}
+const wsStatus = (since = 0) => ({
+  running: ws.running, auto: ws.auto, total: ws.total, done: ws.done, found: ws.found, current: ws.current, blocked: ws.blocked, error: ws.error, now: Date.now(),
+  waiting: store.allLeads().filter((l) => !['deal', 'rejected'].includes(l.status) && needsSiteSearch(l)).length,
+  leads: [...new Set(ws.finished.filter((f) => f.at > since).map((f) => f.id))].map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo),
+});
+/** Одно заведение перед демо или по «Найти контакты». Ошибка или капча не мешают: карточка просто останется непроверенной. */
+let siteChain = Promise.resolve(); // демо готовятся по нескольку сразу, а в Яндекс идём по одному
+let siteRest = 0; // после капчи час не беспокоим
+function findSiteFor(id) {
+  const run = siteChain.then(async () => {
+    const l = store.getLead(id);
+    if (!SEARCH_WEB || !needsSiteSearch(l) || Date.now() < siteRest) return l;
+    const finder = createSiteFinder({ quiet: true });
+    try {
+      return (await saveFoundSite(id, await withTimeout(finder.find(l), 90000))) || l;
+    } catch {
+      if (finder.blocked) siteRest = Date.now() + 3600e3;
+      return store.getLead(id) || l;
+    } finally {
+      await finder.close();
+    }
+  });
+  siteChain = run.catch(() => {});
+  return run;
+}
 
 const CONTACTED = new Set(['sent', 'replied', 'deal', 'rejected']);
 const PROVIDER_BY_SOURCE = { yandex: 'yandex', '2gis-web': '2gis-web', '2gis': '2gis', demo: 'demo' };
@@ -678,6 +771,27 @@ async function runSearch(req, res, body) {
   };
   const sites = limiter(4);
   const finder = limiter(3);
+  // сайта в карточке нет: ищем его в Яндексе, по одному заведению, и только у тех, кто прошёл остальные фильтры
+  const webq = limiter(1);
+  const webFinder = SEARCH_WEB && checkSites && body.plannedSearch !== true ? createSiteFinder({ onStatus: (ev) => onStatus(ev), signal }) : null;
+  let webOff = '';
+  const lookSite = async (draft) => {
+    const dup = store.findDuplicate(draft);
+    if (!webFinder || webOff || signal.aborted || !needsSiteSearch(dup ? { ...dup, contacts: mergeContacts(dup.contacts, draft.contacts) } : draft)) return draft;
+    try {
+      const patch = sitePatch(draft, await webFinder.find(draft));
+      if (signal.aborted) return draft;
+      return { ...draft, ...patch, contacts: patch.contacts || draft.contacts };
+    } catch (e) {
+      if (signal.aborted) return draft;
+      if (webFinder.blocked || ++webFails >= 3) {
+        webOff = e.message;
+        send({ type: 'status', message: 'Поиск сайтов в Яндексе остановлен, продолжаю по картам. Этих заведений программа проверит позже' });
+      }
+      return draft;
+    }
+  };
+  let webFails = 0;
   const onStatus = (ev = {}) => {
     if (ev.type === 'captcha') send({ type: 'captcha', message: ev.message || 'Пройдите проверку в окне браузера' });
     else if (ev.type === 'captcha-solved') send({ type: 'captcha-solved', message: ev.message || 'Проверка пройдена' });
@@ -796,6 +910,7 @@ async function runSearch(req, res, body) {
         return skip('dup');
       }
       const patch = mergeDraft(lead, draft);
+      if (draft.webSearch) Object.assign(patch, { webSearch: draft.webSearch }, draft.site && patch.contacts ? { site: draft.site } : {}, draft.booking && !lead.booking ? { booking: draft.booking } : {});
       if (Object.keys(patch).length) lead = store.patchLead(lead.id, patch);
       // база помнит, что это сеть (например, после «Найти контакты»)
       if (!find && excludeChains && (lead.chain || (lead.branchCount || 1) >= 2)) {
@@ -909,7 +1024,27 @@ async function runSearch(req, res, body) {
           else if (excludeChains && (draft.chain || (draft.branchCount || 1) >= 2)) skip('chain');
           else if (draft.contacts.website && siteFilter === 'none') skip('site');
           else if ((why = prefilter(draft))) skip(why);
-          else if (draft.contacts.website && siteFilter === 'none_or_bad') {
+          else if (!draft.contacts.website && webFinder && !webOff && siteFilter !== 'all') {
+            webq.add(async () => {
+              if (signal.aborted || full() || cityFull(city) || store.isBlocked(draft)) return;
+              if (excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
+              const d = await lookSite(draft);
+              if (signal.aborted) return;
+              const late = prefilter(d); // запись нашлась только в поиске
+              if (late) return skip(late);
+              const w = d.contacts.website;
+              // бесплатная страница Яндекса своим сайтом не считается: такому заведению сайт нужен
+              if (!w || (siteFilter === 'none' && isFreePage(hostOf(w)))) return keep(d, pid, city);
+              if (siteFilter === 'none') return skip('site');
+              const site = await checkSite(w);
+              if (signal.aborted) return;
+              if (siteSkip(site.status)) skip(siteSkip(site.status));
+              else await keep({ ...d, site }, pid, city);
+            });
+            // не убегаем по карте далеко вперёд, пока эти не проверены
+            if (webq.pending > 5) send({ type: 'status', message: 'Ищу сайты этих заведений в Яндексе' });
+            while (webq.pending > 5 && !signal.aborted && !full()) await sleep(300);
+          } else if (draft.contacts.website && siteFilter === 'none_or_bad') {
             if (draft.site?.status) {
               if (siteSkip(draft.site.status)) skip(siteSkip(draft.site.status));
               else await keep(draft, pid, city);
@@ -946,6 +1081,11 @@ async function runSearch(req, res, body) {
   if (pids.includes('2gis') && state.contacts === false)
     send({ type: 'notice', code: 'no-contacts', message: 'Ключ 2ГИС не отдаёт контакты. Сайт и мессенджеры можно подтянуть кнопкой «Найти контакты» или выбрать источник «Яндекс Карты».' });
 
+  if (!signal.aborted && webq.pending && !full()) {
+    send({ type: 'status', message: `Ищу сайты последних заведений в Яндексе: ${webq.pending}` });
+    while (webq.pending && !signal.aborted && !full()) await sleep(300);
+  }
+  await webFinder?.close();
   // дождаться проверок сайтов и поиска мессенджеров
   if (!signal.aborted && (sites.pending || finder.pending)) {
     send({ type: 'status', message: `Проверяю сайты и ищу мессенджеры: ${sites.pending + finder.pending}` });
@@ -1063,6 +1203,10 @@ async function enrichLead(lead) {
     }
   }
   cur = store.patchLead(lead.id, { enrichedAt: Date.now() });
+  if (needsSiteSearch(cur)) {
+    cur = await findSiteFor(lead.id);
+    if (cur.webSearch?.site && cur.webSearch.at > cur.enrichedAt) report.found.push('сайт');
+  }
   return { ...withDemoInfo(cur), enrichReport: report };
 }
 
@@ -1268,6 +1412,20 @@ async function makeAudit(id, { price = false } = {}) {
   return store.patchLead(id, { auditAt: Date.now(), auditInfo: { state: plan.site.state, title: plan.title, pages, size: buf.length, message: auditMessage(plan, pages) } });
 }
 
+// ───────── рейд по улице: листовки с кодом на демо и маршрутный лист (lib/raid.js, lib/flyers.js) ─────────
+const raid = createRaid({
+  store,
+  fonts: priceFonts,
+  link: (demo) => flyerLink(demo, store.settings().vercelToken),
+  shot: async (slug) => (await printer()).screenshotJpeg(selfUrl(`/demo/${slug}/?clean`), { width: 390, height: 780, scale: 2, mobile: true }),
+  pdf: async (html, name) => {
+    const file = path.join(DOCS_DIR(), name);
+    fs.writeFileSync(file + '.html', html);
+    fs.writeFileSync(file + '.pdf', await (await printer()).pdf(selfUrl(`/demo/_docs/${name}.html`)));
+    return `/demo/_docs/${name}.pdf`;
+  },
+});
+
 // ───────── «Демо всем»: по несколько сразу, в фоне (lib/bulk-demo.js) ─────────
 const demoSlots = createSlots(2); // общий предел для «Демо всем» и авторассылки
 const setDemoSlots = () => (demoSlots.limit = demoParallel(store.settings().demoParallel));
@@ -1302,6 +1460,10 @@ async function makeDemoNow(id, { onStep = () => {} } = {}) {
   if (!lead) throw new Error('Карточки нет в базе');
   if (lead.demo?.slug) return lead;
   const s = store.settings();
+  if (SEARCH_WEB && needsSiteSearch(lead)) {
+    onStep(`Проверяю, нет ли у «${lead.name}» своего сайта`);
+    lead = await findSiteFor(id);
+  }
   if (!lead.detailsAt && !(lead.goods || []).length && lead.source === '2gis' && s.dgisKey) {
     onStep(`Подтягиваю прайс и фото «${lead.name}»`);
     try { await enrichLead(lead); lead = store.getLead(id) || lead; } catch {}
@@ -1316,6 +1478,12 @@ async function makeDemoNow(id, { onStep = () => {} } = {}) {
 // Ответ заведения (lib/outreach.js нашёл его в переписке): уведомление в Telegram-пульт
 function onOutreachAlert(a) {
   return botEvent('guard', a).catch(() => {});
+}
+/** Готовый файл для клиента на диске: видео демо, личное видео, PDF-аудит. '' — файла нет */
+function clientFile(lead, kind) {
+  const name = { promo: 'promo.mp4', ...VIDEO_FILES }[kind];
+  const f = kind === 'audit' ? path.join(DOCS_DIR(), `audit-${lead.id}.pdf`) : lead.demo?.slug ? path.join(store.SITES_DIR, lead.demo.slug, name) : '';
+  return f && fs.existsSync(f) ? f : '';
 }
 function onLeadReply(lead, reply) {
   return botEvent('reply', { id: lead.id, name: lead.name, ...reply }).catch(() => {});
@@ -1376,7 +1544,7 @@ async function api(req, res, url) {
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
   // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
-  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert }))(req, res, url);
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -1634,6 +1802,29 @@ async function api(req, res, url) {
     return json(res, 200, { deleted: removed.length, ids: removed.map((l) => l.id), unpublished: removed.filter((l) => l.demo?.publishedUrl).length });
   }
 
+  // Рейд по улице: собрать листовки, ход сборки, отметка «отдал»
+  if (p === '/api/raid/flyers' && m === 'GET') {
+    const st = raid.view();
+    return json(res, 200, { ...st, leads: (st.result?.ids || []).map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo) });
+  }
+  if (p === '/api/raid/flyers' && m === 'POST') {
+    const b = await readBody(req);
+    const ids = [...new Set(Array.isArray(b.ids) ? b.ids.map(String) : [])].filter((id) => store.getLead(id));
+    if (!ids.length) return json(res, 400, { error: 'Не выбрано ни одного заведения' });
+    if (ids.length > RAID_MAX) return json(res, 400, { error: `За один раз не больше ${RAID_MAX} заведений` });
+    try {
+      return json(res, 200, raid.start(ids, { color: b.color !== false, per: Number(b.per) === 4 ? 4 : 2, title: String(b.title || 'Маршрут').slice(0, 120) }));
+    } catch (e) {
+      return json(res, 409, { error: e.message });
+    }
+  }
+  if (p === '/api/raid/given' && m === 'POST') {
+    const b = await readBody(req);
+    const l = store.getLead(String(b.id || ''));
+    if (!l?.flyer) return json(res, 400, { error: 'Листовка этому заведению ещё не напечатана' });
+    return json(res, 200, withDemoInfo(store.patchLead(l.id, { flyer: { ...l.flyer, given: b.on === false ? 0 : Date.now() } })));
+  }
+
   // «Демо всем»: запуск, ход, отмена
   if (p === '/api/demo/bulk' && m === 'GET') {
     // leads=a,b: свежие карточки тех, что только что готовы
@@ -1793,6 +1984,15 @@ async function api(req, res, url) {
     sc.stop = true;
     sc.queue = [];
     return json(res, 200, scStatus(Date.now()));
+  }
+
+  // Сайты, которых нет в карточке на картах: поиск в Яндексе по базе
+  if (p === '/api/sitesearch/run' && m === 'POST') return json(res, 200, { added: wsStart(), ...wsStatus(Date.now()) });
+  if (p === '/api/sitesearch/status' && m === 'GET') return json(res, 200, wsStatus(Number(url.searchParams.get('since')) || 0));
+  if (p === '/api/sitesearch/stop' && m === 'POST') {
+    ws.stop = true;
+    ws.ctl?.abort();
+    return json(res, 200, wsStatus(Date.now()));
   }
 
   // Обслуживание: какие сайты клиентов открываются (интерфейс спрашивает раз в пару минут)
@@ -2277,6 +2477,18 @@ export const ready = new Promise((resolve, reject) => {
   demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)
   demoLinks.start(); // ссылки на демо, которые просят войти в Vercel, заменить на открытые
   startUpdateLoop(); // проверка новой версии на GitHub каждую минуту
+  // карточки «без сайта», которые поиском ещё не проверены: тихо, без окон; капча останавливает до завтра
+  if (SEARCH_WEB) {
+    let last = 0;
+    const tick = () => {
+      if (ws.running || searching || isBlocked() || Date.now() - last < (ws.blocked || ws.stop ? 20 : 0.5) * 3600e3) return;
+      if (!store.settings().terms && process.env.VITRINA_NO_TERMS !== '1') return;
+      last = Date.now();
+      wsStart(true);
+    };
+    setTimeout(tick, 3 * 60e3).unref();
+    setInterval(tick, 5 * 60e3).unref();
+  }
   setTimeout(() => hold.after().catch((e) => console.error('Рассылка после обновления:', e.message)), 10000); // вернуть рассылку, которую придержало обновление
   care.start(); // сайты клиентов на обслуживании и напоминания об оплате (lib/care.js)
   startDiscord(); // статус «Играет в Storefront Tycoon» в Discord (lib/discord.js)
@@ -2290,7 +2502,7 @@ export const ready = new Promise((resolve, reject) => {
     shotSync.start();
     autostart.init().catch((e) => console.error('Автозапуск:', e.message));
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
-    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert }); // фоновая проверка мессенджеров по номеру
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile }); // фоновая проверка мессенджеров по номеру
     // боты в контактах (Telegram на «bot», ссылки ?start=) из старых карточек: убрать из мессенджеров
     try {
       for (const l of store.allLeads()) {
