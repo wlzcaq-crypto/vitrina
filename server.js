@@ -27,6 +27,8 @@ import { auditPlan, auditHtml, auditMessage } from './lib/audit.js';
 import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
 import { leadOps } from './lib/cloud/ops.js';
 import { composeDemo } from './lib/demo-compose.js';
+import { createBulkDemo, demoParallel, cleanParallel } from './lib/bulk-demo.js';
+import { createSlots } from './lib/slots.js';
 import { buildPack, packName } from './lib/leadpack.js';
 import { newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
@@ -149,6 +151,7 @@ function publicSettings() {
     tgToken: '',
     hubSecret: '',
     hubKeysHash: '',
+    demoParallelAuto: demoParallel(0),
     has: { dgisKey: !!s.dgisKey, ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, !!s[k]])), ai: hasAi(s), vercelToken: !!s.vercelToken, tgToken: !!s.tgToken, hub: !!(s.hubUrl && s.hubSecret) },
     masked: { dgisKey: mask(s.dgisKey), ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, mask(s[k])])), vercelToken: mask(s.vercelToken), tgToken: mask(s.tgToken) },
     ai: { ...(({ key, ...c }) => c)(aiConfig(s)), providers: AI_PROVIDERS.map(({ id, name, keyField, format, url, model, keyUrl, ph }) => ({ id, name, keyField, format, url, model, keyUrl, ph })) },
@@ -1095,13 +1098,17 @@ async function packLead(id) {
 
 // ───────── демо-сайт ─────────
 
+const localTexts = createSlots(1);
 async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
   if (lead.demo?.config && !regenerate) {
     // отзывы с карт появились позже самого демо: добавляем их, если пользователь список ещё не трогал
     const c = lead.demo.config;
     return { config: c.quotes || !lead.quotes?.length ? c : { ...c, quotes: lead.quotes, staff: c.staff?.length ? c.staff : lead.staff || [] }, aiError: null };
   }
-  return composeDemo(lead, store.settings(), { ai });
+  const s = store.settings();
+  // нейросеть на этом же компьютере тянет один текст за раз: несколько сразу не ускорят, а упрутся во время ожидания
+  const local = ai && hasAi(s) && /^(https?:\/\/)?(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(aiConfig(s).url || '');
+  return local ? localTexts.run(() => composeDemo(lead, s, { ai })) : composeDemo(lead, s, { ai });
 }
 
 // Сохранить демо: файлы на диск, статус «Демо», по желанию сразу на Vercel. Общий для конструктора и «Демо всем».
@@ -1117,7 +1124,7 @@ async function saveDemo(lead, config, { publish = false, publisher = publishToVe
   let publishError = '';
   if (s.vercelToken && publish) {
     try {
-      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug, wantOffer(lead, s, config))), 45000);
+      const r = await withTimeout(publisher(s.vercelToken, slug, withBeacon(renderSite(config), s.hubUrl, slug, wantOffer(lead, s, config))), 95000); // до 40 с на проверку вида (она ждёт своей очереди) и до 41 с на ссылку
       upd = store.patchLead(lead.id, { demo: { ...upd.demo, publishedUrl: r.url, publishedAt: Date.now(), project: r.project, beacon: !!s.hubUrl, ...(publisher === publishPublicDemo || r.verified ? { publicLink: publicDemoProof(r) } : upd.demo.publicLink ? { publicLink: null } : {}) } });
       await registerSite(slug, lead.name);
     } catch (e) {
@@ -1261,83 +1268,36 @@ async function makeAudit(id, { price = false } = {}) {
   return store.patchLead(id, { auditAt: Date.now(), auditInfo: { state: plan.site.state, title: plan.title, pages, size: buf.length, message: auditMessage(plan, pages) } });
 }
 
-// ───────── «Демо всем»: несколько заведений одной кнопкой, по очереди, в фоне ─────────
-const bulkDemo = { running: false, items: [], opts: {}, startedAt: 0, finishedAt: 0, cancel: false };
-const bulkView = () => ({
-  running: bulkDemo.running,
-  startedAt: bulkDemo.startedAt,
-  finishedAt: bulkDemo.finishedAt,
-  opts: bulkDemo.opts,
-  total: bulkDemo.items.length,
-  done: bulkDemo.items.filter((x) => ['ok', 'skip', 'err'].includes(x.state)).length,
-  items: bulkDemo.items.map(({ id, name, state, step, error, url }) => ({ id, name, state, step, error, url })),
-  video: videoState.id ? { id: videoState.id, mode: videoState.mode, p: Math.round(videoState.p * 100) } : null,
+// ───────── «Демо всем»: по несколько сразу, в фоне (lib/bulk-demo.js) ─────────
+const demoSlots = createSlots(2); // общий предел для «Демо всем» и авторассылки
+const setDemoSlots = () => (demoSlots.limit = demoParallel(store.settings().demoParallel));
+const bulkDemo = createBulkDemo({
+  slots: demoSlots,
+  getLead: store.getLead,
+  settings: store.settings,
+  hasAi,
+  enrich: enrichLead,
+  compose: ensureConfig,
+  save: saveDemo,
+  publishers: { plain: publishToVercel, checked: publishPublicDemo },
+  verifiedUrl: verifiedDemoUrl,
+  record: recordVideos,
+  videoBusy: () => videoBusy,
+  videoState: () => videoState,
+  videoModes: Object.keys(VIDEO_FILES),
 });
-
-async function runBulkDemo() {
-  const o = bulkDemo.opts;
-  const publisher = o.verifyPublic ? publishPublicDemo : publishToVercel;
-  const s = store.settings();
-  for (const it of bulkDemo.items) {
-    if (bulkDemo.cancel) {
-      if (it.state === 'wait') Object.assign(it, { state: 'skip', step: 'Отменено' });
-      continue;
-    }
-    let lead = store.getLead(it.id);
-    if (!lead) { Object.assign(it, { state: 'skip', step: 'Нет в базе' }); continue; }
-    try {
-      it.state = 'work';
-      const has = !!lead.demo?.slug;
-      const did = [];
-      let publicFailure = '';
-      if (!has || o.rebuild) {
-        // товары, цены и фото с карт, как при первом открытии конструктора
-        if (!lead.detailsAt && !(lead.goods || []).length && lead.source === '2gis' && s.dgisKey) {
-          it.step = 'Подтягиваю прайс и фото с карт';
-          try { await enrichLead(lead); lead = store.getLead(it.id) || lead; } catch {}
-        }
-        it.step = o.ai && hasAi(s) ? 'Нейросеть пишет тексты' : 'Собираю сайт';
-        const r = await ensureConfig(lead, { regenerate: true, ai: !!o.ai });
-        if (r.aiError) it.error = 'ИИ: ' + r.aiError;
-        it.step = o.publish && s.vercelToken ? 'Сохраняю и публикую' : 'Сохраняю';
-        const saved = await saveDemo(lead, r.config, { publish: !!o.publish, publisher });
-        lead = saved.lead;
-        if (saved.publishError) {
-          it.error = 'Vercel: ' + saved.publishError;
-          if (o.verifyPublic) publicFailure = saved.publishError;
-        }
-        did.push(has ? 'пересобрано' : 'демо готово');
-        if (o.publish && lead.demo?.publishedUrl && !saved.publishError) did.push('опубликовано');
-      } else if (o.publish && !(o.verifyPublic ? verifiedDemoUrl(lead.demo) : lead.demo.publishedUrl) && s.vercelToken && lead.demo.config) {
-        it.step = 'Публикую';
-        const saved = await saveDemo(lead, lead.demo.config, { publish: true, publisher });
-        lead = saved.lead;
-        if (saved.publishError) {
-          it.error = 'Vercel: ' + saved.publishError;
-          if (o.verifyPublic) publicFailure = saved.publishError;
-        } else did.push('опубликовано');
-      }
-      if (o.video) {
-        const modes = (o.videoModes || ['phone', 'desktop']).filter((x) => VIDEO_FILES[x]);
-        it.step = 'Записываю видео';
-        lead = await recordVideos(lead, modes);
-        did.push('видео записано');
-      }
-      it.url = (o.verifyPublic ? verifiedDemoUrl(lead.demo) : lead.demo?.publishedUrl) || (lead.demo?.slug ? `/demo/${lead.demo.slug}/` : '');
-      if (publicFailure) Object.assign(it, { state: 'err', step: 'Демо сохранено локально', error: 'Демо сохранено локально. ' + publicFailure });
-      else if (did.length) Object.assign(it, { state: 'ok', step: did.join(', ').replace(/^./, (c) => c.toUpperCase()) });
-      else Object.assign(it, { state: 'skip', step: 'Демо уже было' });
-    } catch (e) {
-      Object.assign(it, { state: 'err', step: 'Ошибка', error: e.message });
-    }
-  }
-  bulkDemo.running = false;
-  bulkDemo.finishedAt = Date.now();
-}
 
 // Демо для авторассылки (lib/outreach.js): как «Демо всем» — прайс и фото с карт, автоподбор стиля под заведение,
 // тексты нейросети, публикация на Vercel (если есть ключ), чтобы в сообщении была живая ссылка.
-async function makeDemoFor(id, { onStep = () => {} } = {}) {
+const makingDemo = new Map(); // одно заведение дважды не собираем: рассылка готовит демо заранее
+function makeDemoFor(id, opts) {
+  if (!makingDemo.has(id)) {
+    setDemoSlots();
+    makingDemo.set(id, demoSlots.run(() => makeDemoNow(id, opts)).finally(() => makingDemo.delete(id)));
+  }
+  return makingDemo.get(id);
+}
+async function makeDemoNow(id, { onStep = () => {} } = {}) {
   let lead = store.getLead(id);
   if (!lead) throw new Error('Карточки нет в базе');
   if (lead.demo?.slug) return lead;
@@ -1464,6 +1424,7 @@ async function api(req, res, url) {
     if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
     if ('demoExpireDays' in patch) patch.demoExpireDays = Math.min(60, Math.max(1, Math.round(Number(patch.demoExpireDays)) || 3));
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
+    if ('demoParallel' in patch) patch.demoParallel = cleanParallel(patch.demoParallel);
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
     if ('cloudKeys' in patch) patch.cloudKeys = patch.cloudKeys !== false;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
@@ -1677,24 +1638,26 @@ async function api(req, res, url) {
   if (p === '/api/demo/bulk' && m === 'GET') {
     // leads=a,b: свежие карточки тех, что только что готовы
     const want = (url.searchParams.get('leads') || '').split(',').filter(Boolean).slice(0, 50);
-    return json(res, 200, { ...bulkView(), leads: want.map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo) });
+    return json(res, 200, { ...bulkDemo.view(), leads: want.map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo) });
   }
   if (p === '/api/demo/bulk' && m === 'DELETE') {
-    bulkDemo.cancel = true;
-    return json(res, 200, bulkView());
+    bulkDemo.stop();
+    return json(res, 200, bulkDemo.view());
   }
+  // уже собираются: новые встают в ту же очередь
   if (p === '/api/demo/bulk' && m === 'POST') {
     const b = await readBody(req);
-    if (bulkDemo.running) return json(res, 409, { error: 'Демо уже собираются, дождитесь конца', ...bulkView() });
-    const ids = [...new Set(Array.isArray(b.ids) ? b.ids.map(String) : [])].filter((id) => store.getLead(id)).slice(0, 200);
-    if (!ids.length) return json(res, 400, { error: 'Не выбрано ни одного заведения' });
-    Object.assign(bulkDemo, {
-      running: true, cancel: false, startedAt: Date.now(), finishedAt: 0,
-      opts: { ai: b.ai !== false, publish: !!b.publish, verifyPublic: !!b.publish && url.searchParams.get('verifyPublic') === '1', video: !!b.video, rebuild: !!b.rebuild, videoModes: Array.isArray(b.videoModes) ? b.videoModes : ['phone', 'desktop'] },
-      items: ids.map((id) => ({ id, name: store.getLead(id).name, state: 'wait', step: 'В очереди', error: '', url: '' })),
-    });
-    runBulkDemo().catch((e) => { bulkDemo.running = false; console.error('bulk demo', e); });
-    return json(res, 200, bulkView());
+    const leads = [...new Set(Array.isArray(b.ids) ? b.ids.map(String) : [])].map((id) => store.getLead(id)).filter(Boolean).slice(0, 200);
+    if (!leads.length) return json(res, 400, { error: 'Не выбрано ни одного заведения' });
+    if ('parallel' in b) store.updateSettings({ demoParallel: cleanParallel(b.parallel) });
+    setDemoSlots();
+    const opts = { ai: b.ai !== false, publish: !!b.publish, verifyPublic: !!b.publish && url.searchParams.get('verifyPublic') === '1', video: !!b.video, rebuild: !!b.rebuild, videoModes: Array.isArray(b.videoModes) ? b.videoModes : Object.keys(VIDEO_FILES) };
+    try {
+      const added = bulkDemo.add(leads.map(({ id, name }) => ({ id, name })), opts);
+      return json(res, 200, { added, ...bulkDemo.view() });
+    } catch (e) {
+      return json(res, 409, { error: e.message, ...bulkDemo.view() });
+    }
   }
 
   if (p === '/api/leads/bulk-status' && m === 'POST') {
