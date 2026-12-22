@@ -1,0 +1,67 @@
+# Обновление со старых версий на настоящей Windows: ставим старую Витрину установщиком из релиза,
+# обновляем её теми же запросами, что шлют кнопки программы и бот, и смотрим, что открылась новая, а данные целы.
+name: Проверка обновления
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/update-check.yml'
+      - 'lib/updater.js'
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: С версии ${{ matrix.from }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ['0.3.5', '0.4.5', '0.4.9', '0.5.1', '0.5.2']
+    steps:
+      - name: Поставить старую и обновить
+        shell: pwsh
+        env:
+          FROM: ${{ matrix.from }}
+          REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Find-App {
+            foreach ($port in 4173..4185) {
+              try { $r = Invoke-RestMethod "http://127.0.0.1:$port/api/update" -TimeoutSec 3; if ($r.current) { return @{ base = "http://127.0.0.1:$port"; v = $r.current; can = $r.canInstall } } } catch {}
+            }
+          }
+          function Wait-App([scriptblock]$ok, [int]$sec) {
+            $until = (Get-Date).AddSeconds($sec)
+            while ((Get-Date) -lt $until) { $a = Find-App; if ($a -and (& $ok $a)) { return $a }; Start-Sleep 2 }
+          }
+          $setup = Join-Path $env:RUNNER_TEMP 'old.exe'
+          Invoke-WebRequest "https://github.com/$env:REPO/releases/download/v$env:FROM/Vitrina-Setup.exe" -OutFile $setup
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $dir = (Get-ItemProperty 'HKCU:\Software\Vitrina\Vitrina' -ErrorAction SilentlyContinue).'(default)'
+          if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Vitrina' }
+          Start-Process (Join-Path $dir 'Vitrina.exe')
+          $a = Wait-App { param($x) $x.v -eq $env:FROM } 120
+          if (-not $a) { throw 'Старая версия не открылась' }
+          "Открылась $($a.v), сама ставит обновления: $($a.can)"
+          $mark = "Проверка-$env:FROM"
+          $null = Invoke-RestMethod "$($a.base)/api/settings" -Method Put -ContentType 'application/json; charset=utf-8' -Body (@{ senderName = $mark } | ConvertTo-Json)
+
+          $s = Invoke-RestMethod "$($a.base)/api/update/check" -Method Post -ContentType 'application/json' -Body '{}'
+          if (-not $s.available) { throw "Новую версию не увидела: $($s.error)" }
+          $to = $s.latest.version
+          "Видит $to"
+          $s = Invoke-RestMethod "$($a.base)/api/update/download" -Method Post -ContentType 'application/json' -Body '{}'
+          for ($i = 0; $i -lt 150 -and $s.download.state -eq 'loading'; $i++) { Start-Sleep 2; $s = Invoke-RestMethod "$($a.base)/api/update" }
+          if ($s.download.state -ne 'done') { throw "Не скачалось: $($s.download.error)" }
+          $null = Invoke-RestMethod "$($a.base)/api/update/install" -Method Post -ContentType 'application/json' -Body '{}'
+
+          $n = Wait-App { param($x) $x.v -eq $to } 240
+          Get-Content (Join-Path $dir 'data\updates\install.log') -Encoding utf8 -ErrorAction SilentlyContinue
+          if (-not $n) { throw "Версия $to не открылась после установки" }
+          $kept = (Invoke-RestMethod "$($n.base)/api/state").settings.senderName
+          if ($kept -ne $mark) { throw "Настройки не сохранились: '$kept'" }
+          "Готово: $env:FROM -> $($n.v), данные на месте"
