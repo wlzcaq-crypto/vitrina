@@ -39,6 +39,22 @@ test('отметка: сведения, одно уведомление, без 
   assert.equal((await ping(h, 'плохой', '1.1.1.1')).code, 400);
 });
 
+test('скачивания: сумма по системам, раз в час, без ответа GitHub список работает', async () => {
+  const h = await rig();
+  const files = (o) => Object.entries(o).map(([name, download_count]) => ({ name, download_count }));
+  assert.doesNotMatch((await act(h, 'us:0')).text, /Скачали/);
+  h.gh.releases = [
+    { tag_name: 'v0.6.0', draft: true, assets: files({ 'Vitrina-Setup.exe': 99 }) },
+    { tag_name: 'v0.5.5', assets: files({ 'Vitrina-Setup.exe': 6, 'Vitrina-Setup-0.5.5.exe': 2, 'Vitrina-mac-x64.dmg': 1, 'Vitrina-linux-amd64.deb': 1, 'Vitrina-linux-x86_64.AppImage': 3 }) },
+    { tag_name: 'v0.5.4', assets: files({ 'Vitrina-Setup.exe': 10 }) },
+  ];
+  const { text } = await act(h, 'us:0');
+  assert.match(text, /Скачали 0\.5\.5: Windows 8, Mac 1, Linux 4\nЗа всё время: Windows 18, Mac 1, Linux 4/);
+  const n = h.gh.asked;
+  await act(h, 'us:0');
+  assert.equal(h.gh.asked, n);
+});
+
 test('закрыть и вернуть: только компьютер', async () => {
   const h = await rig();
   await ping(h, BOB, '1.1.1.1'); await ping(h, EVE, '1.1.1.1');

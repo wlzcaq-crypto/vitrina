@@ -1,6 +1,7 @@
 // Блок настроек «Пульт в Telegram»: токен бота, привязка телефона, уведомления.
 // Сам бот живёт на сервере (lib/tgbot.js) и работает, пока программа открыта.
 import { $, esc, icon, api, toast } from './util.js';
+import { rareBlock } from './rare.js';
 
 let box = null;
 
@@ -52,9 +53,8 @@ ${step(!!st.owner && st.running, 3, 'Готово', '<small class="muted">Нап
 <label class="tog"><input type="checkbox" id="bot-enabled" ${st.enabled ? 'checked' : ''}><span class="sw"></span>Включить пульт</label>
 ${st.mode==='vercel' ? `<p class="hint">${st.offlineDrafts ? 'Тексты и ответы доступны из синхронизированной копии. Чтобы оставить свой вариант, нажмите «В мои черновики бота» в карточке.' : 'Для офлайн-черновиков один раз обновите сборщик в блоке «Заявки и уведомления» ниже: «Проверить» пересобирает ваш сборщик на Vercel. Затем перезапустите бота. До обновления работает прежний режим.'}</p>` : ''}
 ${has.hub ? `<label class="tog"><input type="checkbox" id="bot-vercel" ${st.vercel ? 'checked' : ''}><span class="sw"></span>Бот на Vercel: отвечает и с выключенным компьютером${st.mode === 'vercel' ? ' <small class="muted">· работает</small>' : st.vercel && st.running ? ' <small class="muted">· сборщику нужна база (Storage → Upstash), потом «Проверить» в «Заявках и уведомлениях»</small>' : ''}</label>` : ''}
-<h3 class="small muted" style="margin:14px 0 6px">Что присылать</h3>
-${NOTES.map(([k, t]) => `<label class="tog"><input type="checkbox" data-note="${k}" ${st.notify[k] !== false ? 'checked' : ''}><span class="sw"></span>${t}${k === 'digest' ? ` в <select class="sel" id="bot-hour" style="width:auto;height:28px;display:inline-flex;margin-left:4px">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === st.digestHour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>` : ''}</label>`).join('')}
-<p class="hint">Если сборщик заявок в Vercel уже шлёт открытия демо и заявки, бот их не дублирует. Всё это можно поменять и в самом боте: ⚙️ Настройки → 🔔 Уведомления.</p>`;
+${rareBlock('bot', 'что присылать в Telegram и во сколько сводка', `${NOTES.map(([k, t]) => `<label class="tog"><input type="checkbox" data-note="${k}" ${st.notify[k] !== false ? 'checked' : ''}><span class="sw"></span>${t}${k === 'digest' ? ` в <select class="sel" id="bot-hour" style="width:auto;height:28px;display:inline-flex;margin-left:4px">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === st.digestHour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>` : ''}</label>`).join('')}
+<p class="hint">Если сборщик заявок в Vercel уже шлёт открытия демо и заявки, бот их не дублирует. Всё это можно поменять и в самом боте: ⚙️ Настройки → 🔔 Уведомления.</p>`)}`;
 }
 
 async function refresh(st) {

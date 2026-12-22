@@ -37,6 +37,8 @@ const SORT_FN = {
 // закреплённые всегда сверху (последний закреплённый выше), дальше выбранная сортировка
 const byPin = (fn) => (a, b) => (b.pinned || 0) - (a.pinned || 0) || fn(a, b);
 const MODE_META = { board: ['board', 'Доска'], cards: ['grid', 'Карточки'], table: ['table', 'Таблица'], map: ['map', 'Карта'] };
+// Сколько карточек рисовать сразу. Остальные дорисовываются, когда до конца списка остаётся около двух экранов.
+const PAGE = { board: 20, cards: 24, table: 40 };
 const filtersByView = {};
 const n = (x, a, b, c) => `${x} ${plural(x, a, b, c)}`;
 
@@ -54,6 +56,8 @@ export function createLeadsView(opts) {
     return m === 'table' && narrow() ? 'cards' : m; // на телефоне таблица не помещается
   };
   let fbOpen = false;
+  const limits = new Map(); // контейнер списка -> сколько карточек в нём нарисовано
+  let lists = []; // [{ box, scroller, items, opts }]: что показано сейчас и сколько всего
   const sortKey = () => state.prefs[opts.sortKey] || 'potential';
 
   function filtered(ignorePres = false) {
@@ -80,6 +84,10 @@ export function createLeadsView(opts) {
     state.selection = () => (root?.isConnected ? [...sel] : []); // для чата-помощника
     root.classList.add('lv');
     root.innerHTML = `<div class="fbar" data-fbar></div><div class="lv-body" data-body></div><div class="selbar" data-selbar hidden></div>`;
+    root.addEventListener('scroll', (e) => {
+      const l = lists.find((x) => x.scroller === e.target);
+      if (l) grow(l);
+    }, { passive: true, capture: true });
     root.addEventListener('click', onClick);
     root.addEventListener('change', onChange);
     root.addEventListener('input', debounce((e) => {
@@ -146,8 +154,27 @@ ${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Ви�
     raf = requestAnimationFrame(() => render(false));
   }
 
+  // ── список по частям ──
+  function show(box, scroller, items, o) {
+    const l = { box, scroller, items, o };
+    lists.push(l);
+    syncList(box, items.slice(0, limits.get(box) || PAGE[mode()]), o);
+  }
+  function grow(l) {
+    const { box, scroller, items, o } = l;
+    let shown = limits.get(box) || PAGE[mode()];
+    while (shown < items.length && scroller.isConnected && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < scroller.clientHeight * 2) {
+      shown += PAGE[mode()];
+      limits.set(box, shown);
+      syncList(box, items.slice(0, shown), { ...o, animate: false, motion: false });
+      if (sel.size) paintPicks();
+    }
+  }
+
   function render(reset) {
     if (!root?.isConnected) return;
+    if (reset) limits.clear();
+    lists = [];
     const m = mode();
     vis = filtered().sort(byPin(SORT_FN[sortKey()] || SORT_FN.potential));
     // Bulk actions apply only to the current visible result, also after a filter or live data change.
@@ -192,10 +219,10 @@ ${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Ви�
         const items = vis.filter((l) => l.status === col.dataset.status);
         setNum(col.querySelector('[data-n]'), items.length);
         col.classList.toggle('is-empty', !items.length);
-        syncList(col.querySelector('[data-col]'), items, { key: (l) => l.id, sig: leadSig, render: (l, o) => miniCard(l, o), animate });
+        show(col.querySelector('[data-col]'), col.querySelector('[data-col]'), items, { key: (l) => l.id, sig: leadSig, render: (l, o) => miniCard(l, o), animate });
       }
     } else {
-      syncList($('[data-list]', body), vis, {
+      show($('[data-list]', body), $('.scroll', body), vis, {
         key: (l) => l.id,
         sig: leadSig,
         tag: m === 'cards' ? 'div' : 'tbody',
@@ -205,16 +232,21 @@ ${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Ви�
     }
     firstPaint = false;
     animateNext = false;
+    lists.forEach(grow); // большой экран или прокрученный список: одной порции может не хватить
     paintSel();
   }
 
   // ── выделение ──
-  function paintSel() {
+  function paintPicks() {
     for (const b of $$('[data-act=pick]', root)) {
       const on = sel.has(b.dataset.id);
+      if (b.getAttribute('aria-checked') === String(on)) continue;
       b.setAttribute('aria-checked', on);
       b.closest('.lead,tr')?.classList.toggle('picked', on);
     }
+  }
+  function paintSel() {
+    paintPicks();
     const allOn = vis.length > 0 && vis.every((l) => sel.has(l.id));
     const head = $('[data-act=sel-all-t]', root);
     if (head) head.setAttribute('aria-checked', allOn ? 'true' : sel.size ? 'mixed' : 'false');
@@ -433,6 +465,7 @@ ${demo ? `<button role="menuitem" data-act="m-demo">Удалить демо-да
     };
     const clearDrag = () => {
       drag?.card.classList.remove('drag');
+      document.body.classList.remove('board-drag');
       drag = null;
       stopEdge();
       clearOver();
@@ -495,6 +528,7 @@ ${demo ? `<button role="menuitem" data-act="m-demo">Удалить демо-да
       e.dataTransfer.setData(cardType, id);
       drag = { card, id };
       card.classList.add('drag');
+      document.body.classList.add('board-drag');
     });
     view.addEventListener('dragend', clearDrag);
     view.addEventListener('dragleave', (e) => {
