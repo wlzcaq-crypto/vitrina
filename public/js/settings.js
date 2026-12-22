@@ -7,6 +7,7 @@ import { expireCardHtml, mountExpireCard } from './demo-expire.js';
 import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
 import { voiceCardHtml, mountVoiceCard } from './voicepack.js';
 import { payCardHtml, mountPayCard } from './pay-settings.js';
+import { scoutCardHtml, mountScoutCard } from './scout.js';
 import { termsCard, openTerms, openPrivacy, revokeData } from './terms.js';
 import { accessCard, mountAccess } from './access-key.js';
 import { rareBlock, rareFound } from './rare.js';
@@ -20,7 +21,7 @@ const needDgis = (s) => s.provider === '2gis'; // выбран источник 
 const SECTIONS = [
   { id: 'me', name: 'Вы и реквизиты', icon: 'user', hint: 'Имя, контакт, цены, данные для договора, куда вам платить', cards: (s) => [meCard(s), bizCard(s), payCardHtml()], mount: [mountPayCard] },
   { id: 'price', name: 'Прайс', icon: 'wallet', hint: 'Картинка с ценами и PDF для клиента', cards: () => [pricelistCardHtml()], mount: [mountPricelistCard] },
-  { id: 'search', name: 'Поиск заведений', icon: 'search', hint: 'Откуда брать заведения и кого не показывать', cards: (s) => [sourceCard(s), ...(needDgis(s) ? [dgisCard(s)] : []), blacklistCard(s)], rare: (s) => (needDgis(s) ? ['браузер для отчётов', browserCard(s)] : ['ключ 2ГИС API, браузер для отчётов', dgisCard(s), browserCard(s)]), mount: [loadBlacklist] },
+  { id: 'search', name: 'Поиск заведений', icon: 'search', hint: 'Откуда брать заведения и кого не показывать', cards: (s) => [sourceCard(s), scoutCardHtml(), ...(needDgis(s) ? [dgisCard(s)] : []), blacklistCard(s)], rare: (s) => (needDgis(s) ? ['браузер для отчётов', browserCard(s)] : ['ключ 2ГИС API, браузер для отчётов', dgisCard(s), browserCard(s)]), mount: [loadBlacklist, mountScoutCard] },
   { id: 'messages', name: 'Сообщения', icon: 'pen', hint: 'Как писать и когда напоминать о себе', cards: (s) => [writingCard(s), followupCard(s)] },
   { id: 'outreach', name: 'Мессенджеры и рассылка', icon: 'send', hint: 'Вход в мессенджеры, лимиты, паузы, ответы', cards: () => [outreachCardHtml()], mount: [mountOutreachCard] },
   { id: 'sites', name: 'Демо-сайты', icon: 'globe', hint: 'Публикация демо в интернете и автоудаление', cards: (s) => [publishCard(s), expireCardHtml(s)], mount: [mountExpireCard] },

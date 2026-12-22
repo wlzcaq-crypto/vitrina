@@ -35,6 +35,7 @@ import { createSlots } from './lib/slots.js';
 import { buildPack, packName } from './lib/leadpack.js';
 import { newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
+import { createScout, cleanScout } from './lib/scout.js';
 import { DEFAULT_PRICELIST, cleanPricelist, pricelistOf, fontCss, cardHtml as priceCardHtml0, pdfHtml as pricePdfHtml0 } from './lib/pricelist.js';
 // шрифт прайса прямо в странице: /demo/ отдаётся в песочнице, и внешний шрифт там не грузится
 const priceFonts = () => fontCss((f) => { try { return readEmbedded('public/vendor/fonts/' + f) || fs.readFileSync(path.join(APP_DIR, 'public', 'vendor', 'fonts', f)); } catch { return null; } });
@@ -51,7 +52,7 @@ import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './l
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createSiteFinder, needsSiteSearch, sitePatch, isFreePage } from './lib/findsite.js';
-import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending } from './lib/outreach.js';
+import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending, sendingNow } from './lib/outreach.js';
 import { check as checkUpdate, updateApi, startUpdateLoop, REPO as UPDATE_REPO, install as installUpdate, status as updStatus } from './lib/updater.js';
 import { accessInfo, check as checkAccess, forget as forgetInstall, isBlocked, setKey, startUsage } from './lib/usage.js';
 import { updateHold } from './lib/update-hold.js';
@@ -672,8 +673,34 @@ const demoExpire = createExpire({
   busy: (l) => isBlocked() || holdsDemo(l), // доступ закрыт: ничего у человека не удаляем
 });
 
+// Наблюдение за картами: новые заведения и свежие жалобы (lib/scout.js)
+const scout = createScout({
+  store,
+  search: async function* (o) {
+    const p = await loadProvider('2gis-web');
+    if (p.error) throw new Error(p.error);
+    yield* p.mod.search(o);
+  },
+  reviews: async (l, o) => {
+    const p = await loadProvider(l.source === 'yandex' ? 'yandex' : '2gis-web');
+    if (p.error) throw new Error(p.error);
+    return p.mod.recentReviews(l, o);
+  },
+  busy: () => searching > 0 || sc.running || ws.running || bulkDemo.running || videoBusy || sendingNow(),
+  allowed: () => process.env.VITRINA_OFFLINE !== '1' && !isBlocked() && (!!store.settings().terms || process.env.VITRINA_NO_TERMS === '1'),
+  hasSite: async (id) => !!sanitizeContacts((await findSiteFor(id))?.contacts || {}).website,
+  onAdded: (id) => { try { autoQueue([id]); } catch {} },
+  notify: (what, leads) => botEvent('scout', { what, leads, text: what === 'bad' ? templateMessage(msgInfo(leads[0]), store.settings(), 'mix', leads[0].demo?.publishedUrl || '') : '' }).catch(() => false),
+  closeIdle: async () => { if (!searching && !ws.running && !sc.running) await (await import('./lib/browser/cdp.js')).closeIfIdle(); },
+});
+
 // Старые ссылки на демо, которые просят войти в Vercel, меняем на открытые (lib/demo-links.js)
 const demoLinks = createDemoLinks({ store });
+
+const scoutView = (url) => {
+  const v = scout.view(Number(url.searchParams.get('since')) || 0);
+  return { ...v, suggest: scout.suggest(), leads: [...new Set(v.finds.map((x) => x.id))].map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo) };
+};
 
 function statusPatch(lead, status, at = Date.now()) {
   const patch = status === lead.status ? {} : { status, statusAt: at };
@@ -1172,7 +1199,7 @@ function readyMessage(lead, requestedVariant = '') {
   const due = !!dueAt && (lead.touches || []).length > 0;
   // A genuinely due follow-up remains a follow-up; an explicit choice affects fresh drafts only.
   const variant = due ? 'followup' : requestedVariant ? normVariant(requestedVariant) : lead.lastVariant && lead.lastVariant !== 'followup' ? normVariant(lead.lastVariant) : 'demo';
-  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}|${s.shortMsg ? 's' : ''}|${lead.contacts?.website || ''}|${lead.site?.status || ''}|${lead.booking?.url || lead.booking?.via || ''}`; // нашёлся сайт или запись: старый текст уже неправда
+  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}|${s.shortMsg ? 's' : ''}|${lead.contacts?.website || ''}|${lead.site?.status || ''}|${lead.booking?.url || lead.booking?.via || ''}|${lead.badReview?.id || ''}`; // нашёлся сайт или запись: старый текст уже неправда
   const hit = readyCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
   const p = (async () => {
@@ -1648,7 +1675,7 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgKeys', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgKeys', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms', 'scout']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     if (patch.ghToken) patch.ghToken = String(patch.ghToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
@@ -2079,6 +2106,24 @@ async function api(req, res, url) {
     ws.stop = true;
     ws.ctl?.abort();
     return json(res, 200, wsStatus(Date.now()));
+  }
+
+  // Наблюдение за картами: настройки, находки, «Проверить сейчас»
+  if (p === '/api/scout' && m === 'GET') return json(res, 200, scoutView(url));
+  if (p === '/api/scout' && m === 'POST') {
+    const was = store.settings().scout, next = cleanScout(await readBody(req), was);
+    if (next.on && next.fresh && !next.bad && !(next.cities.length && next.queries.length)) return json(res, 400, { error: 'Выберите город и рубрики' });
+    store.updateSettings({ scout: next });
+    if (was?.on && !next.on) scout.halt();
+    return json(res, 200, scoutView(url));
+  }
+  if (p === '/api/scout/run' && m === 'POST') {
+    const r = scout.runNow();
+    return r.error ? json(res, 409, r) : json(res, 200, scoutView(url));
+  }
+  if (p === '/api/scout/stop' && m === 'POST') {
+    scout.halt();
+    return json(res, 200, scoutView(url));
   }
 
   // Обслуживание: какие сайты клиентов открываются (интерфейс спрашивает раз в пару минут)
@@ -2576,6 +2621,7 @@ export const ready = new Promise((resolve, reject) => {
     setInterval(tick, 5 * 60e3).unref();
   }
   setTimeout(() => hold.after().catch((e) => console.error('Рассылка после обновления:', e.message)), 10000); // вернуть рассылку, которую придержало обновление
+  scout.start(); // новые заведения и свежие жалобы на картах (lib/scout.js)
   care.start(); // сайты клиентов на обслуживании и напоминания об оплате (lib/care.js)
   startDiscord(); // статус «Играет в Storefront Tycoon» в Discord (lib/discord.js)
   server.listen(PORT, '127.0.0.1', () => {

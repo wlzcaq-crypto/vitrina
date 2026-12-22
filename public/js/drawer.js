@@ -28,6 +28,8 @@ export async function openBuilder(leadId) {
   }
 }
 import { confirmModal } from './modals.js';
+import { occasionOf } from './scout-rules.js';
+import { occasionLine } from './scout.js';
 import { flyerOut } from './raid-rules.js';
 
 let tabAnim = false;
@@ -57,6 +59,8 @@ export function openDrawer(leadId, t = 'overview', trigger = document.activeElem
   if (t === 'msg' && l0?.followupAt && l0.followupAt <= Date.now()) variant = 'followup';
   else if (variant === 'followup' && !(l0?.touches || []).length) variant = 'demo';
   else if (variant !== 'followup') variant = normVariant(variant);
+  // повод с карт (свежая жалоба, недавно открылись): сразу сообщение, которое начинается с него
+  if (variant !== 'followup' && occasionOf(l0)) variant = 'mix';
   const root = $('#drawer-root');
   if (!root.firstElementChild) {
     root.innerHTML = '<div class="scrim" id="dr-scrim"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true" tabindex="-1" aria-label="Карточка заведения"></aside>';
@@ -309,7 +313,7 @@ ${l.branchCount > 1 ? `<dt>Филиалов</dt><dd class="mono">${l.branchCount
 ${l.description ? `<dt>Описание</dt><dd>${esc(l.description)}</dd>` : ''}
 ${(l.features || []).length ? `<dt>Особенности</dt><dd>${esc(l.features.join(', '))}</dd>` : ''}
 <dt>Источник</dt><dd>${SRC[l.source] || esc(l.source)}</dd></dl></div>
-<div class="sect"><h3>Доводы для сообщения</h3>${insightsBlock(l)}</div>
+<div class="sect"><h3>Доводы для сообщения</h3>${occasionLine(l)}${insightsBlock(l)}</div>
 <div class="sect"><h3>Демо-сайт</h3>${demoBlock(l)}</div>
 <div class="sect"><h3>Заметки</h3><textarea class="txt" id="dr-notes" placeholder="О чём договорились, когда написать снова">${esc(l.notes || '')}</textarea></div>`;
 }
