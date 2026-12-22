@@ -1421,6 +1421,7 @@ async function api(req, res, url) {
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
+    if ('salesGoal' in patch) patch.salesGoal = Math.min(50, Math.max(0, Math.round(Number(patch.salesGoal)) || 0));
     if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
     if ('demoExpireDays' in patch) patch.demoExpireDays = Math.min(60, Math.max(1, Math.round(Number(patch.demoExpireDays)) || 3));
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
