@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDemoLinks, findLink, needsLink } from '../lib/demo-links.js';
+import { createDemoLinks, findLink, needsLink, needsOpen } from '../lib/demo-links.js';
 import { publishToVercel } from '../lib/publish-public.js';
 import { publicDemoProof, verifiedDemoUrl } from '../lib/public-demo-record.js';
 
@@ -10,16 +10,17 @@ const page = (body = '<html><head></head></html>') => new Response(body, { heade
 const login = () => new Response(null, { status: 302, headers: { location: 'https://vercel.com/sso-api?url=x' } });
 
 // Vercel: адрес с ником первый в списке и просит войти, короткий открыт
-function vercel({ short = page, aliases = [host(NICK), host(SHORT)], team = '' } = {}) {
+function vercel({ short = page, aliases = [host(NICK), host(SHORT)], team = '', sso = null, name = 'vitrina-' + SLUG, patch = 200 } = {}) {
   const calls = []; let html = '';
   const dep = { id: 'dpl_A1', projectId: 'prj_A1', url: `vitrina-${SLUG}-x1.vercel.app`, target: 'production', readyState: 'READY', aliasAssigned: true, alias: aliases };
   const fetcher = async (input, opt = {}) => {
     const u = new URL(input); calls.push(`${opt.method || 'GET'} ${u.hostname}${u.pathname}`);
     if (u.hostname === host(NICK)) return login();
+    if (opt.method === 'PATCH') { assert.deepEqual(JSON.parse(opt.body), { ssoProtection: null }); if (team) assert.equal(u.searchParams.get('teamId'), team); if (patch === 200) sso = null; return new Response('{}', { status: patch }); }
     if (u.hostname === host(SHORT)) { assert.ok(!opt.headers.authorization); return short(html || undefined); }
     if (opt.method === 'POST') { html = JSON.parse(opt.body).files[0].data; return Response.json(dep); }
     if (u.pathname === '/v2/user') return Response.json({ user: { defaultTeamId: team || null } });
-    if (u.pathname.startsWith('/v9/projects/')) return team && u.searchParams.get('teamId') !== team ? new Response('{}', { status: 404 }) : Response.json({ id: 'prj_A1', targets: { production: { id: 'dpl_A1', alias: aliases } } });
+    if (u.pathname.startsWith('/v9/projects/')) return team && u.searchParams.get('teamId') !== team ? new Response('{}', { status: 404 }) : Response.json({ id: 'prj_A1', name, ssoProtection: sso, targets: { production: { id: 'dpl_A1', alias: aliases } } });
     return Response.json(dep);
   };
   return { fetcher, calls };
@@ -43,7 +44,7 @@ test('короткий адрес подтверждён Vercel, но отсюд
 test('если и короткий адрес просит войти, ссылка не выдаётся', async () => {
   const v = vercel({ short: login });
   await assert.rejects(publishToVercel('t', SLUG, '<html><head></head></html>', { fetcher: v.fetcher, pollMs: 1, timeoutMs: 60 }), /вход/);
-  assert.equal(await findLink('t', { slug: SLUG }, { fetcher: v.fetcher }), null);
+  assert.equal((await findLink('t', { slug: SLUG }, { fetcher: v.fetcher })).url, '');
 });
 test('сохранённая ссылка с ником меняется вместе с текстами, даты карточки прежние, на Vercel ничего не меняется', async () => {
   const v = vercel({ team: 'team_1' });
@@ -70,4 +71,25 @@ test('неудача повторяется не сразу и ссылку не
 test('демо сняли, пока шла проверка: ссылка не возвращается', async () => {
   const f = base({}, {}, async () => { f.lead.demo.publishedUrl = ''; return { url: SHORT, id: 'dpl_A1', verified: true }; });
   await f.links.run(); assert.equal(f.lead.demo.publishedUrl, '');
+});
+
+const SSO = { deploymentType: 'all_except_custom_domains' };
+const patches = (v) => v.calls.filter((c) => c.startsWith('PATCH ')).length;
+test('с проекта демо снимается вход Vercel: старые сообщения открываются; второй раз не трогаем', async () => {
+  for (const demo of [{}, { publishedUrl: SHORT, publicLink: publicDemoProof({ url: SHORT, id: 'dpl_A1' }) }]) {
+    const v = vercel({ sso: SSO, team: 'team_1' }), { lead, links } = base(demo, {}, via(v));
+    await links.run(); await links.run();
+    assert.equal(patches(v), 1); assert.equal(needsOpen(lead), false); assert.equal(verifiedDemoUrl(lead.demo), SHORT);
+    lead.demo.project = 'prj_NEW'; assert.equal(needsOpen(lead), true); // демо вернули: проект новый
+  }
+});
+test('чужой проект не меняем', async () => {
+  const v = vercel({ sso: SSO, name: 'vitrina-hub' }), { lead, links } = base({}, {}, via(v));
+  await links.run(); assert.equal(patches(v), 0); assert.equal(needsOpen(lead), true);
+});
+test('Vercel не дал снять вход: ссылка всё равно исправлена, снять пробуем позже', async () => {
+  const v = vercel({ sso: SSO, patch: 403 }), { lead, links, pass } = base({}, {}, via(v));
+  await links.run(); await links.run();
+  assert.equal(lead.demo.publishedUrl, SHORT); assert.equal(patches(v), 1);
+  pass(11 * 60e3); await links.run(); assert.equal(patches(v), 2);
 });
