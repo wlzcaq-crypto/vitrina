@@ -14,6 +14,8 @@ for (let i = 0; i < N; i++) leads['t' + i] = {
   ...(i % 3 ? {} : { touches: [{ at: 1000, ch: 'tg' }], reply: { at: 2000, ch: 'tg', text: 'Здравствуйте', kind: 'other', v: 3 }, chat: { ch: 'tg', at: 2000, items: [{ side: 'out', text: 'Добрый день' }, { side: 'in', text: 'Здравствуйте' }] } }),
 };
 fs.writeFileSync(DB, JSON.stringify({ leads, settings: { vercelToken: 'secret-fixture', senderName: 'Тест', autoPublish: false, tgBot: false, discordRpc: false, outreach: { watch: false, autoCheck: false, repliesFixedV: 3 } } }));
+const CHAT = path.join(data, 'chats', 't0.json'), talk = { id: 't0', chats: { tg: { items: [{ side: 'in', text: 'вся переписка' }] } } };
+fs.mkdirSync(path.dirname(CHAT)); fs.writeFileSync(CHAT, JSON.stringify(talk));
 const s = net.createServer(); await new Promise((r) => s.listen(0, '127.0.0.1', r)); const port = s.address().port; await new Promise((r) => s.close(r));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let app;
@@ -39,6 +41,7 @@ try {
   const ids = Object.keys(leads).slice(0, 600);
   assert.equal((await call('/api/leads/bulk-delete', { ids })).status, 200);
   assert.equal(Object.keys(await all()).length, 300);
+  fs.rmSync(CHAT, { force: true });
   assert.equal((await call('/api/backups/preview', { name: daily })).body.returned, 600);
   assert.equal(Object.keys(await all()).length, 300, 'счёт базу не меняет');
 
@@ -62,6 +65,7 @@ try {
   }
   let now = await all();
   assert.equal(Object.keys(now).length, N); assert.equal(now.t0.chat.items.length, 2);
+  assert.deepEqual(JSON.parse(fs.readFileSync(CHAT, 'utf8')), talk);
   assert.equal(JSON.parse(fs.readFileSync(DB, 'utf8')).settings.vercelToken, 'secret-fixture');
   console.log('PASS удалённые 600 карточек вернулись с перепиской');
 
@@ -89,7 +93,7 @@ try {
   await start();
   b = (await call('/api/backups')).body.items; assert.ok(b.length && b.every((x) => x.out));
   assert.equal((await call('/api/restore?name=' + daily, {})).status, 200);
-  assert.equal(Object.keys(await all()).length, N);
+  assert.equal(Object.keys(await all()).length, N); assert.deepEqual(JSON.parse(fs.readFileSync(CHAT, 'utf8')), talk);
   console.log('PASS папку программы удалили: 900 карточек вернулись из второй папки');
 } finally {
   await browser?.close(); if (app.exitCode === null) app.kill(); await sleep(300);

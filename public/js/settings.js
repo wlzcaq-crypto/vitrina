@@ -7,7 +7,9 @@ import { expireCardHtml, mountExpireCard } from './demo-expire.js';
 import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
 import { voiceCardHtml, mountVoiceCard } from './voicepack.js';
 import { payCardHtml, mountPayCard } from './pay-settings.js';
-import { termsCard, openTerms, revokeData } from './terms.js';
+import { scoutCardHtml, mountScoutCard } from './scout.js';
+import { termsCard, openTerms, openPrivacy, revokeData } from './terms.js';
+import { accessCard, mountAccess } from './access-key.js';
 import { backupCardHtml, mountBackupCard, moveCardHtml, mountMoveCard } from './backups.js';
 import { rareBlock, rareFound } from './rare.js';
 
@@ -20,14 +22,14 @@ const needDgis = (s) => s.provider === '2gis'; // выбран источник 
 const SECTIONS = [
   { id: 'me', name: 'Вы и реквизиты', icon: 'user', hint: 'Имя, контакт, цены, данные для договора, куда вам платить', cards: (s) => [meCard(s), bizCard(s), payCardHtml()], mount: [mountPayCard] },
   { id: 'price', name: 'Прайс', icon: 'wallet', hint: 'Картинка с ценами и PDF для клиента', cards: () => [pricelistCardHtml()], mount: [mountPricelistCard] },
-  { id: 'search', name: 'Поиск заведений', icon: 'search', hint: 'Откуда брать заведения и кого не показывать', cards: (s) => [sourceCard(s), ...(needDgis(s) ? [dgisCard(s)] : []), blacklistCard(s)], rare: (s) => (needDgis(s) ? ['браузер для отчётов', browserCard(s)] : ['ключ 2ГИС API, браузер для отчётов', dgisCard(s), browserCard(s)]), mount: [loadBlacklist] },
+  { id: 'search', name: 'Поиск заведений', icon: 'search', hint: 'Откуда брать заведения и кого не показывать', cards: (s) => [sourceCard(s), scoutCardHtml(), ...(needDgis(s) ? [dgisCard(s)] : []), blacklistCard(s)], rare: (s) => (needDgis(s) ? ['браузер для отчётов', browserCard(s)] : ['ключ 2ГИС API, браузер для отчётов', dgisCard(s), browserCard(s)]), mount: [loadBlacklist, mountScoutCard] },
   { id: 'messages', name: 'Сообщения', icon: 'pen', hint: 'Как писать и когда напоминать о себе', cards: (s) => [writingCard(s), followupCard(s)] },
   { id: 'outreach', name: 'Мессенджеры и рассылка', icon: 'send', hint: 'Вход в мессенджеры, лимиты, паузы, ответы', cards: () => [outreachCardHtml()], mount: [mountOutreachCard] },
   { id: 'sites', name: 'Демо-сайты', icon: 'globe', hint: 'Публикация демо в интернете и автоудаление', cards: (s) => [publishCard(s), expireCardHtml(s)], mount: [mountExpireCard] },
   { id: 'bot', name: 'Telegram и заявки', icon: 'bell', hint: 'Бот-пульт, уведомления и заявки с демо', cards: (s) => [botCardHtml(), hubCard(s)], mount: [(el) => mountBotCard(el, state.settings)] },
   { id: 'ai', seldom: true, name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов, голосовой ввод', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`, voiceCardHtml()], mount: [mountVoiceCard] },
   { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', seldom: true, cards: () => [backupCardHtml(), excelCard()], rare: (s) => ['перенос на другой компьютер, добавить вручную, импорт, удалить всё', moveCardHtml(), dataCard(s)], mount: [mountBackupCard, mountMoveCard] },
-  { id: 'app', seldom: true, name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows, условия пользования', cards: () => [autostartCard(), termsCard()], mount: [loadAutostart] },
+  { id: 'app', seldom: true, name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows, ключ доступа, условия пользования', cards: (s) => [autostartCard(), accessCard(s), termsCard()], mount: [loadAutostart, mountAccess] },
   { id: 'show', seldom: true, name: 'Discord и TikTok', icon: 'play', hint: 'Статус в Discord и цифры для видео', cards: (s) => [discordCard(s), tiktokCard(s)], mount: [loadDiscord] },
 ];
 
@@ -343,6 +345,7 @@ async function onClick(e) {
   const act = b.dataset.act, k = b.dataset.k, sec = b.closest('.set-sec')?.dataset.sec;
   if (act === 'section') return openSection(b.dataset.v);
   if (act === 'terms') return openTerms();
+  if (act === 'privacy') return openPrivacy();
   if (act === 'revoke-data') return revokeData().catch((e) => toast(e.message, 'err'));
   try {
     if (act === 'ai-pick') { $('#aiModel', root).value = b.dataset.v; renderModels(); $('#ai-res', root).className = 'res'; $('#ai-res', root).textContent = `Выбрана ${b.dataset.v}. Нажмите «Проверить», потом «Сохранить».`; return; }
@@ -352,7 +355,7 @@ async function onClick(e) {
       out.className = 'res';
       out.textContent = 'Проверяю…';
       const key = $('#' + k, root).value.trim();
-      const ep = { dgisKey: 'dgis', deepseekKey: 'deepseek', vercelToken: 'vercel' }[k];
+      const ep = { dgisKey: 'dgis', deepseekKey: 'deepseek', vercelToken: 'vercel', ghToken: 'github' }[k];
       if (key) await api('/api/settings', { method: 'PUT', body: { [k]: key } }); // чтобы после проверки ключ не потерялся
       const r = await api('/api/test/' + ep, { body: key ? { key } : {} });
       out.className = 'res ' + (r.ok ? 'ok' : 'err');
