@@ -3,6 +3,7 @@
 // Дело появляется только из записанного события (ответ, заявка, отметка, дата), случайного отбора здесь нет.
 
 import { orderTodos } from './order-math.js';
+import { occasionOf, BAD_THEMES } from './scout-rules.js';
 
 const MIN = 60e3, HOUR = 36e5, DAY = 864e5;
 
@@ -14,7 +15,7 @@ const OPEN_FRESH = 7 * DAY;
 const SILENT_FRESH = 30 * DAY;
 const START_WAIT = DAY;
 
-export const KINDS = ['reply', 'call', 'write', 'start'];
+export const KINDS = ['reply', 'occasion', 'call', 'write', 'start'];
 
 const last = (a) => (a && a.length ? a[a.length - 1] : null);
 export const firstTouchAt = (l) => l.touches?.[0]?.at || 0;
@@ -116,7 +117,18 @@ function started(l, { now }) {
     why: `${what} ${whenText(at, now)}, а сообщение не отправлено${!hasChat(l) ? (hasPhone(l) ? '. Мессенджера нет, есть телефон' : '. Контактов для связи нет, поищите их в карточке') : ''}` };
 }
 
-export const RULES = [inquiry, replied, openedDemo, due, silent, quietAfterAnswer, started];
+const STARS = (n) => `${n} ${plural(n, 'звезда', 'звезды', 'звёзд')}`;
+/** Нашло наблюдение за картами (lib/scout.js): свежая жалоба или заведение недавно открылось. */
+function occasion(l, { now }) {
+  const o = occasionOf(l, now);
+  if (!o || !['new', 'work', 'demo'].includes(l.status) || (l.duty?.calledAt || 0) >= o.at) return null;
+  const call = !hasChat(l) && hasPhone(l);
+  if (o.kind === 'bad')
+    return { rule: 'bad', kind: 'occasion', at: o.at, hot: true, call, quote: o.bad.quote, why: `Свежий отзыв ${o.bad.src === 'yandex' ? 'на Яндекс Картах' : 'в 2ГИС'}, ${STARS(o.bad.rating)}, ${daysBetween(o.bad.date, now) <= 0 ? 'сегодня' : daysBetween(o.bad.date, now) === 1 ? 'вчера' : days(daysBetween(o.bad.date, now)) + ' назад'}: ${BAD_THEMES[o.bad.theme]}` };
+  return { rule: 'new', kind: 'occasion', at: o.at, call, why: `Новое заведение: появилось в 2ГИС ${new Date(o.fresh.openedAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}, сайта нет` };
+}
+
+export const RULES = [inquiry, replied, openedDemo, due, silent, quietAfterAnswer, occasion, started];
 
 const PLAN_WHY = {
   noanswer: (t, now) => `Звонили ${whenText(t, now)}, трубку не взяли`,
@@ -168,6 +180,8 @@ const ORDER = {
   // сначала те, кто недавно смотрел демо
   call: (a, b) => (b.hot ? 1 : 0) - (a.hot ? 1 : 0) || (a.hot ? b.at - a.at : byAge(a, b)),
   write: byAge,
+  // сначала жалобы, дальше самые свежие находки
+  occasion: (a, b) => (b.hot ? 1 : 0) - (a.hot ? 1 : 0) || b.at - a.at,
   start: (a, b) => (b.potential || 0) - (a.potential || 0) || byAge(a, b),
 };
 
@@ -177,9 +191,9 @@ function orderTasks(l, s, now) {
   return orderTodos(l, s, now).filter((t) => t.urgent || dayStart(t.at) <= dayStart(now)).map((t) => ({ id: l.id, rule: t.kind, kind: 'order', at: t.at, why: t.text, hot: t.kind === 'down' }));
 }
 
-/** Все дела: { order, reply, call, write, start, urgent, next }. next: ближайшая дата, когда появится ещё что-то. */
+/** Все дела: { order, reply, occasion, call, write, start, urgent, next }. next: ближайшая дата, когда появится ещё что-то. */
 export function buildToday(leads, s = {}, now = Date.now()) {
-  const out = { order: [], reply: [], call: [], write: [], start: [], urgent: 0, next: 0 };
+  const out = { order: [], reply: [], occasion: [], call: [], write: [], start: [], urgent: 0, next: 0 };
   for (const l of leads) {
     out.order.push(...orderTasks(l, s, now));
     const t = taskOf(l, s, now);
@@ -191,7 +205,7 @@ export function buildToday(leads, s = {}, now = Date.now()) {
   }
   for (const k of KINDS) out[k].sort((a, b) => ORDER[k](a, b) || (a.id < b.id ? -1 : 1));
   out.order.sort((a, b) => (b.hot ? 1 : 0) - (a.hot ? 1 : 0) || byAge(a, b) || (a.id < b.id ? -1 : 1));
-  out.urgent = out.order.length + out.reply.length + out.call.length + out.write.length;
+  out.urgent = out.order.length + out.reply.length + out.call.length + out.write.length + out.occasion.filter((x) => x.hot).length; // новички подождут, жалоба остывает
   return out;
 }
 

@@ -8,6 +8,7 @@ import { mountToday, todayCount } from './today.js';
 import { initFx, setNum, enterView } from './fx.js';
 import { initSend } from './send.js';
 import { initHubPoll } from './hubpoll.js';
+import { initScout } from './scout.js';
 import { initBulkDemo } from './bulkdemo.js';
 import { initUpdate } from './update.js';
 import { initTerms } from './terms.js';
@@ -109,6 +110,7 @@ function route() {
   initSend();
   initUpdate();
   initHubPoll();
+  initScout();
   initAssistant();
   initBulkDemo();
   initOutreach();

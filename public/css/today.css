@@ -43,3 +43,7 @@
   .td-a .menu { right: auto; left: 0; }
 }
 @media (max-width: 640px) { .td-rules dl { grid-template-columns: 1fr; gap: 2px; } .td-rules dd { margin-bottom: 8px; } }
+.sc-why { display: grid; gap: 2px; margin: 0 0 12px; }
+.sc-why b { font-weight: 500; }
+.sc-why small { font-size: 13px; line-height: 18px; }
+#sc-where:not([hidden]) { display: grid; gap: 16px; }
