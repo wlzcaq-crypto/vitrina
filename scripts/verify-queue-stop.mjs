@@ -14,14 +14,16 @@ let hang = false, odd = '', testRes = {}; const calls = [], tests = [], reads = 
 globalThis.__test = async (ch, o) => { tests.push([ch, o.send]); return testRes[ch] || { status: 'ok', sent: o.send }; };
 const folders = []; let folderErr = '';
 globalThis.__folder = async (chat) => { folders.push(chat); if (folderErr) throw Error(folderErr); return 'added'; };
+const tgFolders = []; let tgErr = null;
+globalThis.__tgFolder = async (chat) => { tgFolders.push(chat); if (tgErr) throw tgErr; return 'added'; };
 globalThis.__read = async (...a) => { reads.push(a); return readRes; };
 globalThis.__send = (ch, target, text, { signal } = {}) => {
   calls.push(ch);
   if (odd === ch) return Promise.reject(Object.assign(new Error('MAX: нет кнопки +'), { debug: 'x' }));
-  if (!hang) return Promise.resolve({ ok: true, chat: ch === 'max' ? '777' : undefined });
+  if (!hang) return Promise.resolve({ ok: true, chat: ch === 'max' ? '777' : ch === 'tg' ? '555' : undefined });
   return new Promise((_, rej) => signal.addEventListener('abort', () => rej(Object.assign(new Error('Остановлено'), { code: 'stopped' })), { once: true }));
 };
-registerHooks({ load(url, ctx, next) { return url.endsWith('/lib/messengers.js') ? { format: 'module', shortCircuit: true, source: 'export const sendMessage=(...a)=>globalThis.__send(...a);export const setVisible=async()=>{};export const selfTest=(...a)=>globalThis.__test(...a);export const readChat=(...a)=>globalThis.__read(...a);export const maxToFolder=(...a)=>globalThis.__folder(...a);' } : next(url, ctx); } });
+registerHooks({ load(url, ctx, next) { return url.endsWith('/lib/messengers.js') ? { format: 'module', shortCircuit: true, source: 'export const sendMessage=(...a)=>globalThis.__send(...a);export const setVisible=async()=>{};export const selfTest=(...a)=>globalThis.__test(...a);export const readChat=(...a)=>globalThis.__read(...a);export const maxToFolder=(...a)=>globalThis.__folder(...a);export const tgToFolder=(...a)=>globalThis.__tgFolder(...a);' } : next(url, ctx); } });
 const store = await import('../lib/store.js');
 const { createOutreachApi } = await import('../lib/outreach.js');
 store.updateSettings({ outreach: { watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, logged: { tg: 1, wa: 1 }, daily: 50, order: ['tg', 'max', 'wa', 'vk'] } });
@@ -105,4 +107,20 @@ l = [addMax(), addMax(), addMax()]; await start(l); await until(async () => !(aw
 assert.equal((await st()).sent, 3); assert.equal((await st()).errors.length, 0); assert.equal(folders.length, 2);
 await call('/settings', { maxFolder: false }, 'PUT'); assert.equal((await call('', {}, 'GET')).data.settings.maxFolder, false);
 console.log('PASS папка «Лиды»: старые, ошибка не мешает отправке, выключатель');
+// 9. то же в Telegram: после отправки, старые при чтении, нет места под папку — сразу перестаём пробовать
+const watched = async () => until(async () => !(await call('', {}, 'GET')).data.watch.running);
+await watched(); for (const x of store.allLeads()) store.patchLead(x.id, { status: 'work' });
+only({ tg: 1 }, ['tg', 'max', 'wa', 'vk']); store.updateSettings({ outreach: { ...store.settings().outreach, sentLog: {}, chLog: {}, perDay: { tg: 50 }, guard: { tg: { at: Date.now() } } } }); tgFolders.length = 0;
+[one] = add(1); await start([one]); await until(async () => !(await st()).running);
+assert.deepEqual(tgFolders, ['555']); assert.equal(store.getLead(one).tgChat.folder, true);
+const [was, alien] = add(2); for (const id of [was, alien]) store.patchLead(id, { status: 'sent', touches: [{ at: Date.now() - 3600e3, ch: 'tg' }] });
+readRes = { status: 'ok', chat: '666', items: [], replied: false, texts: [], mine: true };
+await call('/watch'); await until(() => store.getLead(was).tgChat?.folder && store.getLead(alien).tgChat?.folder); await watched();
+assert.equal(tgFolders.filter((x) => x === '666').length, 2);
+store.patchLead(was, { replyCheck: null, tgChat: null }); store.patchLead(alien, { status: 'work' }); readRes = { ...readRes, mine: false }; tgFolders.length = 0;
+await call('/watch'); await until(() => store.getLead(was).replyCheck); await watched(); assert.deepEqual(tgFolders, [], 'нашего сообщения в чате нет: это не лид');
+tgErr = Object.assign(Error('уже максимум папок'), { full: true }); l = add(2); await start(l); await until(async () => !(await st()).running);
+s = await st(); assert.equal(s.sent, 2); assert.equal(s.errors.length, 0); assert.equal(tgFolders.length, 1); assert(s.log.some((x) => /папка «Лиды» не получилась/.test(x.name)));
+await call('/settings', { tgFolder: false }, 'PUT'); assert.equal((await call('', {}, 'GET')).data.settings.tgFolder, false);
+console.log('PASS папка «Лиды» в Telegram');
 process.exit(0);

@@ -52,7 +52,7 @@ const watch = async () => {
   for (let i = 0; i < 400; i++) { await new Promise((r) => timer(r, 10)); if (!(await api({ method: 'GET' }, {}, new URL('http://x/api/outreach'))).watch.running) return; }
   throw new Error('чтение переписок не закончилось');
 };
-const age = (id) => { const l = store.getLead(id); store.patchLead(id, { reply: { ...l.reply, at: l.reply.at - 10 * 60000 }, ...(l.duty?.answeredAt ? { duty: { ...l.duty, answeredAt: l.duty.answeredAt - 5 * 60000 } } : {}) }); };
+const age = (id) => { const l = store.getLead(id); store.patchLead(id, { reply: { ...l.reply, at: l.reply.at - 9 * 60000 }, ...(l.duty?.answeredAt ? { duty: { ...l.duty, answeredAt: l.duty.answeredAt - 5 * 60000 } } : {}) }); };
 
 test('ответили: черновик с учётом переписки, ничего не отправлено, дальше разговор', async () => {
   add('lead_one');
