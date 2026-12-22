@@ -37,6 +37,7 @@ import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, star
 import { withBeacon } from './lib/hubsrc.js';
 import { wantOffer } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
+import { pickQuotes } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
@@ -402,9 +403,10 @@ function applyDetails(lead, d) {
   if (Array.isArray(d.staff) && d.staff.length) patch.staff = d.staff.slice(0, 12).map((x) => ({ name: String(x.name || '').slice(0, 40), role: String(x.role || '').slice(0, 40), photo: /^https?:/.test(x.photo || '') ? String(x.photo).slice(0, 400) : '' }));
   if (d.chain) patch.chain = typeof d.chain === 'string' ? d.chain.slice(0, 80) : true;
   if (Number(d.branchCount) > (lead.branchCount || 1)) patch.branchCount = Number(d.branchCount);
-  // отзывы не храним, только найденные жалобы с короткой цитатой
+  // все отзывы не храним: только найденные жалобы с короткой цитатой и до 12 хороших для демо-сайта
   if (Array.isArray(d.reviewTexts) && d.reviewTexts.length) {
     patch.weak = weakPoints(d.reviewTexts);
+    patch.quotes = pickQuotes(d.reviewTexts, patch.staff || lead.staff || []);
     patch.reviewsReadAt = Date.now();
     patch.reviewsRead = d.reviewTexts.length;
   }
@@ -1089,7 +1091,11 @@ async function packLead(id) {
 // ───────── демо-сайт ─────────
 
 async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
-  if (lead.demo?.config && !regenerate) return { config: lead.demo.config, aiError: null };
+  if (lead.demo?.config && !regenerate) {
+    // отзывы с карт появились позже самого демо: добавляем их, если пользователь список ещё не трогал
+    const c = lead.demo.config;
+    return { config: c.quotes || !lead.quotes?.length ? c : { ...c, quotes: lead.quotes, staff: c.staff?.length ? c.staff : lead.staff || [] }, aiError: null };
+  }
   const s = store.settings();
   const cfg = buildConfig(decorate(lead), s);
   let aiError = null;
