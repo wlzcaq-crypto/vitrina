@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildConfig } from '../lib/sitegen/content.js';
 import { renderSite } from '../lib/sitegen/render.js';
+import { WORK_NICHE } from '../lib/sitegen/work-niches.js';
 import { TEMPLATES, CALM, templateFor } from '../lib/sitegen/themes.js';
 
 const U = (id) => `https://images.unsplash.com/photo-${id}?w=1600&q=75&auto=format&fit=crop`;
@@ -22,11 +23,12 @@ const PHOTOS = {
   generic: ['1497366216548-37526070297c', '1556761175-5973dc0f32e7', '1600948836101-f9ffda59d250', '1512690459411-b9245aed614b', '1580273916550-e323be2ae537'],
   relief: ['1497366216548-37526070297c', '1556761175-5973dc0f32e7', '1600948836101-f9ffda59d250', '1512690459411-b9245aed614b', '1580273916550-e323be2ae537'],
 };
-for (const k of ['showroom', 'ceiling', 'furniture', 'repair', 'windows']) PHOTOS[k] = PHOTOS.relief;
+for (const k of ['showroom', 'ceiling', 'furniture', 'repair', 'windows', ...Object.keys(WORK_NICHE)]) PHOTOS[k] = PHOTOS.relief;
 const NAMES = {
   barber: 'Борода и Ножницы', nails: 'Лак и Линия', beauty: 'Студия Верба', cafe: 'Кафе Огород', bakery: 'Хлебный Двор',
   fitness: 'Железный Двор', yoga: 'Асана', auto: 'Гараж 24', generic: 'Мастерская Точка', relief: 'Дом и Мебель', showroom: 'Дом и Мебель',
   ceiling: 'Небо Дома', furniture: 'Кухни Лада', repair: 'Магия Ремонта', windows: 'Топ Окна',
+  master: 'Мастер Рядом', clean: 'Чистый Четверг', floor: 'Паркет и Дом', garden: 'Зелёный Двор', flowers: 'Мята и Пион', pets: 'Шерсть Дыбом', photo: 'Студия Свет', sauna: 'Русская Баня',
 };
 // 20 позиций прайса на нишу: [категория, название, цена, описание]
 const GOODS = {
@@ -42,6 +44,7 @@ const GOODS = {
   relief: [['Диваны', 'Диван угловой «Осло»', 124000], ['Диваны', 'Диван прямой «Берген»', 89000], ['Диваны', 'Кресло «Рига»', 42000], ['Столы', 'Стол обеденный, дуб', 68000], ['Столы', 'Стол журнальный', 24000], ['Хранение', 'Стеллаж открытый', 54000], ['Хранение', 'Комод на 4 ящика', 47000], ['Услуги', 'Замер и проект', 0], ['Услуги', 'Доставка и сборка', 4500]],
 };
 GOODS.showroom = GOODS.relief;
+for (const [k, n] of Object.entries(WORK_NICHE)) GOODS[k] = n.services.map((s) => [s.cat || '', s.name, Number(s.price.replace(/\D/g, '')) || 0]);
 
 const STAFF = {
   barber: [['Артём', 'топ-барбер'], ['Ильдар', 'барбер'], ['Руслан', 'барбер']],

@@ -171,6 +171,9 @@ body.tt-rec .side, body.tt-rec .tt-panel, body.tt-rec .tt-btn, body.tt-rec .upd-
 .hub-info p { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--t2); }
 .inq { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .inq li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--raised); }
+.eds li { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 2px 12px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.eds s { color: var(--t3); }
+.eds b { font-weight: 500; color: var(--t1); }
 .inq pre { margin: 4px 0 0; white-space: pre-wrap; font: 400 13px/20px var(--sans); color: var(--t1); }
 .ev svg { flex: none; width: 12px; height: 12px; }
 /* видео-превью демо */

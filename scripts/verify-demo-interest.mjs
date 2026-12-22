@@ -4,7 +4,8 @@ import { test, after } from 'node:test';
 import http from 'node:http'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { hubFiles, withBeacon } from '../lib/hubsrc.js';
-import { wantOffer } from '../lib/want.js';
+import { wantOffer, EXTRA_NAMES } from '../lib/want.js';
+import { samples } from '../lib/want-demo.js';
 
 process.env.VITRINA_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'vitrina-interest-'));
 const store = await import('../lib/store.js');
@@ -105,11 +106,24 @@ test('«Хочу такой сайт»: заявка один раз, лишни
   const live = async (s) => (await (await fetch(base + '/api/e?s=' + s)).json()).want;
   assert.equal(await live('s-press'), true); assert.equal(await live('s-sold'), false); assert.equal(await live('чужой'), false);
 });
+test('Правки клиента: одно сообщение, дальше дополняется; мусор отброшен; продано и отключено молчат', async () => {
+  const e = [['services.0.price', '1 800 ₽', '2 000 ₽'], ['tagline', 'Кофе у дома', 'Кофе & <b>булки</b>'], ['__proto__', 'a', 'b'], ['theme.palette', 'a', 'b']];
+  let { m } = await ev({ s: 's-wrote', v: 'anna', t: 'edit', e: e.slice(0, 1), c: '', ph: 0 });
+  assert.equal(m.m, 'sendMessage'); assert.match(m.v.text, /Прямо сейчас меняет сайт: «Кафе wrote»/); assert.match(m.v.text, /<b>Цена<\/b>: 1 800 ₽ → <b>2 000 ₽<\/b>/);
+  assert.equal((await ev({ s: 's-wrote', v: 'anna', t: 'edit', e: e.slice(0, 1), c: '', ph: 0 })).m, undefined, 'повтор без изменений');
+  ({ m } = await ev({ s: 's-wrote', v: 'anna', t: 'edit', e, c: 'c_ink', ph: 1, end: 1 }));
+  assert.equal(m.m, 'editMessageText'); assert.match(m.v.text, /Менял сайт под себя/); assert.match(m.v.text, /правок: 4/); assert.match(m.v.text, /Кофе &amp; &lt;b&gt;булки/);
+  assert.match(m.v.text, /Поменял цвета/); assert.match(m.v.text, /Примерил свои фото: 1/); assert.ok(!/proto|palette/.test(m.v.text));
+  assert.ok(kb(m.v).some((b) => /wa\.me\/79991112233/.test(b.url || '')));
+  assert.equal((await ev({ s: 's-sold', v: 'q', t: 'edit', e, c: '', ph: 0 })).m, undefined);
+  db.set('botcfg', '{"noinq":1}'); assert.equal((await ev({ s: 's-no', v: 'q', t: 'edit', e, c: '', ph: 0 })).m, undefined); db.delete('botcfg');
+});
 test('Программа забирает визиты и заявку: статус, время просмотра, без повторов', async () => {
   const r = await pullEvents();
   const w = store.getLead('wrote'), p = store.getLead('press'), f = store.getLead('fresh');
   assert.equal(w.demo.visits.length, 2); assert.equal(w.demo.visits[0].d, 100); assert.ok(w.demo.clientOpenAt);
   assert.equal(p.status, 'replied'); assert.equal(p.inquiries[0].want, 'call'); assert.equal(p.seenInquiry, false);
+  assert.equal(w.demo.edits.length, 1); assert.equal(w.demo.edits[0].e.length, 2); assert.equal(w.demo.edits[0].e[0][3], 'Цена'); assert.ok(w.demo.edits[0].cn); assert.equal(r.news.filter((x) => x.t === 'edit' && x.id === 'wrote').length, 1);
   assert.ok(!f.demo.clientOpenAt, 'без нашего сообщения это не клиент');
   assert.equal(r.news.filter((x) => x.t === 'want').length, 1); assert.equal((await pullEvents()).events, 0);
 });
@@ -127,4 +141,24 @@ test('Название с тегами и знаком $ не ломает ст�
   const h = withBeacon('<html><body><p>1</p></body></html>', base, 'x', o);
   assert.equal(h.match(/<\/script>/g).length, 2); assert.ok(h.endsWith('</body></html>'));
   for (const m of h.matchAll(/<script>([\s\S]*?)<\/script>/g)) new vm.Script(m[1]);
+});
+test('Дополнение показывается на самом демо: данные заведения, образец помечен, код живёт без внешних ссылок', () => {
+  const s = { ...s0, priceFrom: 4990 };
+  const o = wantOffer({ status: 'sent' }, s, { kind: 'barber', name: 'Бритва', city: 'Казань', address: 'Ленина 1', rating: 4.9, services: [{ name: 'Стрижка', price: 1800 }, { name: 'Уход', price: '' }, { name: 'Борода', price: 'от 1 200 ₽' }] });
+  assert.equal(o.g.s[0][0], 'Стрижка'); assert.equal(o.g.s[0][2], 1800); assert.equal(o.g.s[1][1], ''); assert.equal(o.g.s[2][2], 1200); assert.ok(!/\d \d/.test(o.g.s[2][1]), 'цена не рвётся'); assert.equal(o.g.a, 'Казань, Ленина 1'); assert.equal(o.g.r, 4.9);
+  // каждое дополнение из прайса умеет показаться, и на каждом написано, что это пример
+  const src = samples.toString();
+  for (const id of Object.keys(EXTRA_NAMES)) assert.match(src, new RegExp('\\n    ' + id + ': function'), id);
+  assert.match(src, /Пример дополнения/); assert.match(src, /Пример с готовыми ответами/); assert.match(src, /Цифры придуманы для примера/);
+  assert.ok(!/fetch\(|hub\.ask|sendBeacon/.test(src), 'образец ничего не отправляет');
+  const free = vm.runInNewContext('(' + src + ')', { document: {}, addEventListener() {} })({ x: [], q: [], g: o.g }, { note() {} }, () => {}, () => {});
+  assert.deepEqual(Object.keys(free), ['show', 'hide', 'draw']);
+});
+test('В боте видно, какие примеры смотрели, даже если разделов на сайте много', async () => {
+  const p = { top: 5, services: 5, gallery: 5, about: 5, features: 5, steps: 5, rating: 5, booking: 5, contacts: 5, price: 1, more: 1, ai: 1, exai: 1, exmaps: 1, exstat: 1, exbook: 1 };
+  db.delete('vis:s-wrote:anna');
+  const { m } = await ev({ s: 's-wrote', v: 'ex', t: 'open' }).then(() => ev({ s: 's-wrote', v: 'ex', t: 'view', k: 'z', d: 40, on: 1, p }));
+  assert.match(m.v.text, /Смотрят: /); assert.ok(H('sites'));
+  const only = await ev({ s: 's-no', v: 'ex2', t: 'view', k: 'z', d: 95, on: 1, p: { exbook: 1, services: 40 } });
+  assert.match(only.m.v.text, /Смотрят: пример онлайн-записи, услуги/);
 });
