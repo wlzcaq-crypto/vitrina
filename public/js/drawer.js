@@ -28,6 +28,7 @@ export async function openBuilder(leadId) {
   }
 }
 import { confirmModal } from './modals.js';
+import { flyerOut } from './raid-rules.js';
 
 let tabAnim = false;
 let id = null, tab = 'overview', variant = 'demo', msg = {}, busy2 = false;
@@ -578,7 +579,7 @@ async function onClick(e) {
       case 'demo': return openBuilder(id);
       case 'enrich': return enrichLead(id);
       case 'del':
-        if (!(await confirmModal({ title: `Удалить «${l.name}»?`, text: l.demo?.publishedUrl ? 'Заведение пропадёт из базы вместе с демо-сайтом: файлы на компьютере удалятся, ссылка на Vercel перестанет открываться. Отменить это нельзя.' : l.demo?.slug ? 'Заведение пропадёт из базы вместе с демо-сайтом. Отменить это нельзя.' : 'Заведение пропадёт из базы. Отменить это нельзя.' }))) return;
+        if (!(await confirmModal({ title: `Удалить «${l.name}»?`, text: l.demo?.publishedUrl ? 'Заведение пропадёт из базы вместе с демо-сайтом: файлы на компьютере удалятся, ссылка на Vercel перестанет открываться.' + (flyerOut(l) ? ' Код на напечатанной листовке тоже.' : '') + ' Отменить это нельзя.' : l.demo?.slug ? 'Заведение пропадёт из базы вместе с демо-сайтом. Отменить это нельзя.' : 'Заведение пропадёт из базы. Отменить это нельзя.' }))) return;
         const del = await api(`/api/leads/${id}`, { method: 'DELETE' });
         if (del.unpublished) toast('Удалено. Демо снимается с Vercel');
         remove(id);
