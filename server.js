@@ -1245,7 +1245,7 @@ function promoFileFor(id) {
     let lead = store.getLead(id);
     const file = () => path.join(store.SITES_DIR, lead.demo.slug, 'promo.mp4');
     if (!promoFresh(lead) || !fs.existsSync(file())) lead = await recordPromo(id);
-    return { file: file(), name: `${String(lead.name || '').replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 60) || 'Видео'}.mp4`, lead };
+    return { file: file(), lead };
   })().finally(() => promoJobs.delete(id));
   promoJobs.set(id, job);
   return job;
@@ -1334,6 +1334,12 @@ async function makeDemoNow(id, { onStep = () => {} } = {}) {
 function onOutreachAlert(a) {
   return botEvent('guard', a).catch(() => {});
 }
+/** Готовый файл для клиента на диске: видео демо, личное видео, PDF-аудит. '' — файла нет */
+function clientFile(lead, kind) {
+  const name = { promo: 'promo.mp4', ...VIDEO_FILES }[kind];
+  const f = kind === 'audit' ? path.join(DOCS_DIR(), `audit-${lead.id}.pdf`) : lead.demo?.slug ? path.join(store.SITES_DIR, lead.demo.slug, name) : '';
+  return f && fs.existsSync(f) ? f : '';
+}
 function onLeadReply(lead, reply) {
   return botEvent('reply', { id: lead.id, name: lead.name, ...reply }).catch(() => {});
 }
@@ -1393,7 +1399,7 @@ async function api(req, res, url) {
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
   // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
-  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert }))(req, res, url);
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -2307,7 +2313,7 @@ export const ready = new Promise((resolve, reject) => {
     shotSync.start();
     autostart.init().catch((e) => console.error('Автозапуск:', e.message));
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
-    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert }); // фоновая проверка мессенджеров по номеру
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile }); // фоновая проверка мессенджеров по номеру
     // боты в контактах (Telegram на «bot», ссылки ?start=) из старых карточек: убрать из мессенджеров
     try {
       for (const l of store.allLeads()) {

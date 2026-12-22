@@ -70,7 +70,7 @@ export async function api(path, opts = {}) {
   const data = await res.json().catch(() => ({}));
   // доступ закрыли, пока программа открыта: перезагрузка покажет экран с объяснением (locked.js)
   if (res.status === 423 && document.querySelector('.app')) location.reload();
-  if (!res.ok) throw Object.assign(new Error(data.error || `Ошибка ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || `Ошибка ${res.status}`), { status: res.status, data });
   return data;
 }
 
