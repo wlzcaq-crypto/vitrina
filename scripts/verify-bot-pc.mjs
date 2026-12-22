@@ -2,6 +2,7 @@
 // Проверяем снимки демо без компьютера, авторассылку, видео (меню), выключение, отмену и сон.
 // Питание компьютера не трогаем: VITRINA_POWER_LOG только записывает команду.
 // Запуск на Linux без экрана: xvfb-run -a node --test scripts/verify-bot-pc.mjs (браузер в VITRINA_BROWSER).
+import { tgBody, tgResult } from './fake-tg.mjs';
 import assert from 'node:assert/strict';
 import { test, after } from 'node:test';
 import http from 'node:http'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import vm from 'node:vm'; import crypto from 'node:crypto';
@@ -34,13 +35,13 @@ const srv = http.createServer(async (req, res) => {
   if (p.startsWith('/api/')) return load(p.slice(1) + '.js')(req, res);
   const chunks = []; for await (const c of req) chunks.push(c);
   const buf = Buffer.concat(chunks), type = req.headers['content-type'] || '';
-  const v = type.startsWith('multipart') ? Object.fromEntries(await new Response(buf, { headers: { 'content-type': type } }).formData()) : JSON.parse(String(buf) || '{}');
+  const v = await tgBody(buf, type);
   const out = (j) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(j)); };
   if (p === '/pipeline') { if (v[0]?.[0] === 'BLPOP' && !L('upd').length) await new Promise((r) => setTimeout(r, 200)); return out(v.map(([c, ...a]) => { if (!REDIS[c]) throw Error('нет команды ' + c); return { result: REDIS[c](...a) }; })); }
   const m = p.split('/').pop(); calls.push({ m, v });
   for (const b of (v.reply_markup?.inline_keyboard || []).flat()) assert.ok(b.url || Buffer.byteLength(b.callback_data) <= 64, JSON.stringify(b));
   if (m === 'sendMediaGroup') return out({ ok: true, result: [{ photo: [{ file_id: 'small' }, { file_id: 'F1' }] }, { photo: [{ file_id: 'F2' }] }] });
-  out({ ok: true, result: m === 'getMe' ? { username: 'fixture_bot' } : { message_id: calls.length } });
+  out({ ok: true, result: m === 'getMe' ? { username: 'fixture_bot' } : tgResult(m, calls.length) });
 });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 base = 'http://127.0.0.1:' + srv.address().port;
@@ -79,7 +80,7 @@ test('Снимок демо сам попадает в сборщик, и бот
   for (const k of ['p', 'd']) { const b = Buffer.from(x[k], 'base64'); assert.equal(b.readUInt16BE(0), 0xffd8); assert.ok(b.length > 20000 && b.length < 400000, k + ' ' + b.length); }
   await wait('пометка в карточке', () => JSON.parse(H('lc').get('cccc0001')).sh, 60);
   await off();
-  const s = await ask('l:cccc0001', /Барбершоп/); assert.ok(btn(s, /📸 Скрин демо/));
+  await ask('l:cccc0001', /Барбершоп/); const s = await ask('ld:cccc0001', /Барбершоп/); assert.equal(btn(s, /📸 Скрин/).text, '📸 Скрин', 'снимок уже в сборщике, ждать компьютер не надо');
   await hook('ds:cccc0001');
   let g = calls.find((c) => c.m === 'sendMediaGroup').v; assert.ok(g.phone.size > 20000); assert.match(g.media, /attach:\/\/desktop/); assert.equal(L('later').length, 0);
   assert.deepEqual(JSON.parse(db.get('sh:cccc0001')), { f: ['F1', 'F2'] });
@@ -114,7 +115,7 @@ test('Питание: подтверждение, отмена, старая к�
 });
 test('Обновление: кнопка в меню, какая версия стоит', async () => {
   await off(); await on();
-  let s = await ask('m', /Витрина/); assert.equal(btn(s, /бновл|бновить/).callback_data, 'pu');
+  let s = await ask('pc', /Компьютер/); assert.equal(btn(s, /бновл|бновить/).callback_data, 'pu');
   s = await ask('pu', /Стоит версия/); assert.match(s.text, /каждую минуту/); assert.ok(btn(s, /Проверить ещё раз/));
   assert.deepEqual(errors, []);
 });

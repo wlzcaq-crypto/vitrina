@@ -1,5 +1,6 @@
 // Бот без компьютера целиком: настоящий сборщик и настоящая программа, а Telegram и Redis имитируются
 // на этом же компьютере. Компьютер «выключен» → работаем в боте → «включён» → правки должны оказаться в базе.
+import { tgBody, tgResult, SCREEN } from './fake-tg.mjs';
 import assert from 'node:assert/strict';
 import { test, after } from 'node:test';
 import http from 'node:http'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import vm from 'node:vm'; import crypto from 'node:crypto';
@@ -36,15 +37,15 @@ const errors = [];
 const srv = http.createServer(async (req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   if (p.startsWith('/api/')) return load(p.slice(1) + '.js')(req, res);
-  let s = ''; for await (const c of req) s += c;
-  const v = JSON.parse(s || '{}'), out = (j) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(j)); };
+  const a = []; for await (const c of req) a.push(c);
+  const v = await tgBody(Buffer.concat(a), req.headers['content-type']), out = (j) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(j)); };
   if (p === '/pipeline') { if (v[0]?.[0] === 'BLPOP' && !L('upd').length) await new Promise((r) => setTimeout(r, 300)); return out(run(v).map((result) => ({ result }))); }
   const m = p.split('/').pop(); calls.push({ m, v });
-  if (m === 'sendMessage' || m === 'editMessageText') {
+  if (SCREEN.includes(m)) {
     if (v.text.length > 9000) return out({ ok: false, error_code: 400, description: 'too long' });
     for (const b of (v.reply_markup?.inline_keyboard || []).flat()) assert.ok(b.url || b.copy_text || Buffer.byteLength(b.callback_data) <= 64, JSON.stringify(b));
   }
-  out({ ok: true, result: m === 'getMe' ? { username: 'fixture_bot' } : { message_id: calls.length } });
+  out({ ok: true, result: m === 'getMe' ? { username: 'fixture_bot' } : tgResult(m, calls.length) });
 });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 base = 'http://127.0.0.1:' + srv.address().port;
@@ -82,7 +83,7 @@ async function hook(u) {
   calls.length = 0;
   await fetch(base + '/api/tg', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': sig }, body: JSON.stringify({ update_id: uid++, ...u }) });
   assert.deepEqual(errors, []);
-  return { s: calls.filter((c) => ['sendMessage', 'editMessageText'].includes(c.m)).at(-1)?.v, toast: calls.find((c) => c.m === 'answerCallbackQuery')?.v.text };
+  return { s: calls.filter((c) => SCREEN.includes(c.m)).at(-1)?.v, toast: calls.find((c) => c.m === 'answerCallbackQuery')?.v.text };
 }
 const tap = (data) => hook({ callback_query: { id: 'q', data, from: { id: 42 }, message: { message_id: 7, chat } } });
 const say = (text) => hook({ message: { text, chat, from: { id: 42 } } });

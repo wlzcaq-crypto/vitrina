@@ -1,3 +1,4 @@
+import {botMenu,botPaint} from '../lib/bot-menu.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -30,12 +31,12 @@ test('actual serialized webhook, owner only offline+online continuity, no remote
  const H={redis:async cmds=>{if(cmds[0][0]==='HGET')return ['dummy',owner,alive?'1':null,'0','UTC','0'];return memdb.db(cmds)},body:async req=>req.body,send:(_,code)=>code};
  const sandbox={require:n=>{assert.equal(n,'crypto');return {createHash,timingSafeEqual}},Buffer,Date,JSON,process:{env:{HUB_SECRET:'local-fixture'}},console,fetch:async(url,params)=>{const j=JSON.parse(params.body);assert.equal(url.split('/')[3],'botdummy');assert.equal(String(j.chat_id||owner),owner);calls.push({url,...j});return {json:async()=>({ok:true,result:{message_id:1}})}}};
  const generated=process.env.QP_WEBHOOK_FILE?fs.readFileSync(process.env.QP_WEBHOOK_FILE,'utf8'):null;
- let handler;if(generated){const c={...sandbox,module:{exports:{}},require:(x)=>x==='../lib/hub.js'?H:sandbox.require(x)};vm.runInNewContext(generated,c);handler=c.module.exports}else{const factory=vm.runInNewContext('('+hubTgMain.toString()+')',sandbox);handler=factory(H,{searchGroups:GROUPS,siteFilters:SITE_FILTERS,statuses:[],icons:{}},()=>{},planService)}
+ let handler;if(generated){const c={...sandbox,module:{exports:{}},require:(x)=>x==='../lib/hub.js'?H:sandbox.require(x)};vm.runInNewContext(generated,c);handler=c.module.exports}else{const factory=vm.runInNewContext('('+hubTgMain.toString()+')',sandbox);handler=factory(H,{searchGroups:GROUPS,siteFilters:SITE_FILTERS,statuses:[],icons:{}},()=>{},planService,undefined,undefined,undefined,botMenu,botPaint)}
  const header=createHash('sha256').update('local-fixture:tg').digest('hex');const post=u=>handler({method:'POST',headers:{'x-telegram-bot-api-secret-token':header},body:{update_id:++uid,...u}},{});
  const msg=(from,text,type='private')=>({message:{message_id:uid,chat:{id:27,type},from:{id:from},text}});
  const read=()=>JSON.parse(memdb.rows.get('bot:search-plan:1:27')||'null');
  const cb=act=>({callback_query:{id:'c',from:{id:27},message:{message_id:1,chat:{type:'private',id:27}},data:'qp:'+read().id+':'+read().rev+':'+act}});
  assert.equal(await post(msg(41,'/search')),200);assert.equal(await post(msg(27,'/search','group')),200);assert.equal(read(),null);
  await post(msg(27,'/search'));assert.equal(read().status,'draft');alive=true;
- await post(msg(27,'/city Пермь'));await post(msg(27,'/query кондитерская'));await post(cb('review'));await post(cb('confirm'));assert.equal(read().status,'queued');assert(calls.some(x=>x.text?.includes('Подтвердите новый поиск')));await post(cb('cancel'));assert.equal(read().status,'cancelled');
+ await post(msg(27,'/city Пермь'));await post(msg(27,'/query кондитерская'));await post(cb('review'));await post(cb('confirm'));assert.equal(read().status,'queued');assert(calls.some(x=>(x.text||x.caption)?.includes('Подтвердите новый поиск')));await post(cb('cancel'));assert.equal(read().status,'cancelled');
 });
