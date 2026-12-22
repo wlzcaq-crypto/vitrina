@@ -41,7 +41,7 @@ function announce(list) {
     const key = n.id + '|' + n.at;
     if (seenNews.has(key)) continue;
     seenNews.add(key);
-    const head = n.kind === 'no' ? `Отказ: «${n.name}»` : n.kind === 'yes' ? `Ответили с интересом: «${n.name}»` : `Ответили: «${n.name}»`;
+    const head = n.rude ? `Грубый отказ, теперь в чёрном списке: «${n.name}»` : n.kind === 'no' ? `Отказ: «${n.name}»` : n.kind === 'yes' ? `Ответили с интересом: «${n.name}»` : `Ответили: «${n.name}»`;
     // кнопка ведёт сразу к переписке и черновику ответа (drawer.js сам импортирует этот файл, поэтому грузим по нажатию)
     toastAction(`${head}${n.ch ? ` (${NAMES[n.ch] || n.ch})` : ''}${n.text ? `: ${n.text.slice(0, 120)}` : ''}`, 'Открыть ответ', async () => (await import('./drawer.js')).openDrawer(n.id, 'msg'), 15000);
     try {

@@ -240,7 +240,7 @@ function statusSelect(l) {
 function footer(l) {
   return `${statusSelect(l)}<span class="grow"></span>
 <button class="btn ghost${l.pinned ? ' on' : ''}" data-act="pin" aria-pressed="${l.pinned ? 'true' : 'false'}" title="${l.pinned ? 'Открепить' : 'Закрепить сверху списка'}">${icon('tack')}</button>
-<button class="btn ghost" data-act="block" title="${l.blocked ? 'Уже в чёрном списке: в поиске не появится' : 'В чёрный список: больше не показывать в поиске'}" ${l.blocked ? 'disabled' : ''}>${icon('ban')}</button>
+<button class="btn ghost" data-act="block" title="${l.blocked ? 'Уже в чёрном списке: не пишем и не показываем в поиске' : 'В чёрный список: больше не писать и не показывать в поиске'}" ${l.blocked ? 'disabled' : ''}>${icon('ban')}</button>
 <button class="btn ghost danger" data-act="del" title="Удалить из базы">${icon('trash')}</button>
 ${l.status === 'new' ? `<button class="btn" data-act="to-work">В работу</button>` : ''}
 ${['work', 'demo'].includes(l.status) ? `<button class="btn" data-act="mark-sent">${icon('send')}Отправлено</button>` : ''}
@@ -444,12 +444,14 @@ ${verificationFields('c', l)}
 }
 
 // ───────── сообщение ─────────
+const blockedNote = (l) => (l.blocked ? `<div class="notice" style="margin:0">${icon('ban')}<div><b>В чёрном списке.</b> ${l.reply?.rude ? 'Заведение грубо отказало. ' : ''}Программа не напишет ему ни в одном мессенджере, даже если найдёт заново.<div style="margin-top:8px"><button class="btn sm" data-act="unblock">Убрать из чёрного списка</button></div></div></div>` : '');
 function message(l) {
   const m = msg[l.id] || { text: '', ai: false, loading: true };
   const c = l.contacts || {};
   const hasLink = !!l.demo?.publishedUrl;
   const wa = c.whatsapp, tg = c.telegram;
   return `
+${blockedNote(l)}
 ${replyBlock(l)}
 ${touchesBlock(l)}
 <div class="sect"><div class="row"><div class="seg">${[...variantsFor(state.settings).map((v) => [v.id, `${v.label}${v.rate ? ` <span class="rate">${v.rate}%</span>` : ''}`, v.hint]), ...((l.touches || []).length ? [['followup', 'Напоминание <span class="rate">10%</span>', 'Писал на прошлой неделе, заметил ещё одну вещь, могу рассказать']] : [])].map(([k, n, t]) => `<button data-act="variant" data-v="${k}" class="${variant === k ? 'on' : ''}" title="${esc(t)}">${n}</button>`).join('')}</div><span class="grow"></span>
@@ -597,11 +599,18 @@ async function onClick(e) {
         return checkedUrl ? copyText(checkedUrl) : toast('Ссылка не подтверждена. Опубликуйте демо заново.', 'err');
       }
       case 'block': {
-        if (!(await confirmModal({ title: `Добавить «${l.name}» в чёрный список?`, text: 'Заведение останется в базе, но в новых поисках больше не появится, даже если найдётся в другом источнике. Убрать из списка можно в настройках.', ok: 'В чёрный список', danger: false }))) return;
+        if (!(await confirmModal({ title: `Добавить «${l.name}» в чёрный список?`, text: 'Заведение останется в базе, но программа больше не напишет ему ни в одном мессенджере и не покажет в новых поисках, даже если найдёт в другом источнике. Убрать из списка можно здесь же, на вкладке «Сообщение», или в настройках.', ok: 'В чёрный список', danger: false }))) return;
         const out = await api('/api/blacklist', { body: { ids: [id], reason: 'вручную' } });
         out.leads.forEach(upsert);
         state.blacklist = out.total;
-        toast('В чёрном списке: в поиске больше не появится');
+        toast('В чёрном списке: больше не напишу и не покажу в поиске');
+        return;
+      }
+      case 'unblock': {
+        const out = await api('/api/blacklist/unblock', { body: { id } });
+        state.blacklist = out.total;
+        upsert(out.lead);
+        toast('Убрано из чёрного списка');
         return;
       }
       case 'touch': {

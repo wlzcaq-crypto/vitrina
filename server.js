@@ -1856,7 +1856,7 @@ async function api(req, res, url) {
     else if (b.source) ids = all.filter((l) => l.source === b.source).map((l) => l.id);
     else if (b.all === true) ids = all.map((l) => l.id);
     else return json(res, 400, { error: 'Укажите, что удалять: ids, status, kind или all' });
-    if (b.block) for (const id of ids) store.blockLead(store.getLead(id), b.reason || 'удалён с запретом');
+    if (b.block) store.blockMany(ids, b.reason || 'удалён с запретом');
     const removed = store.removeMany(ids);
     removed.forEach(removeLeadFiles);
     return json(res, 200, { deleted: removed.length, ids: removed.map((l) => l.id), unpublished: removed.filter((l) => l.demo?.publishedUrl).length });
@@ -1980,20 +1980,22 @@ async function api(req, res, url) {
     // { ids, reason, remove }: занести заведения в список; remove: true ещё и убрать их из базы
     const b = await readBody(req);
     const ids = (Array.isArray(b.ids) ? b.ids : []).map(String);
-    let n = 0;
-    for (const id of ids) if (store.blockLead(store.getLead(id), b.reason || '')) n++;
+    const n = store.blockMany(ids, b.reason || '');
     let removed = [];
     if (b.remove) {
       removed = store.removeMany(ids);
       removed.forEach(removeLeadFiles);
-    } else for (const id of ids) store.patchLead(id, { blocked: true, ...(store.getLead(id)?.status === 'new' ? { status: 'rejected', statusAt: Date.now() } : {}) });
+    } else for (const id of ids) store.patchLead(id, { ...(store.getLead(id)?.status === 'new' ? { status: 'rejected', statusAt: Date.now() } : {}) });
     return json(res, 200, { blocked: n, removed: removed.map((l) => l.id), leads: b.remove ? [] : ids.map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo), total: store.blacklist().length });
+  }
+  // вернуть из карточки: { id } карточки
+  if (p === '/api/blacklist/unblock' && m === 'POST') {
+    const lead = store.unblockLead(String((await readBody(req)).id || ''));
+    return lead ? json(res, 200, { lead: withDemoInfo(lead), total: store.blacklist().length }) : json(res, 404, { error: 'Карточка не найдена' });
   }
   if (parts[1] === 'blacklist' && parts[2] && m === 'DELETE') {
     const id = parts[2];
-    const entry = store.blacklist().find((e) => e.id === id);
     const n = store.unblock(id);
-    if (entry?.leadId && store.getLead(entry.leadId)) store.patchLead(entry.leadId, { blocked: false });
     return json(res, 200, { removed: n, total: store.blacklist().length });
   }
 
@@ -2250,6 +2252,10 @@ async function api(req, res, url) {
     // Переход в мессенджер с вставленным текстом: /api/leads/:id/go/wa|tg|max|vk
     if (sub === 'go' && m === 'GET') {
       const ch = parts[4];
+      if (lead.blocked) {
+        res.writeHead(403, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end('<p style="font:16px sans-serif">Заведение в чёрном списке, писать ему нельзя. Убрать из списка можно в карточке, вкладка «Сообщение».</p>');
+      }
       const c = sanitizeContacts(lead.contacts);
       const r = await readyMessage(lead);
       const t = encodeURIComponent(r.text);

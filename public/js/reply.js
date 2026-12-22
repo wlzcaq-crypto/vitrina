@@ -32,7 +32,9 @@ export function replyBlock(l) {
   if (!l.reply?.text) return '';
   const ch = NAMES[l.reply.ch] || '';
   const no = l.reply.kind === 'no';
-  const head = `<div class="sect-h"><h3>${no ? 'Отказ' : 'Ответ клиенту'}${ch ? ` · ${ch}` : ''}</h3><span class="grow"></span><span class="muted small">Клиент написал ${when(l.reply.at)}</span></div>`;
+  const head = `<div class="sect-h"><h3>${no ? (l.reply.rude ? 'Грубый отказ' : 'Отказ') : 'Ответ клиенту'}${ch ? ` · ${ch}` : ''}</h3><span class="grow"></span><span class="muted small">Клиент написал ${when(l.reply.at)}</span></div>`;
+  // писать ему нельзя: ни поля, ни черновика. Почему и как вернуть, сказано выше (blockedNote в drawer.js)
+  if (l.blocked) return `<div class="sect rp">${head}${talkHtml(l)}</div>`;
   const ai = !!state.settings.has?.ai;
   const now = busy.get(l.id);
   if (!waitsAnswer(l)) {
