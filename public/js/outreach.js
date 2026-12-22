@@ -211,7 +211,8 @@ async function runTest(body, onStep, alive = () => true) {
 }
 // Что будет при «По очереди»: сколько заведений получит каждый текст и кто в сравнение не попадёт
 function rotateHint(p) {
-  if (runOpts.variant !== ROTATE || !p.go.length) return '';
+  if (!p.go.length || runOpts.variant === 'followup') return '';
+  if (runOpts.variant !== ROTATE) return '<p class="hint"><button type="button" class="btn sm" data-rotate>Слать разные тексты по очереди</button> Программа сравнит, на какой отвечают чаще.</p>';
   const n = {};
   for (const x of p.go) if (x.variant) n[x.variant] = (n[x.variant] || 0) + 1;
   const rest = p.go.filter((x) => !x.variant && !x.followup).length;
@@ -276,6 +277,7 @@ ${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.leng
         if (btn.isConnected) draw(r).catch(() => {});
       }
     });
+    $('[data-rotate]',r)?.addEventListener('click',()=>{runOpts.variant=ROTATE; draw(r).catch(err=>toast(err.message,'err'));});
     $('#queue-variant',r)?.addEventListener('change',e=>{runOpts.variant=e.target.value; draw(r).catch(err=>toast(err.message,'err'));});
     const details=$('#queue-preview',r);
     details?.addEventListener('toggle',async()=>{
