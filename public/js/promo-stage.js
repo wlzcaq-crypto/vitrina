@@ -178,6 +178,17 @@ function bubble(text, y, t, { mine = false, size = 56, fill, color }) {
   return y + h;
 }
 
+// Где на снимке кончается содержимое: ниже только ровный фон, листать туда незачем
+function contentEnd(img) {
+  const w = 64, h = Math.min(4000, Math.round(img.height / 4)), c = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
+  c.drawImage(img, 0, 0, w, h);
+  const px = c.getImageData(0, 0, w, h).data, last = (h - 1) * w * 4;
+  for (let y = h - 1; y >= 0; y--) for (let x = 0; x < w; x++) for (let k = 0; k < 3; k++) {
+    if (Math.abs(px[(y * w + x) * 4 + k] - px[last + k]) > 10) return Math.min(img.height, ((y + 1) / h) * img.height + 40);
+  }
+  return img.height;
+}
+
 // ───────── сцены ─────────
 const S = {
   intro(t, d) {
@@ -273,7 +284,7 @@ const S = {
     phone(x, PHONE_Y, () => {
       g.fillStyle = '#fff'; g.fillRect(x, PHONE_Y, SCREEN.w, SCREEN.h);
       if (B.type === 'site' && imgs.shot) {
-        const s = SCREEN.w / imgs.shot.width, extra = Math.max(0, imgs.shot.height * s - SCREEN.h);
+        const s = SCREEN.w / imgs.shot.width, extra = Math.max(0, (imgs.shotEnd ||= contentEnd(imgs.shot)) * s - SCREEN.h);
         g.drawImage(imgs.shot, x, PHONE_Y - extra * inOut(prog(t, d * 0.45, 1.6)), SCREEN.w, imgs.shot.height * s);
       } else {
         g.textAlign = 'left';
