@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 process.env.VITRINA_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'vitrina-bot-update-'));
 const { botUpdate } = await import('../lib/bot-update.js');
+const { updateHold } = await import('../lib/update-hold.js');
 const upd = await import('../lib/updater.js');
 const { VERSION } = await import('../lib/version.js');
 
@@ -16,8 +17,8 @@ function rig(o = {}) {
   const r = { log, shown, up, out, saved: o.saved || null, busy: '', old: false, version: '0.5.3', ...o.r };
   let polls = 0;
   const local = async (u, q = {}) => {
+    if (u === '/api/update/install') return r.hold.around(async () => { log.push('update/install'); if (o.fail) throw new Error('не вышло'); }, { to: up.latest.version, bot: !!q.body?.bot });
     if (q.method) log.push(u.replace('/api/', ''));
-    if (o.fail === u) throw new Error('не вышло');
     if (u === '/api/update/download') { up.download = { state: 'loading', got: 0, total: 10 }; return structuredClone(up); }
     if (u === '/api/update') { if (++polls > 1) up.download = o.broken ? { state: 'error', error: 'нет сети' } : { state: 'done' }; return structuredClone(up); }
     if (u === '/api/outreach/send/pause') { out.manuallyPaused = true; setTimeout(() => { log.push('дописано'); out.inFlight = false; }, 25); }
@@ -25,7 +26,8 @@ function rig(o = {}) {
     if (u === '/api/hub/check') return { ok: true };
     return { send: { ...out } };
   };
-  r.bot = botUpdate({ local, show: async (id, t, kb) => shown.push([t, kb]), send: async (t, kb) => shown.push([t, kb]), status: () => up, version: r.version, busy: () => r.busy, leave: async () => log.push('копия базы'), get: () => r.saved, set: (x) => (r.saved = x), hubOld: () => r.old }, { every: 2, letterWait: o.letterWait || 1000 });
+  r.hold = updateHold({ local, get: () => r.saved, set: (x) => (r.saved = x), version: r.version }, { every: 2, letterWait: o.letterWait || 1000 });
+  r.bot = botUpdate({ local, show: async (id, t, kb) => shown.push([t, kb]), send: async (t, kb) => shown.push([t, kb]), status: () => up, version: r.version, busy: () => r.busy, leave: async () => log.push('копия базы'), get: () => r.saved, set: (x) => (r.saved = x), hubOld: () => r.old }, { every: 2 });
   return r;
 }
 
@@ -40,9 +42,10 @@ test('Установка ждёт скачивания и начатого со�
   const r = rig({ out: { running: true, inFlight: true } });
   assert.match(await r.bot.install(7), /Начинаю/); assert.match(await r.bot.install(7), /Уже/);
   await wait(() => r.log.includes('update/install'));
-  assert.deepEqual(r.log, ['update/download', 'outreach/send/pause', 'дописано', 'копия базы', 'update/install']);
+  assert.deepEqual(r.log, ['update/download', 'копия базы', 'outreach/send/pause', 'дописано', 'update/install']);
   assert.equal(r.saved.resume, true); assert.equal(r.saved.to, '0.5.4');
   const n = rig({ saved: r.saved, r: { version: '0.5.4' }, out: { manuallyPaused: true } });
+  assert.equal(await n.bot.news(), null, 'сначала возвращаем рассылку'); await n.hold.after();
   const msg = await n.bot.news(); assert.match(msg[0], /теперь стоит Витрина 0\.5\.4/); assert.match(msg[0], /продолжилась/); assert.deepEqual(n.log, ['outreach/send/resume']);
   assert.equal(await n.bot.news(), null, 'сообщаем один раз');
 });
@@ -54,13 +57,20 @@ test('Паузу, которую поставил человек, обновле
 test('Сбой скачивания или установки: рассылка идёт дальше, запись о ней стёрта', async () => {
   let r = rig({ broken: true, out: { running: true } }); await r.bot.install(7); await wait(() => /нет сети/.test(r.shown.at(-1)?.[0]));
   assert.ok(!r.log.includes('update/install') && !r.log.includes('outreach/send/pause'));
-  r = rig({ fail: '/api/update/install', out: { running: true } }); await r.bot.install(7); await wait(() => /не вышло/.test(r.shown.at(-1)?.[0]));
+  r = rig({ fail: true, out: { running: true } }); await r.bot.install(7); await wait(() => /не вышло/.test(r.shown.at(-1)?.[0]));
   assert.equal(r.log.at(-1), 'outreach/send/resume'); assert.equal(r.saved, null);
   assert.match(await r.bot.install(7), /Начинаю/, 'можно попробовать ещё раз');
 });
 test('Не встало или вернулось через сутки: рассылка сама не продолжается', async () => {
-  const r = rig({ saved: { from: '0.5.3', to: '0.5.4', at: Date.now() - 864e5, resume: true } });
-  const m = await r.bot.news(); assert.match(m[0], /не встала/); assert.match(m[0], /на паузе/); assert.deepEqual(r.log, []);
+  const r = rig({ saved: { from: '0.5.3', to: '0.5.4', at: Date.now() - 864e5, resume: true, bot: true } });
+  await r.hold.after(); const m = await r.bot.news(); assert.match(m[0], /не встала/); assert.match(m[0], /на паузе/); assert.deepEqual(r.log, []);
+});
+test('Кнопка в программе, бота нет: рассылка тоже цела', async () => {
+  const r = rig({ out: { running: true, inFlight: true } });
+  await r.hold.around(async () => r.log.push('ставлю'), { to: '0.5.4' });
+  assert.deepEqual(r.log, ['outreach/send/pause', 'дописано', 'ставлю']); assert.equal(await r.bot.news(), null);
+  await r.hold.after(); assert.equal(r.log.at(-1), 'outreach/send/resume'); assert.equal(r.saved, null);
+  const s = rig({ out: { running: true, inFlight: true }, letterWait: 5 }); await assert.rejects(s.hold.around(async () => s.log.push('ставлю')), /не дописала/); assert.ok(!s.log.includes('ставлю')); assert.equal(s.log.at(-1), 'outreach/send/resume');
 });
 test('Во время поиска сначала спрашиваем', async () => {
   const r = rig({ r: { busy: 'Идёт поиск' } }); await r.bot.install(7); assert.ok(buttons(r.shown.at(-1)).includes('pU:ok')); assert.deepEqual(r.log, []);

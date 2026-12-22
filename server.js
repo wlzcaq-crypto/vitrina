@@ -40,7 +40,8 @@ import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js'
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createOutreachApi, markSource, manualSource, autoQueue } from './lib/outreach.js';
-import { updateApi, startUpdateLoop } from './lib/updater.js';
+import { updateApi, startUpdateLoop, install as installUpdate, status as updStatus } from './lib/updater.js';
+import { updateHold } from './lib/update-hold.js';
 import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
 import * as autostart from './lib/autostart.js';
@@ -215,6 +216,17 @@ async function printer() {
 }
 // адрес этого сервера для браузера, который делает снимки и PDF
 const selfUrl = (rel) => `http://127.0.0.1:${PORT}${rel}`;
+const hold = updateHold({
+  local: async (u, o = {}) => {
+    const r = await fetch(selfUrl(u), o.method ? { method: o.method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(o.body || {}) } : {});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Ошибка ' + r.status);
+    return j;
+  },
+  get: () => store.settings().updating,
+  set: (x) => store.updateSettings({ updating: x }),
+  version: VERSION,
+});
 const DOCS_DIR = () => {
   const d = path.join(store.SITES_DIR, '_docs');
   fs.mkdirSync(d, { recursive: true });
@@ -1349,6 +1361,15 @@ async function api(req, res, url) {
   // расширение браузера (lib/extapi.js)
   if (p.startsWith('/api/ext/')) return (extApi ||= createExtApi({ json, readBody, withDemoInfo, enrichLead }))(req, res, url);
   // обновления программы из GitHub Releases (lib/updater.js)
+  if (p === '/api/update/install' && m === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    // рассылку придерживаем, только если правда есть что ставить
+    if (updStatus().installKind === 'auto' && updStatus().download.state === 'done') {
+      try {
+        return json(res, 200, await hold.around(() => installUpdate(shutdown), { to: updStatus().latest?.version, bot: b?.bot === true }));
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+  }
   if (p === '/api/update' || p.startsWith('/api/update/')) return updateApi(req, res, url, { json, shutdown });
   // Telegram-бот: пульт программы (lib/tgbot.js)
   if (p === '/api/tgbot' || p.startsWith('/api/tgbot/')) return tgbotApi(req, res, url, { json, readBody });
@@ -1404,7 +1425,7 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgUpdating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
@@ -2228,7 +2249,8 @@ export const ready = new Promise((resolve, reject) => {
   setInterval(() => store.autoBackup(), 3 * 3600e3).unref();
   startHubLoop();
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
-  startUpdateLoop(); // проверка новой версии на GitHub раз в 6 часов
+  startUpdateLoop(); // проверка новой версии на GitHub каждую минуту
+  setTimeout(() => hold.after().catch((e) => console.error('Рассылка после обновления:', e.message)), 10000); // вернуть рассылку, которую придержало обновление
   care.start(); // сайты клиентов на обслуживании и напоминания об оплате (lib/care.js)
   startDiscord(); // статус «Играет в Storefront Tycoon» в Discord (lib/discord.js)
   server.listen(PORT, '127.0.0.1', () => {
