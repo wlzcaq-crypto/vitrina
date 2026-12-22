@@ -118,31 +118,23 @@
 .st-body.replay .fnl-b i, .st-body.replay .st-bar i { animation-duration: 1.4s; }
 .tt-btn.on { border-color: var(--accent); color: var(--accent); }
 .tt-panel { gap: 16px; }
-.tt-top { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
-.tt-top > div:first-child { flex: 1; min-width: 240px; display: grid; gap: 4px; }
+.tt-top { display: flex; gap: 12px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .tt-acts { display: flex; gap: 8px; flex-wrap: wrap; }
-.tt-earn { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 16px; align-items: end; padding: 14px 16px; border: 1px solid rgba(232,163,61,.35); border-radius: 10px; background: rgba(232,163,61,.06); }
-.tt-earn .field { display: grid; gap: 6px; margin: 0; }
-.tt-earn .field span { font-size: 13px; color: var(--t1); }
-.tt-earn .inp { font-size: 18px; height: 40px; }
-.tt-earn p { margin: 0; }
-@media (max-width: 800px) { .tt-earn { grid-template-columns: 1fr; } }
-.tt-nums { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 12px; }
-.tt-nums .field { display: grid; gap: 4px; margin: 0; }
-.tt-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.tt-rows { display: grid; gap: 6px; align-content: start; }
-.tt-rows-h, .tt-row { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, .8fr)) minmax(0, 1fr) 32px; gap: 6px; align-items: center; }
-.tt-rows-h { font-size: 12px; color: var(--t3); }
-.tt-rows-h b { color: var(--t1); font: 500 13px/20px var(--sans); }
-.tt-row .inp { height: 32px; padding: 0 8px; min-width: 0; }
-.tt-row .btn { height: 32px; width: 32px; padding: 0; justify-content: center; }
-.tt-add { justify-self: start; }
+.tt-top .seg { flex: none; }
+.tt-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.tt-panel .field { display: grid; gap: 6px; margin: 0; }
+.tt-panel .field > span { font-size: 13px; line-height: 18px; color: var(--t2); }
+.tt-panel .field small { font-size: 12px; line-height: 16px; }
+.tt-panel p { margin: 0; }
+.tt-sum { color: var(--t1); font-size: 14px; }
+.tt-note { padding: 4px 10px; border: 1px solid var(--line-2); border-radius: 8px; color: var(--t1); font-size: 14px; line-height: 20px; white-space: nowrap; }
+.st-grid.one { grid-template-columns: 1fr; }
 .tt-hint { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: var(--raised); border: 1px solid var(--line); color: var(--t2); font-size: 13px; z-index: 50; animation: tt-fade 3.2s var(--ease) both; pointer-events: none; }
 @keyframes tt-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 body.tt-rec .app { grid-template-columns: 1fr; }
 body.tt-rec .stats-page { max-width: none; }
-body.tt-rec .side, body.tt-rec .tt-panel, body.tt-rec .tt-hide-rec, body.tt-rec .upd-bar { display: none !important; }
-@media (max-width: 1100px) { .tt-two { grid-template-columns: 1fr; } }
+body.tt-rec .side, body.tt-rec .tt-panel, body.tt-rec .tt-btn, body.tt-rec .upd-bar, body.tt-rec .ai-fab, body.tt-rec .ai-panel, body.tt-rec .outreach-bar, body.tt-rec .bd-box, body.tt-rec #toasts { display: none !important; }
+@media (max-width: 1100px) { .tt-nums { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ── чёрный список в настройках ── */
 .bl-list .docs { max-height: 360px; overflow: auto; }
