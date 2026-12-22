@@ -17,10 +17,10 @@ async function tick() {
     const news = r.news || [];
     // самое важное первым; первые открытия случаются сами при публикации, о них молчим
     const of = (t) => news.find((x) => x.t === t && (t !== 'open' || x.opens > AUTO_OPENS));
-    const pick = of('want') || of('lead') || of('view') || of('open');
+    const pick = of('want') || of('lead') || of('edit') || of('view') || of('open');
     if (!pick) return;
     const more = news.length > 1 ? ` и ещё ${news.length - 1}` : '';
-    const msg = { want: 'Хотят такой сайт', lead: 'Заявка с сайта', view: 'Смотрели демо', open: 'Открыли демо' }[pick.t] + ` «${pick.name}»${more}`;
+    const msg = { want: 'Хотят такой сайт', lead: 'Заявка с сайта', edit: 'Клиент меняет сайт', view: 'Смотрели демо', open: 'Открыли демо' }[pick.t] + ` «${pick.name}»${more}`;
     toastAction(msg, 'Открыть', () => openDrawer(pick.id), 12000);
   } catch {
     /* нет сети: попробуем позже */

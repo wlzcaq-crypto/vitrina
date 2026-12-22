@@ -96,8 +96,30 @@ test('Компьютер выключился: в боте есть всё ме�
   assert.ok(btn(s, /Писать по очереди · 4$/)); // напомнить + три новых; без контактов не предлагаем
   assert.ok(btn(s, /Кому написать первым · 2$/));
 });
+test('Очередь спрашивает мессенджер, показывает только его, остальных не трогает', async () => {
+  const was = JSON.stringify([...H('li')]);
+  let { s } = await tap('wq:all'); assert.match(s.text, /В каком мессенджере/);
+  assert.ok(btn(s, /MAX · 4$/)); assert.ok(btn(s, /ВК · 1$/)); assert.ok(btn(s, /Все сразу · 4$/));
+  s = (await tap(btn(s, /ВК/).callback_data)).s; assert.match(s.text, /Новое &lt;А&gt;/); assert.match(s.text, /ВКонтакте, в очереди 1/);
+  assert.equal(btn(s, /🔵/).url, 'https://vk.me/novoe'); assert.ok(!btn(s, /WhatsApp|Telegram|MAX/)); assert.doesNotMatch(s.text, /🟣/);
+  s = (await tap(btn(s, /Пропустить/).callback_data)).s; assert.match(s.text, /остались: 1/); assert.match(s.text, /Без ВКонтакте: 3/);
+  s = (await tap(btn(s, /Пройти/).callback_data)).s; assert.match(s.text, /Новое/); assert.ok(!btn(s, /WhatsApp/));
+  assert.match((await tap(btn(s, /Мессенджер/).callback_data)).s.text, /В каком/);
+  s = (await tap('wq:all.max')).s; assert.match(s.text, /🟣 MAX: <code>\+79/); assert.ok(!btn(s, /WhatsApp|Telegram|🔵/));
+  assert.equal(JSON.stringify([...H('li')]), was, 'пропуск ничего не меняет'); assert.equal(L('pend').length, 0);
+  // отметка и отмена остаются в том же мессенджере
+  s = (await tap('wq:all.vk')).s; s = (await tap(btn(s, /Написал/).callback_data)).s; assert.match(s.text, /ВКонтакте: писать больше некому/);
+  s = (await tap(btn(s, /Отменить/).callback_data)).s; assert.match(s.text, /Новое/); assert.ok(!btn(s, /WhatsApp/));
+  // копия базы от прежней версии: мессенджеров в строке нет, смотрим карточку
+  for (const [k, v] of H('li')) { const x = JSON.parse(v); delete x.mg; H('li').set(k, JSON.stringify(x)); }
+  s = (await tap('wq:all.vk')).s; assert.match(s.text, /Новое/);
+  s = (await tap(btn(s, /Пропустить/).callback_data)).s; assert.match(s.text, /дошла до конца/);
+  H('li').clear(); for (const [k, v] of JSON.parse(was)) H('li').set(k, v);
+  for (const k of ['aaaa0001']) { const c = JSON.parse(H('lc').get(k)); assert.equal(c.s, 'new'); }
+  db.set('pend', []);
+});
 test('Очередь: напоминания первыми, текст в ссылке, дальше, отмена, пропуск, отказ', async () => {
-  let { s } = await tap('wq:all'); assert.match(s.text, /Пора напомнить/); assert.match(s.text, /Напоминание/);
+  let { s } = await tap('wq:all.any'); assert.match(s.text, /Пора напомнить/); assert.match(s.text, /Напоминание/);
   assert.match(btn(s, /WhatsApp/).url, /^https:\/\/wa\.me\/79\d+\?text=%/);
   const done = btn(s, /Написал/).callback_data;
   let r = await tap(done); s = r.s; assert.match(s.text, /Записал: «Пора напомнить»/); assert.match(s.text, /Новое &lt;А&gt; &amp; Б/); assert.match(s.text, /в очереди 3/);
@@ -165,7 +187,8 @@ test('Компьютер включился: все правки в базе п�
 test('При включённом компьютере те же кнопки отвечает программа', async () => {
   const ask = async (u, re) => { calls.length = 0; await hook(u); return (await wait(re, () => calls.find((c) => re.test(c.v.text || '')))).v; };
   const cb = (data) => ({ callback_query: { id: 'q', data, from: { id: 42 }, message: { message_id: 7, chat } } });
-  let s = await ask(cb('wq:all'), /в очереди|Писать больше некому/);
+  let s = await ask(cb('wq:all'), /В каком мессенджере|Писать больше некому/);
+  s = await ask(cb('wq:all.max'), /в очереди|дошла до конца|исать больше некому/);
   s = await ask(cb('fd:all:0'), /Сколько &lt;стоит/); s = await ask(cb('hi:aaaa0003'), /Мы писали/);
   await hook(cb('sm:aaaa0003')); await wait('вопрос', () => calls.find((c) => /сумму/.test(c.v.text || '')));
   s = await ask({ message: { text: '7000', chat, from: { id: 42 } } }, /7.000 ₽/);
