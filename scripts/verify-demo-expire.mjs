@@ -77,7 +77,7 @@ async function on(delay) {
 }
 async function off() { const p = pc; await new Promise((r) => { p.once('exit', r); p.kill('SIGTERM'); }); db.delete('pc'); pc = null; }
 after(() => { pc?.kill('SIGKILL'); srv.closeAllConnections(); srv.close(); });
-const removed = () => (fs.existsSync(vlog) ? fs.readFileSync(vlog, 'utf8').trim().split('\n') : []);
+const removed = () => (fs.existsSync(vlog) ? fs.readFileSync(vlog, 'utf8').trim().split('\n').filter((x) => !x.startsWith('GET ')) : []); // чтение адресов демо (lib/demo-links.js) ничего не снимает
 const leads = async () => Object.fromEntries((await (await fetch(`http://127.0.0.1:${PORT}/api/state`)).json()).leads.map((l) => [l.id, l]));
 
 const chat = { id: 42, type: 'private' }, sig = crypto.createHash('sha256').update(SECRET + ':tg').digest('hex');
