@@ -45,6 +45,7 @@ import { parseLeadTable } from './lib/import-table.js';
 import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop, refreshHubKeys } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
 import { wantOffer, withWantPreview } from './lib/want.js';
+import { applyEdit } from './lib/edit.js';
 import { weakPoints } from './lib/weak.js';
 import { pickQuotes } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './lib/promo.js';
@@ -164,6 +165,7 @@ function publicSettings() {
 
 let videoBusy = false;
 let searching = 0; // сколько поисков идёт прямо сейчас
+const searches = new Set(); // они же с подписью, для экрана «Что запущено» в боте
 // Для текста сообщения: конкуренты рядом с сайтом (из того, что поиск видел на картах)
 const msgInfo = (lead) => {
   const d = withDemoInfo(lead);
@@ -1636,7 +1638,7 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgKeys', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('salesGoal' in patch) patch.salesGoal = Math.min(50, Math.max(0, Math.round(Number(patch.salesGoal)) || 0));
@@ -1806,7 +1808,15 @@ async function api(req, res, url) {
   if (p === '/api/search' && m === 'POST') {
     const b = await readBody(req);
     searching++;
-    try { return await runSearch(req, res, b); } finally { searching--; }
+    const list = (x) => (Array.isArray(x) ? x : []).map(String).slice(0, 3).join(', ');
+    const me = { what: [list(b.queries), list(b.cities)].filter(Boolean).join(', ').slice(0, 120), bot: b.fromBot === true };
+    searches.add(me);
+    try { return await runSearch(req, res, b); } finally { searching--; searches.delete(me); }
+  }
+  // что программа делает прямо сейчас (рассылка и мессенджеры: /api/outreach, поиск из бота знает сам бот)
+  if (p === '/api/running' && m === 'GET') {
+    const { mode, name, step, p: done } = videoState;
+    return json(res, 200, { searches: [...searches].filter((x) => !x.bot).map(({ what }) => ({ what })), bulk: bulkDemo.view(), video: videoBusy ? { name, mode, step, p: Math.round(done * 100) } : null });
   }
 
   if (p === '/api/leads' && m === 'POST') {
@@ -2309,6 +2319,16 @@ async function api(req, res, url) {
         if (!lead.demo?.slug) return json(res, 400, { error: 'Демо ещё не создано' });
         const b = await readBody(req);
         return json(res, 200, withDemoInfo(demoExpire.keep(id, b.on !== false)));
+      }
+      // «Перенести в демо»: правки, которые клиент сделал сам кнопкой «Редактировать» (lib/edit.js)
+      if (act === 'edits' && m === 'POST') {
+        const b = await readBody(req), edit = (lead.demo?.edits || []).find((x) => x.sid === String(b.sid || ''));
+        if (!edit || !lead.demo?.config) return json(res, 404, { error: 'Правки не найдены' });
+        const r = applyEdit(lead.demo.config, edit);
+        if (!r.done) return json(res, 409, { error: 'Эти тексты в демо уже другие, переносить нечего' });
+        const saved = await saveDemo(lead, r.config), d = saved.lead.demo;
+        const upd = store.patchLead(id, { demo: { ...d, edits: d.edits.map((x) => (x.sid === edit.sid ? { ...x, done: Date.now() } : x)) } });
+        return json(res, 200, { lead: withDemoInfo(upd), done: r.done, skipped: r.skipped });
       }
       if (act === 'publish' && m === 'POST') {
         const s = store.settings();

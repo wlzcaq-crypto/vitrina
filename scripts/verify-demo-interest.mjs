@@ -106,11 +106,24 @@ test('«Хочу такой сайт»: заявка один раз, лишни
   const live = async (s) => (await (await fetch(base + '/api/e?s=' + s)).json()).want;
   assert.equal(await live('s-press'), true); assert.equal(await live('s-sold'), false); assert.equal(await live('чужой'), false);
 });
+test('Правки клиента: одно сообщение, дальше дополняется; мусор отброшен; продано и отключено молчат', async () => {
+  const e = [['services.0.price', '1 800 ₽', '2 000 ₽'], ['tagline', 'Кофе у дома', 'Кофе & <b>булки</b>'], ['__proto__', 'a', 'b'], ['theme.palette', 'a', 'b']];
+  let { m } = await ev({ s: 's-wrote', v: 'anna', t: 'edit', e: e.slice(0, 1), c: '', ph: 0 });
+  assert.equal(m.m, 'sendMessage'); assert.match(m.v.text, /Прямо сейчас меняет сайт: «Кафе wrote»/); assert.match(m.v.text, /<b>Цена<\/b>: 1 800 ₽ → <b>2 000 ₽<\/b>/);
+  assert.equal((await ev({ s: 's-wrote', v: 'anna', t: 'edit', e: e.slice(0, 1), c: '', ph: 0 })).m, undefined, 'повтор без изменений');
+  ({ m } = await ev({ s: 's-wrote', v: 'anna', t: 'edit', e, c: 'c_ink', ph: 1, end: 1 }));
+  assert.equal(m.m, 'editMessageText'); assert.match(m.v.text, /Менял сайт под себя/); assert.match(m.v.text, /правок: 4/); assert.match(m.v.text, /Кофе &amp; &lt;b&gt;булки/);
+  assert.match(m.v.text, /Поменял цвета/); assert.match(m.v.text, /Примерил свои фото: 1/); assert.ok(!/proto|palette/.test(m.v.text));
+  assert.ok(kb(m.v).some((b) => /wa\.me\/79991112233/.test(b.url || '')));
+  assert.equal((await ev({ s: 's-sold', v: 'q', t: 'edit', e, c: '', ph: 0 })).m, undefined);
+  db.set('botcfg', '{"noinq":1}'); assert.equal((await ev({ s: 's-no', v: 'q', t: 'edit', e, c: '', ph: 0 })).m, undefined); db.delete('botcfg');
+});
 test('Программа забирает визиты и заявку: статус, время просмотра, без повторов', async () => {
   const r = await pullEvents();
   const w = store.getLead('wrote'), p = store.getLead('press'), f = store.getLead('fresh');
   assert.equal(w.demo.visits.length, 2); assert.equal(w.demo.visits[0].d, 100); assert.ok(w.demo.clientOpenAt);
   assert.equal(p.status, 'replied'); assert.equal(p.inquiries[0].want, 'call'); assert.equal(p.seenInquiry, false);
+  assert.equal(w.demo.edits.length, 1); assert.equal(w.demo.edits[0].e.length, 2); assert.equal(w.demo.edits[0].e[0][3], 'Цена'); assert.ok(w.demo.edits[0].cn); assert.equal(r.news.filter((x) => x.t === 'edit' && x.id === 'wrote').length, 1);
   assert.ok(!f.demo.clientOpenAt, 'без нашего сообщения это не клиент');
   assert.equal(r.news.filter((x) => x.t === 'want').length, 1); assert.equal((await pullEvents()).events, 0);
 });

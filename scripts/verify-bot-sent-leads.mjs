@@ -26,7 +26,7 @@ const config={tgToken:'fixture',tgOwner:'42',tgApi:'https://fixture.invalid'};st
 for(const l of fixtures){const actual=store.addLead(l);store.patchLead(actual.id,{touches:l.touches,status:l.status});}
 const query=(cb,extra={})=>({id:'cb',data:cb,from:{id:42},message:{message_id:7,chat:{id:42,type:'private'}},...extra});
 test('Online owner main menu and both tabs render and page via actual callback dispatch; outsider blocked',async()=>{
- calls.length=0;await checkOwnerInteraction({callback_query:query('m')});assert.ok(btns(shown()).some(b=>b.callback_data==='L:autotg:0'));
+ calls.length=0;await checkOwnerInteraction({callback_query:query('mb')});assert.ok(btns(shown()).some(b=>b.callback_data==='L:autotg:0'));
  for(const [f,want] of [['autotg',['b','f']],['autoall',['b','c','f']]]){calls.length=0;await checkOwnerInteraction({callback_query:query('L:'+f+':0')});assert.deepEqual(matches(shown()),want);assert.match(shown().text,/не папка личных чатов/);}
  calls.length=0;await checkOwnerInteraction({callback_query:query('L:autotg:0',{from:{id:99}})});assert.equal(shown(),undefined);
 });
@@ -42,7 +42,7 @@ function offline(records=boot){let reads=0;
  vm.runInNewContext(program,ctx);
  return {click:async(cb,extra={},sig=proof)=>{calls.length=0;const r={};await ctx.module.exports({method:'POST',headers:{'x-telegram-bot-api-secret-token':sig},body:{callback_query:query(cb,extra)}},r);return r;},reads:()=>reads};
 }
-test('PC offline: serialized owner-private webhook returns same two lists without Redis writes',async()=>{const h=offline();await h.click('m');assert.ok(btns(shown()).some(b=>b.callback_data==='L:autotg:0'));
+test('PC offline: serialized owner-private webhook returns same two lists without Redis writes',async()=>{const h=offline();await h.click('mb');assert.ok(btns(shown()).some(b=>b.callback_data==='L:autotg:0'));
  for(const [f,want] of [['autotg',['b','f']],['autoall',['b','c','f']]]){assert.equal((await h.click('L:'+f+':0')).status,200);assert.deepEqual(matches(shown()),want);}
 });
 test('Old snapshots disclose no inferred delivery and explain refresh; private scope and key enforced',async()=>{const h=offline({old:{n:'Старая карточка',s:'sent',tt:[now]}});await h.click('L:autotg:0');assert.match(shown().text,/Один раз откройте/);

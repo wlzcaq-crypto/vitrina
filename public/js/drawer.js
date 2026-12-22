@@ -409,6 +409,16 @@ function videoBlock(l) {
 }
 
 // Открытия и заявки с опубликованного демо (сборщик в Vercel)
+// Клиент сам менял демо кнопкой «Редактировать»: что было, что стало, и перенос в сайт одной кнопкой (lib/edit.js)
+function editsBlock(l) {
+  const x = (l.demo?.edits || []).filter((y) => y.e.length || y.c || y.ph).at(-1);
+  if (!x) return '';
+  const when = new Date(x.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const rows = x.e.map(([, a, b, name]) => `<li><small class="muted">${esc(name)}</small><span><s>${esc(a)}</s> ${b ? `<b>${esc(b)}</b>` : 'убрал'}</span></li>`);
+  if (x.c) rows.push(`<li><small class="muted">Цвета</small><b>${esc(x.cn || x.c)}</b></li>`);
+  if (x.ph) rows.push(`<li><small class="muted">Свои фото</small><span>примерил ${x.ph}, попросите прислать</span></li>`);
+  return `<b class="small">Клиент менял сайт ${when}</b><ul class="inq eds">${rows.join('')}</ul>${x.e.length || x.c ? (x.done ? '<p class="small muted">Правки уже в демо. Опубликуйте его заново, чтобы их увидел клиент.</p>' : `<div class="row"><button class="btn sm" data-act="take-edits" data-sid="${esc(x.sid)}">${icon('check', 14)}Перенести в демо</button></div>`) : ''}`;
+}
 function hubInfo(l) {
   const d = l.demo || {};
   const inq = l.inquiries || [];
@@ -416,7 +426,7 @@ function hubInfo(l) {
   if (!d.beacon) return `<p class="muted small">Опубликовано до подключения сборщика: откроют ли, не узнаем. Опубликуйте ещё раз, ссылка не изменится.</p>`;
   const dt = (t) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const opens = d.opens ? `Открывали ${d.opens} раз: первый ${dt(d.openedAt)}, последний ${dt(d.lastOpenAt)}${d.openCity ? ', ' + esc(d.openCity) : ''}.` : 'Пока не открывали.';
-  const BLOCK = { price: 'цену сайта', more: 'дополнения', ai: 'пробу консультанта', services: 'услуги и цены', booking: 'запись', gallery: 'фото', contacts: 'контакты', rating: 'отзывы', about: 'о заведении', features: 'преимущества', steps: 'как всё проходит', top: 'первый экран' };
+  const BLOCK = { edit: 'правку сайта', price: 'цену сайта', more: 'дополнения', ai: 'пробу консультанта', services: 'услуги и цены', booking: 'запись', gallery: 'фото', contacts: 'контакты', rating: 'отзывы', about: 'о заведении', features: 'преимущества', steps: 'как всё проходит', top: 'первый экран' };
   const v = (d.visits || [])[(d.visits || []).length - 1];
   const seen = v ? Object.keys(v.p || {}).filter((k) => BLOCK[k]).sort((a, b) => v.p[b] - v.p[a]).slice(0, 4).map((k) => BLOCK[k]) : [];
   const visit = v ? `<p class="small muted">Последний просмотр ${dt(v.at)}: ${v.d >= 60 ? Math.floor(v.d / 60) + ' мин ' : ''}${v.d % 60} сек${seen.length ? ', смотрели ' + seen.join(', ') : ''}${v.st ? '. Вид сайта: ' + esc(v.st) : ''}.</p>` : '';
@@ -426,7 +436,7 @@ function hubInfo(l) {
     .reverse()
     .map((x) => `<li><small class="muted">${dt(x.at)}</small><pre>${esc(x.text || Object.entries(x.f || {}).map(([k, v]) => (LAB[k] || k) + ': ' + v).join('\n'))}</pre></li>`)
     .join('');
-  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${visit}${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
+  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${visit}${editsBlock(l)}${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
 }
 
 function contacts(l) {
@@ -641,6 +651,16 @@ async function onClick(e) {
           if (packing.delete(lid) && id === lid) render();
         }
         return;
+      }
+      case 'take-edits': {
+        const was = b.innerHTML;
+        b.disabled = true; b.textContent = 'Переношу…';
+        try {
+          const r = await api(`/api/leads/${id}/demo/edits`, { body: { sid: b.dataset.sid } });
+          upsert(r.lead); render();
+          toast(r.skipped ? `Перенесено правок: ${r.done}. Пропущено: ${r.skipped}, эти тексты вы уже поменяли сами` : 'Правки в демо. Осталось опубликовать его заново', 'ok');
+        } catch (err) { b.disabled = false; b.innerHTML = was; toast(err.message, 'err'); }
+        break;
       }
       case 'shot': {
         busy3 = 'shot'; render();
