@@ -199,10 +199,10 @@ function ghostOut(el, rect) {
   setTimeout(() => g.remove(), 320);
 }
 
-export function syncList(container, items, { key, sig, render, animate = true, tag = 'div' }) {
+export function syncList(container, items, { key, sig, render, animate = true, motion: allowMotion = true, tag = 'div' }) {
   const existing = new Map();
   for (const el of [...container.children]) if (el.dataset.key) existing.set(el.dataset.key, el);
-  const motion = !prefersReduced() && container.isConnected;
+  const motion = allowMotion && !prefersReduced() && container.isConnected;
   const before = new Map();
   if (motion && existing.size <= 240) for (const [k, el] of existing) before.set(k, el.getBoundingClientRect());
   const want = new Set();
@@ -240,10 +240,12 @@ export function syncList(container, items, { key, sig, render, animate = true, t
     el.remove();
   }
   if (!before.size) return;
-  for (const el of container.children) {
+  // сначала меряем все карточки, потом двигаем: вперемешку браузер пересчитывал бы страницу на каждой
+  const after = [...container.children].filter((el) => before.has(el.dataset.key)).map((el) => [el, el.getBoundingClientRect()]);
+  const seen = (r) => r.bottom > 0 && r.top < innerHeight;
+  for (const [el, r1] of after) {
     const r0 = before.get(el.dataset.key);
-    if (!r0) continue;
-    const r1 = el.getBoundingClientRect();
+    if (!seen(r0) && !seen(r1)) continue;
     const dx = r0.left - r1.left, dy = r0.top - r1.top;
     if ((Math.abs(dx) < 1 && Math.abs(dy) < 1) || Math.abs(dy) > innerHeight * 1.5) continue;
     el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'translate(0,0)' }], { duration: 360, easing: FLIP_EASE });
