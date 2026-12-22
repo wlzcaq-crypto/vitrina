@@ -26,17 +26,21 @@ export function setNum(el, to, { dur = 420 } = {}) {
     if (k < 1) el.dataset.raf = String(requestAnimationFrame(step));
   };
   el.dataset.raf = String(requestAnimationFrame(step));
-  if (target !== from) {
-    el.classList.remove('bump');
-    void el.offsetWidth;
-    el.classList.add('bump');
-  }
+  // через animate, а не класс: перезапуск класса заставлял бы браузер заново раскладывать страницу
+  el.animate([{ color: 'var(--accent)', offset: 0 }], { duration: 600, easing: EASE });
 }
 
 // ───────── подсветка под курсором ─────────
 // Карточки получают --mx/--my, а CSS рисует под курсором мягкое нейтральное пятно.
 const LIT = '.lead,.mini,.radio,.stat,.steps3 li,.demo-card,.box';
+let lastMove = null;
 function onPointer(e) {
+  if (!lastMove) requestAnimationFrame(paintSpot); // не чаще одного раза за кадр
+  lastMove = e;
+}
+function paintSpot() {
+  const e = lastMove;
+  lastMove = null;
   const c = e.target.closest?.(LIT);
   if (!c) return;
   const r = c.getBoundingClientRect();

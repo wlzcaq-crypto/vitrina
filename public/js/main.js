@@ -79,6 +79,7 @@ function route() {
   fresh.className = 'main';
   old.replaceWith(fresh);
   fresh.id = 'main-view';
+  document.body.dataset.route = r;
   const navR = r === 'crm' && params.get('due') ? 'due' : r === 'raid' ? 'crm' : r;
   document.querySelectorAll('.nav-i').forEach((a) => a.classList.toggle('on', a.dataset.r === navR));
   document.querySelectorAll('.fun').forEach((a) => a.classList.toggle('on', r === 'crm' && a.dataset.s === params.get('status')));
