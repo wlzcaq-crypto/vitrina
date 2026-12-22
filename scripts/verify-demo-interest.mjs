@@ -131,8 +131,8 @@ test('Название с тегами и знаком $ не ломает ст�
 });
 test('Дополнение показывается на самом демо: данные заведения, образец помечен, код живёт без внешних ссылок', () => {
   const s = { ...s0, priceFrom: 4990 };
-  const o = wantOffer({ status: 'sent' }, s, { kind: 'barber', name: 'Бритва', city: 'Казань', address: 'Ленина 1', rating: 4.9, services: [{ name: 'Стрижка', price: 1800 }, { name: 'Уход', price: '' }] });
-  assert.equal(o.g.s[0][0], 'Стрижка'); assert.equal(o.g.s[0][2], 1800); assert.equal(o.g.s[1][1], ''); assert.equal(o.g.a, 'Казань, Ленина 1'); assert.equal(o.g.r, 4.9);
+  const o = wantOffer({ status: 'sent' }, s, { kind: 'barber', name: 'Бритва', city: 'Казань', address: 'Ленина 1', rating: 4.9, services: [{ name: 'Стрижка', price: 1800 }, { name: 'Уход', price: '' }, { name: 'Борода', price: 'от 1 200 ₽' }] });
+  assert.equal(o.g.s[0][0], 'Стрижка'); assert.equal(o.g.s[0][2], 1800); assert.equal(o.g.s[1][1], ''); assert.equal(o.g.s[2][2], 1200); assert.ok(!/\d \d/.test(o.g.s[2][1]), 'цена не рвётся'); assert.equal(o.g.a, 'Казань, Ленина 1'); assert.equal(o.g.r, 4.9);
   // каждое дополнение из прайса умеет показаться, и на каждом написано, что это пример
   const src = samples.toString();
   for (const id of Object.keys(EXTRA_NAMES)) assert.match(src, new RegExp('\\n    ' + id + ': function'), id);
