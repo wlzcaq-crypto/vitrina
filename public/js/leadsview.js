@@ -7,6 +7,7 @@ import { leadCard, leadRow, miniCard, leadSig } from './cards.js';
 import { confirmModal, pickModal } from './modals.js';
 import { openBulkDemo } from './bulkdemo.js';
 import { phoneHas } from './phone-find.js';
+import { flyerOut } from './raid-rules.js';
 
 const BOOKING_CHIPS = [['online','Без любой онлайн-записи'],['yclients','Без YCLIENTS'],['dikidi','Без DIKIDI'],['maps','Без записи в Картах']];
 const BOOKING_KEYS = BOOKING_CHIPS.map(([k]) => k);
@@ -287,7 +288,8 @@ ${opts.modes.length > 1 ? `<div class="seg icons" role="group" aria-label="Ви�
   // ── массовые действия ──
   async function deleteIds(ids, title) {
     if (!ids.length) return toast('Нечего удалять');
-    const ok = await confirmModal({ title: title || `Удалить ${n(ids.length, 'заведение', 'заведения', 'заведений')}?`, text: 'Заведения пропадут из базы вместе с их демо-сайтами: файлы на компьютере и опубликованные ссылки на Vercel. Отменить это нельзя.', ok: `Удалить ${ids.length}`, check: 'И больше не показывать их в поиске' });
+    const paper = ids.filter((id) => flyerOut(state.leads.get(id))).length;
+    const ok = await confirmModal({ title: title || `Удалить ${n(ids.length, 'заведение', 'заведения', 'заведений')}?`, text: 'Заведения пропадут из базы вместе с их демо-сайтами: файлы на компьютере и опубликованные ссылки на Vercel.' + (paper ? ` Напечатаны листовки: ${paper}, код на них перестанет открываться.` : '') + ' Отменить это нельзя.', ok: `Удалить ${ids.length}`, check: 'И больше не показывать их в поиске' });
     if (!ok) return;
     const d = await bulkDelete({ ids, block: ok === 'checked' });
     ids.forEach((id) => sel.delete(id));
