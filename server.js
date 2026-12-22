@@ -883,20 +883,24 @@ async function runSearch(req, res, body) {
     return '';
   };
 
+  // Поиск из бота: заведение уже было в базе до этого поиска. Дополняем карточку, но новым не считаем
+  const isKnown = (draft) => {
+    const old = onlyNew && store.findDuplicate(draft);
+    if (!old || runKept.has(old.id)) return false;
+    const patch = mergeDraft(old, draft);
+    if (Object.keys(patch).length) store.patchLead(old.id, patch);
+    runKept.add(old.id);
+    return true;
+  };
+  // Пока проверяли сайт, город набрал свою долю. Боту обещали ровно столько, сколько просили, поэтому готовое не выбрасываем
+  const late = (city) => !onlyNew && cityFull(city);
+
   let perQuery = 0;
   const keep = async (draft, pid, city, query = '') => {
     // чёрный список: таким уже писали или они отказали
     if (store.isBlocked(draft) && !(find && store.findDuplicate(draft))) return skip('blocked');
-    if (full() || cityFull(city)) return;
-    if (onlyNew) {
-      const old = store.findDuplicate(draft);
-      if (old && !runKept.has(old.id)) {
-        const patch = mergeDraft(old, draft);
-        if (Object.keys(patch).length) store.patchLead(old.id, patch);
-        runKept.add(old.id);
-        return skip('known');
-      }
-    }
+    if (full() || late(city)) return;
+    if (isKnown(draft)) return skip('known');
     if (!find && excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
     if (signal.aborted || full()) return;
     let lead = store.findDuplicate(draft);
@@ -1039,22 +1043,23 @@ async function runSearch(req, res, body) {
           else if (excludeChains && (draft.chain || (draft.branchCount || 1) >= 2)) skip('chain');
           else if (draft.contacts.website && siteFilter === 'none') skip('site');
           else if ((why = prefilter(draft))) skip(why);
+          else if (isKnown(draft)) skip('known'); // в Яндекс за сайтом ради него не ходим
           else if (!draft.contacts.website && webFinder && !webOff && siteFilter !== 'all') {
             webq.add(async () => {
-              if (signal.aborted || full() || cityFull(city) || store.isBlocked(draft)) return;
+              if (signal.aborted || full() || late(city) || store.isBlocked(draft)) return;
               if (excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
               const d = await lookSite(draft);
               if (signal.aborted) return;
-              const late = prefilter(d); // запись нашлась только в поиске
-              if (late) return skip(late);
+              const found = prefilter(d); // запись нашлась только в поиске
+              if (found) return skip(found);
               const w = d.contacts.website;
               // бесплатная страница Яндекса своим сайтом не считается: такому заведению сайт нужен
-              if (!w || (siteFilter === 'none' && isFreePage(hostOf(w)))) return keep(d, pid, city);
+              if (!w || (siteFilter === 'none' && isFreePage(hostOf(w)))) return keep(d, pid, city, query);
               if (siteFilter === 'none') return skip('site');
               const site = await checkSite(w);
               if (signal.aborted) return;
               if (siteSkip(site.status)) skip(siteSkip(site.status));
-              else await keep({ ...d, site }, pid, city);
+              else await keep({ ...d, site }, pid, city, query);
             });
             // не убегаем по карте далеко вперёд, пока эти не проверены
             if (webq.pending > 5) send({ type: 'status', message: 'Ищу сайты этих заведений в Яндексе' });
