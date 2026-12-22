@@ -66,8 +66,7 @@
 @media (max-width: 900px) { .selbar .hint { display: none; } }
 
 /* ── числа меняются плавно и коротко вспыхивают ── */
-.bump { animation: bump .6s var(--ease); }
-@keyframes bump { 0% { color: var(--accent); } 100% { } }
+/* вспышку числа запускает setNum в js/fx.js */
 
 /* ── боковая панель ── */
 .fun.on { background: var(--raised); color: var(--t1); box-shadow: inset 0 1px 0 rgba(255,255,255,.08); }
@@ -151,3 +150,7 @@
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .lead:hover, .mini:hover { transform: none; }
 }
+
+/* карточки за краем экрана браузер не раскладывает и не рисует, пока до них не долистали */
+.board .mini { content-visibility: auto; contain-intrinsic-size: auto 132px; }
+.cards > .lead { content-visibility: auto; contain-intrinsic-size: auto 250px; }
