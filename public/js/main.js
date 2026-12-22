@@ -11,6 +11,7 @@ import { initHubPoll } from './hubpoll.js';
 import { initBulkDemo } from './bulkdemo.js';
 import { initUpdate } from './update.js';
 import { initTerms } from './terms.js';
+import { showLocked } from './locked.js';
 import { initAssistant } from './assistant.js';
 import { initOutreach } from './outreach.js';
 import { initCare, ordersCount } from './order.js';
@@ -99,6 +100,7 @@ function route() {
   try {
     await boot();
   } catch (e) {
+    if (e.status === 423) return showLocked();
     $('#app').innerHTML = `<div class="empty"><h2>Не удалось загрузить данные</h2><p>${esc(e.message)}</p></div>`;
     return;
   }

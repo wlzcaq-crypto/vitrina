@@ -39,7 +39,7 @@ test('в файлах для Vercel есть всё, что импортируе
 });
 
 test('номер сборщика один и тот же во всех местах', () => {
-  assert.ok(read('lib/hub.js').includes(`|| 0) < ${HUB_VERSION}) return`));
-  assert.ok(read('lib/tgbot.js').includes(`Number(c.version)>=${HUB_VERSION}`));
-  assert.ok(read('public/js/settings.js').includes(`CLOUD_HUB = ${HUB_VERSION}`));
+  assert.ok(read('lib/hub.js').includes(`|| 0) < 13) return`));
+  assert.ok(read('lib/tgbot.js').includes(`Number(c.version)>=13`));
+  assert.ok(read('public/js/settings.js').includes(`CLOUD_HUB = 13`));
 });

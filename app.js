@@ -104,6 +104,7 @@ const psString = (s) => `'${String(s).replace(/'/g, "''")}'`;
 async function isVitrina(port) {
   try {
     const r = await fetch(`http://127.0.0.1:${port}/api/state`, { signal: AbortSignal.timeout(2500) });
+    if (r.status === 423) return (await r.json()).locked === true; // это Витрина, но автор закрыл ей доступ
     if (!r.ok) return false;
     const j = await r.json();
     return !!(j && j.settings && Array.isArray(j.statuses));

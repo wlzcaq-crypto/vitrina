@@ -46,7 +46,12 @@ try {
   // подделать согласие общей ручкой настроек нельзя
   await fetch(base + '/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ terms: { at: 1 } }) });
   assert.equal((await (await fetch(base + '/api/state')).json()).terms.accepted, null);
-  await page.click('#terms .tog');
+  await page.click('#terms .tog:has(#terms-ok)');
+  assert.ok(await page.locator('[data-t=yes]').isDisabled(), 'нужно и отдельное согласие на сведения об установке');
+  await page.click('.terms-d summary');
+  assert.match(await page.locator('.terms-d').innerText(), /случайный номер установки/);
+  await shot('согласие-подробно');
+  await page.click('#terms .tog:has(#terms-data)');
   await page.click('[data-t=yes]');
   await open().waitFor({ state: 'detached' });
   await page.reload();
