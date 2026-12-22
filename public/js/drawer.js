@@ -12,7 +12,7 @@ import { variantsFor, normVariant, VARIANT_LABEL } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
 import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDeal } from './order.js';
 import { msgrBlock, srcTag, autoSendButton, sendCheckNote, drawerAction } from './outreach.js';
-import { replyBlock, replyAction } from './reply.js';
+import { chatBlock, chatShown, chatAction } from './chat.js';
 import { sendBlock, sendAction } from './send-file.js';
 
 let objSel = ''; // выбранное возражение во вкладке «Сообщение»
@@ -148,6 +148,7 @@ function render() {
   typed();
   $('.dr-b', d).scrollTop = tabAnim ? 0 : keepScroll;
   tabAnim = false;
+  if (tab === 'msg') chatShown(l);
   if (tab === 'overview' && !insights.has(insKey(l))) loadInsights(l);
   if (tab === 'call' && !calls.has(callKey(l))) loadCall(l);
 }
@@ -452,7 +453,7 @@ function message(l) {
   const wa = c.whatsapp, tg = c.telegram;
   return `
 ${blockedNote(l)}
-${replyBlock(l)}
+${chatBlock(l)}
 ${touchesBlock(l)}
 <div class="sect"><div class="row"><div class="seg">${[...variantsFor(state.settings).map((v) => [v.id, `${v.label}${v.rate ? ` <span class="rate">${v.rate}%</span>` : ''}`, v.hint]), ...((l.touches || []).length ? [['followup', 'Напоминание <span class="rate">10%</span>', 'Писал на прошлой неделе, заметил ещё одну вещь, могу рассказать']] : [])].map(([k, n, t]) => `<button data-act="variant" data-v="${k}" class="${variant === k ? 'on' : ''}" title="${esc(t)}">${n}</button>`).join('')}</div><span class="grow"></span>
 <button class="btn sm ${state.settings.shortMsg ? 'on' : ''}" data-act="short" aria-pressed="${state.settings.shortMsg ? 'true' : 'false'}" title="Короткие сообщения и ответы: одна-две фразы вместо трёх-четырёх">${state.settings.shortMsg ? 'Коротко: вкл' : 'Коротко'}</button>
@@ -570,6 +571,7 @@ async function onClick(e) {
   if (!b) return;
   const l = lead();
   const act = b.dataset.act, v = b.dataset.v;
+  if (act.startsWith('ch-') && l) return void (await chatAction(act, l, v));
   try {
     switch (act) {
       case 'close': return closeDrawer();
@@ -819,7 +821,6 @@ async function onClick(e) {
         return;
       }
       case 'send-promo': case 'send-phone': case 'send-desktop': case 'send-audit': return void (await sendAction(act, l));
-      case 'rp-send': case 'rp-draft': case 'rp-done': case 'rp-copy': return void (await replyAction(act, l));
       case 'msgr-check': return void (await drawerAction(act, l));
       case 'auto-send-one': return void (await drawerAction(act, l, { text: curText() }));
       default:
