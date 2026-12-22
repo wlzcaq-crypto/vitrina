@@ -7,12 +7,14 @@ import { state } from './state.js';
 
 const PAGE = 'https://github.com/wlzcaq-crypto/vitrina/blob/main/public/terms.md';
 
+const PRIVACY = PAGE.replace('terms.md', 'privacy.md');
+
 export const editionOf = (md) => (String(md || '').match(/^Редакция\s+(\d+)/m) || [])[1] || '';
 
 /** Зачем показать окно: first (ещё не соглашались) | text (условия изменились) | update (вышла версия) | '' (не надо) */
 export function termsReason(accepted, app, edition) {
   if (!accepted?.at) return 'first';
-  if (edition && accepted.edition !== edition) return 'text';
+  if ((edition && accepted.edition !== edition) || !accepted.data) return 'text';
   return accepted.app !== app ? 'update' : '';
 }
 
@@ -28,14 +30,14 @@ export function termsHtml(md) {
     list = item;
     if (item) html += `<li>${line(s.slice(2))}</li>`;
     else if (s.startsWith('## ')) html += `<h3>${esc(s.slice(3))}</h3>`;
-    else html += `<p>${line(s)}</p>`;
+    else html += `<p>${line(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>`;
   }
   return html + (list ? '</ul>' : '');
 }
 
-async function loadTerms() {
+async function loadText(file) {
   try {
-    const r = await fetch('/terms.md', { cache: 'no-store' });
+    const r = await fetch(file, { cache: 'no-store' });
     const md = r.ok ? await r.text() : '';
     if (editionOf(md)) return md;
   } catch {}
@@ -48,7 +50,7 @@ const WHY = {
   update: 'Витрина обновилась. Условия прежние, подтвердите согласие ещё раз.',
 };
 
-function openDialog(md, reason) {
+function openDialog(md, privacy, reason) {
   $('#terms')?.remove();
   const d = document.createElement('dialog');
   d.id = 'terms';
@@ -58,6 +60,8 @@ function openDialog(md, reason) {
 <div class="terms-t" tabindex="0" role="region" aria-label="Текст условий">${md ? termsHtml(md) : `<p>Текст не загрузился. Он есть на GitHub: <a href="${PAGE}" target="_blank" rel="noopener">открыть условия</a>.</p>`}</div>
 ${reason
     ? `<label class="tog"><input type="checkbox" id="terms-ok"><span class="sw"></span>Я прочитал(а) условия и согласен(на) с ними</label>
+<label class="tog"><input type="checkbox" id="terms-data"><span class="sw"></span>Согласен(на) передавать автору название компьютера, IP-адрес, город и версию программы</label>
+<details class="terms-d"><summary>Что именно отправляется и как отозвать согласие</summary><div class="terms-t" tabindex="0">${privacy ? termsHtml(privacy) : `<p>Текст не загрузился. Он есть на GitHub: <a href="${PRIVACY}" target="_blank" rel="noopener">открыть согласие</a>.</p>`}</div></details>
 <p class="terms-no sec" id="terms-no" role="status" hidden>Без согласия пользоваться Витриной нельзя. Закройте программу.</p>
 <div class="row m-actions"><button class="btn" data-t="no">Не согласен</button><button class="btn acc" data-t="yes" disabled>Согласен, продолжить</button></div>`
     : '<div class="row m-actions"><button class="btn" data-t="close">Закрыть</button></div>'}`;
@@ -71,8 +75,9 @@ ${reason
   d.addEventListener('cancel', (e) => reason && e.preventDefault());
   d.addEventListener('close', () => (done ? d.remove() : d.showModal()));
   const yes = $('[data-t=yes]', d);
-  $('#terms-ok', d)?.addEventListener('change', (e) => {
-    yes.disabled = !e.target.checked;
+  const both = ['#terms-ok', '#terms-data'].map((x) => $(x, d)).filter(Boolean);
+  for (const x of both) x.addEventListener('change', () => {
+    yes.disabled = !both.every((y) => y.checked);
     $('#terms-no', d).hidden = true;
   });
   d.addEventListener('click', async (e) => {
@@ -82,7 +87,7 @@ ${reason
     if (act !== 'yes') return;
     yes.disabled = true;
     try {
-      state.terms.accepted = await api('/api/terms/accept', { body: { edition: editionOf(md) } });
+      state.terms.accepted = await api('/api/terms/accept', { body: { edition: editionOf(md), data: $('#terms-data', d).checked } });
       done = true;
       d.close();
     } catch (err) {
@@ -98,20 +103,28 @@ ${reason
 
 /** Просто почитать: настройки и плашка обновления */
 export async function openTerms() {
-  const md = await loadTerms();
-  if (!$('#terms')) openDialog(md, '');
+  const md = await loadText('/terms.md');
+  if (!$('#terms')) openDialog(md, '', '');
+}
+
+/** Отозвать согласие на сведения об установке: запись у автора удаляется, окно условий спросит заново */
+export async function revokeData() {
+  await api('/api/access/forget', { method: 'POST' });
+  location.reload();
 }
 
 export async function initTerms() {
   if (!state.terms || state.terms.skip) return;
-  const md = await loadTerms();
+  const [md, privacy] = await Promise.all([loadText('/terms.md'), loadText('/privacy.md')]);
   const reason = termsReason(state.terms.accepted, state.terms.app, editionOf(md));
-  if (reason) openDialog(md, reason);
+  if (reason) openDialog(md, privacy, reason);
 }
 
 export function termsCard() {
   const a = state.terms?.accepted;
   return `<section class="set-card"><h2>Условия пользования</h2>
 <p class="sec">${a?.at ? `Вы согласились ${new Date(a.at).toLocaleDateString('ru-RU')}, версия программы ${esc(a.app)}.` : 'Согласие ещё не дано.'}</p>
-<div class="row"><button class="btn" data-act="terms">Открыть условия</button></div></section>`;
+<div class="row"><button class="btn" data-act="terms">Открыть условия</button></div>
+${a?.data ? `<p class="hint">Автор программы видит название этого компьютера, IP-адрес, примерный город и версию. <a href="${PRIVACY}" target="_blank" rel="noopener">Подробнее</a></p>
+<div class="row"><button class="btn ghost" data-act="revoke-data">Отозвать согласие</button></div>` : ''}</section>`;
 }

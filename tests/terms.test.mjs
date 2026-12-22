@@ -6,12 +6,13 @@ import { editionOf, termsReason, termsHtml } from '../public/js/terms.js';
 const md = fs.readFileSync(new URL('../public/terms.md', import.meta.url), 'utf8');
 
 test('окно: первый запуск, обновление, новая редакция', () => {
-  const ok = { edition: '1', app: '0.5.4', at: 1 };
+  const ok = { edition: '1', app: '0.5.4', at: 1, data: true };
   assert.equal(termsReason(null, '0.5.4', '1'), 'first');
   assert.equal(termsReason(ok, '0.5.4', '1'), '');
   assert.equal(termsReason(ok, '0.5.5', '1'), 'update');
   assert.equal(termsReason(ok, '0.5.4', '2'), 'text');
   assert.equal(termsReason(ok, '0.5.4', ''), '', 'текст не загрузился: согласие уже есть, не мешаем');
+  assert.equal(termsReason({ ...ok, data: false }, '0.5.4', '1'), 'text', 'без согласия на сведения об установке спрашиваем');
 });
 
 test('текст: есть редакция и дата, номера пунктов идут подряд', () => {
