@@ -131,7 +131,7 @@ function caption(text, t, { leave = 0, sub = '' } = {}) {
   const b = fit(up(text), 84, W - PAD * 2, 2, headFont);
   const lh = Math.round(b.size * P.font.scale * 1.12);
   const h = b.lines.length * lh + (sub ? 62 : 0);
-  let y = 72 + Math.max(0, (270 - h) / 2);
+  let y = Math.max(44, 40 + (322 - h) / 2 - (sub ? 16 : 0));
   y = rise(b, PAD, y, lh, t, { leave });
   if (sub) fade(sub, bodyFont(38), PAD, y + 48, out(prog(t, 0.35, 0.5)) * (1 - leave), C.muted);
 }
