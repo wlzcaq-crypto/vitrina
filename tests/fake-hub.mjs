@@ -7,7 +7,7 @@ const req = createRequire(import.meta.url);
 export const SECRET = 'fixture-secret';
 
 export function fakeHub() {
-  const db = new Map(), sent = [];
+  const db = new Map(), sent = [], gh = { releases: null, asked: 0 };
   const H = (k) => (db.has(k) || db.set(k, new Map()), db.get(k));
   const run = ([c, k, ...a]) => {
     if (c === 'GET') return db.get(k) ?? null;
@@ -28,6 +28,7 @@ export function fakeHub() {
   };
   const files = Object.fromEntries(hubFiles().map((f) => [f.file, f.data])), cache = {};
   const fetch = async (url, o) => {
+    if (url.startsWith('https://api.github.com/')) { gh.asked++; return { ok: !!gh.releases, json: async () => gh.releases }; }
     const b = JSON.parse(o.body);
     if (url.startsWith('http://redis')) return { ok: true, json: async () => b.map((c) => ({ result: run(c) })) };
     sent.push({ m: url.split('/').pop(), ...b });
@@ -36,7 +37,7 @@ export function fakeHub() {
   const load = (file) => {
     if (cache[file]) return cache[file].exports;
     const module = (cache[file] = { exports: {} });
-    vm.runInNewContext(files[file], { module, require: (n) => (n.startsWith('.') ? load(n.startsWith('../lib') ? n.slice(3) : 'api/' + n.slice(2)) : req(n)), process: { env: { HUB_SECRET: SECRET, TG_API: 'http://tg', KV_REST_API_URL: 'http://redis', KV_REST_API_TOKEN: 'x' } }, Buffer, console, fetch, URL });
+    vm.runInNewContext(files[file], { module, require: (n) => (n.startsWith('.') ? load(n.startsWith('../lib') ? n.slice(3) : 'api/' + n.slice(2)) : req(n)), process: { env: { HUB_SECRET: SECRET, TG_API: 'http://tg', KV_REST_API_URL: 'http://redis', KV_REST_API_TOKEN: 'x' } }, Buffer, console, fetch, URL, AbortSignal });
     return module.exports;
   };
   const call = async (name, body, { ip = '1.1.1.1', key, headers = {}, method = 'POST' } = {}) => {
@@ -44,5 +45,5 @@ export function fakeHub() {
     await load(`api/${name}.js`)({ method, url: '/api/' + name, body, headers: { 'x-real-ip': ip, ...(key ? { 'x-hub-key': key } : {}), ...headers } }, res);
     return { code: res.statusCode, ...res.data };
   };
-  return { db, H, sent, call };
+  return { db, H, sent, gh, call };
 }

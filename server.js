@@ -2489,7 +2489,7 @@ export const ready = new Promise((resolve, reject) => {
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
   // отметка для автора и закрытие доступа: рассылка встаёт на паузу, бот отключается, база не меняется
   startUsage((blocked) => {
-    if (blocked) pauseSending();
+    if (blocked) { pauseSending(); bulkDemo.stop(); }
     Promise.resolve(blocked && stopBot()).catch(() => {}).then(() => restartBot()).catch(() => {});
   });
   demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)
