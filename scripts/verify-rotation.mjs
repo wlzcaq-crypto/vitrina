@@ -16,6 +16,10 @@ registerHooks({ load(url, ctx, next) { return url.endsWith('/lib/messengers.js')
 const store = await import('../lib/store.js');
 const { createOutreachApi, cfg } = await import('../lib/outreach.js');
 assert.equal(cfg().variant, 'rotate', 'по умолчанию по очереди');
+store.updateSettings({ outreach: { variant: '' } }); assert.equal(cfg().variant, 'rotate', 'старое «по карточке» один раз включается');
+store.updateSettings({ outreach: { variant: '', rotateSet: true } }); assert.equal(cfg().variant, '', 'выбранное человеком не меняем');
+store.updateSettings({ outreach: { variant: 'demo' } }); assert.equal(cfg().variant, 'demo');
+console.log('PASS выбор текста: по очереди включается один раз, выбор человека остаётся');
 store.updateSettings({ outreach: { watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, daily: 60, perDay: { tg: 50, max: 0, wa: 0, vk: 0 }, logged: { tg: 1 }, order: ['tg'] } });
 const ids = [];
 const add = (id, o) => { ids.push(id); store.addLead({ id, name: 'Тест ' + id, kind: 'barber', presence: 'nothing', contacts: { telegram: 'https://t.me/fixture_' + id, phones: [] } }); store.patchLead(id, { status: 'demo', demo: { slug: id }, ...o }); };
