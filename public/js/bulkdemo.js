@@ -11,7 +11,7 @@ let seen = new Set();
 let open = false;
 
 // Окно с настройками перед запуском
-export function openBulkDemo(ids) {
+export function openBulkDemo(ids, { publish = false } = {}) {
   const leads = ids.map((id) => state.leads.get(id)).filter(Boolean);
   if (!leads.length) return toast('Не выбрано ни одного заведения', 'err');
   const has = state.settings?.has || {};
@@ -22,7 +22,7 @@ export function openBulkDemo(ids) {
 <p class="sec m-text">Каждому соберу свой сайт: шаблон, палитра, шрифт и цвет подбираются под характер заведения (название, рубрики, описание, цены), прайс и фото берутся с карт. Собираю по несколько сразу в фоне, окно можно закрыть.</p>
 <div class="bd-opts">
 <label class="tog"><input type="checkbox" id="bd-ai" ${has.ai ? 'checked' : 'disabled'}><span class="sw"></span>Тексты через нейросеть${has.ai ? '' : ' <span class="muted">(подключите в настройках)</span>'}</label>
-<label class="tog"><input type="checkbox" id="bd-pub" ${has.vercelToken ? (state.settings?.autoPublish ? 'checked' : '') : 'disabled'}><span class="sw"></span>Сразу опубликовать и получить ссылки${has.vercelToken ? '' : ' <span class="muted">(нужен токен Vercel)</span>'}</label>
+<label class="tog"><input type="checkbox" id="bd-pub" ${has.vercelToken ? (publish || state.settings?.autoPublish ? 'checked' : '') : 'disabled'}><span class="sw"></span>Сразу опубликовать и получить ссылки${has.vercelToken ? '' : ' <span class="muted">(нужен токен Vercel)</span>'}</label>
 <label class="tog"><input type="checkbox" id="bd-video"><span class="sw"></span>Записать видео: телефон и компьютер <span class="muted">(пара минут на каждое, пишется по одному)</span></label>
 ${withDemo ? `<label class="tog"><input type="checkbox" id="bd-rebuild"><span class="sw"></span>Пересобрать и те ${withDemo}, где демо уже есть</label>` : ''}
 <label class="bd-par"><span>Сколько сразу</span><select class="sel sm" id="bd-par">${[0, 1, 2, 3, 4, 5].map((k) => `<option value="${k}" ${k === (state.settings?.demoParallel || 0) ? 'selected' : ''}>${k || `Авто: ${state.settings?.demoParallelAuto || 2}`}</option>`).join('')}</select></label>

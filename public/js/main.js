@@ -17,7 +17,7 @@ import { initOutreach } from './outreach.js';
 import { initCare, ordersCount } from './order.js';
 const closeBuilder = () => import('./builder.js').then((m) => m.closeBuilder()).catch(() => {});
 
-const ROUTES = { today: 'Сегодня', search: 'Поиск', crm: 'Воронка', orders: 'Заказы', stats: 'Статистика', phone: 'Сайты на телефоне', settings: 'Настройки' };
+const ROUTES = { today: 'Сегодня', search: 'Поиск', crm: 'Воронка', orders: 'Заказы', stats: 'Статистика', phone: 'Сайты на телефоне', raid: 'Рейд по улице', settings: 'Настройки' };
 const HINTS = { today: 'Кому ответить, позвонить и напомнить', search: 'Найти заведения без сайта', crm: 'Статусы, демо и переписка', orders: 'Путь от согласия до оплаты и клиенты на обслуживании', stats: 'Что продаёт лучше: ниши, тексты, деньги', phone: 'Как сайты заведений работают на телефоне: проблемы по всем', settings: 'Реквизиты, поиск, рассылка, бот, ключи' };
 
 function shell() {
@@ -79,7 +79,7 @@ function route() {
   fresh.className = 'main';
   old.replaceWith(fresh);
   fresh.id = 'main-view';
-  const navR = r === 'crm' && params.get('due') ? 'due' : r;
+  const navR = r === 'crm' && params.get('due') ? 'due' : r === 'raid' ? 'crm' : r;
   document.querySelectorAll('.nav-i').forEach((a) => a.classList.toggle('on', a.dataset.r === navR));
   document.querySelectorAll('.fun').forEach((a) => a.classList.toggle('on', r === 'crm' && a.dataset.s === params.get('status')));
   if (r === 'today') mountToday(fresh);
@@ -88,6 +88,7 @@ function route() {
   else if (r === 'orders') import('./orders.js').then((m) => m.mountOrders(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Заказы не загрузились</h2><p>${esc(e.message)}</p></div>`));
   else if (r === 'stats') import('./stats.js').then((m) => m.mountStats(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Статистика не загрузилась</h2><p>${esc(e.message)}</p></div>`));
   else if (r === 'phone') import('./sitecheck.js').then((m) => m.mountProblems(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Страница не загрузилась</h2><p>${esc(e.message)}</p></div>`));
+  else if (r === 'raid') import('./raid.js').then((m) => m.mountRaid(fresh)).catch((e) => (fresh.innerHTML = `<div class="empty"><h2>Страница не загрузилась</h2><p>${esc(e.message)}</p></div>`));
   else mountSettings(fresh, params.get('s') || '');
   enterView(fresh);
   document.title = `${ROUTES[r]}: Витрина`;
