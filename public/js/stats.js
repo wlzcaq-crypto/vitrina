@@ -1,11 +1,12 @@
 // Статистика: сколько отправлено, сколько ответили и купили, по нишам и по тону первого сообщения.
 // Считается в браузере из базы: отдельного хранилища нет, всё берётся из статусов, касаний и оплат.
-import { esc, icon, plural, api, toast } from './util.js';
+import { esc } from './util.js';
 import { VARIANT_LABEL } from './pitch.js';
 import { state, on } from './state.js';
 import { supportInfo } from './deal-math.js';
 import { setNum } from './fx.js';
 import { ENOUGH, isTouched as touched, isReplied as replied, byChannel, compareVariants, range } from './reply-stats.js';
+import { bindVideo, isCalc, isRec, videoButton, videoData, videoNote, videoPanel } from './video-stats.js';
 
 let root = null;
 let period = 'all'; // all | 30 | 7
@@ -68,181 +69,6 @@ function compute() {
     compare: compareVariants(sentL),
   };
 }
-
-// ───────── режим для TikTok ─────────
-// Кнопка видна, если в Настройках включён «Режим для TikTok». Цифры вписываете сами, они хранятся в settings.tiktokStats
-// и подставляются только в эту страницу: база, Discord и Telegram продолжают видеть настоящие.
-let tt = false; // показываем свои цифры
-let ttPanel = true; // панель ввода открыта
-let rec = false; // «кадр для записи»: без боковой панели и кнопок
-const TT_NUMS = [
-  ['found', 'Найдено заведений'],
-  ['work', 'В работе и дальше'],
-  ['sent', 'Отправлено сообщений'],
-  ['replied', 'Ответили'],
-  ['won', 'Сделки'],
-  ['waiting', 'Ждут ответа'],
-  ['due', 'Пора напомнить'],
-  ['money', 'Получено, ₽'],
-  ['mrr', 'Поддержка в месяц, ₽'],
-];
-// Цифры от суммы: вписали, сколько заработали на сайтах, остальное считается по правдоподобной воронке.
-// Средний чек = «Цена сайта от» из настроек (+10%), из ответивших покупает ~22%, отвечает ~18% от отправленных.
-const TT_RATE = { reply: 0.18, close: 0.22, work: 1.2, found: 2.8, waiting: 0.14, due: 0.35, support: 0.4 };
-const TT_KINDS = [['Барбершопы', 30], ['Маникюр', 25], ['Кофейни', 20], ['Автосервисы', 15], ['Фитнес', 10]];
-const TT_TONES = [['Готовое демо', 42], ['Готовое + проблема', 30], ['Проблема', 20], ['Автоматизация', 8]];
-const ttCheck = () => Math.max(1000, Math.round(((Number(state.settings?.priceFrom) || 15000) * 1.1) / 500) * 500);
-
-// Делит целое число по весам так, чтобы сумма сошлась точно
-function split(total, weights) {
-  const sum = weights.reduce((x, y) => x + y, 0) || 1;
-  const raw = weights.map((w) => (total * w) / sum);
-  const out = raw.map(Math.floor);
-  let left = total - out.reduce((x, y) => x + y, 0);
-  raw.map((v, i) => [v - Math.floor(v), i]).sort((x, y) => y[0] - x[0]).forEach(([, i]) => left-- > 0 && out[i]++);
-  return out;
-}
-
-function fromEarned(earned) {
-  earned = Math.max(0, Math.round(Number(earned) || 0));
-  const check = ttCheck();
-  const won = earned ? Math.max(1, Math.round(earned / check)) : 0;
-  const replied = won ? Math.max(won + 1, Math.round(won / TT_RATE.close)) : 0;
-  const sent = replied ? Math.max(replied + 2, Math.round(replied / TT_RATE.reply)) : 0;
-  const work = Math.round(sent * TT_RATE.work);
-  const support = Number(state.settings?.priceSupport) || 990;
-  const rows = (list) => {
-    const w = list.map((x) => x[1]);
-    const W = split(won, w), R = split(replied, w), S = split(sent, w);
-    // деньги там, где сделки, круглыми тысячами; остаток до точной суммы уходит в самую большую строку
-    const M = split(Math.floor(earned / 1000), W.some(Boolean) ? W : w).map((x) => x * 1000);
-    M[M.indexOf(Math.max(...M))] += earned - M.reduce((x, y) => x + y, 0);
-    return list.map(([label], i) => {
-      const wn = W[i], rp = Math.max(wn, R[i]);
-      return { label, sent: Math.max(rp, S[i]), replied: rp, won: wn, money: M[i] };
-    }).filter((r) => r.sent || r.won);
-  };
-  return {
-    earned, found: Math.round(work * TT_RATE.found), work, sent, replied, won,
-    waiting: Math.round(sent * TT_RATE.waiting), due: Math.round(sent * TT_RATE.waiting * TT_RATE.due),
-    money: earned, mrr: Math.round(won * TT_RATE.support) * support,
-    kinds: rows(TT_KINDS), tones: rows(TT_TONES),
-  };
-}
-const TT_DEFAULT_EARNED = 60000;
-// старый пример с большими цифрами (до 20.12) считаем «не заполнено»
-const oldExample = (t) => t.found === 1240 && t.sent === 418 && t.money === 412000;
-const ttData = () => {
-  const t = state.settings?.tiktokStats;
-  return t && typeof t === 'object' && !oldExample(t) ? t : fromEarned(TT_DEFAULT_EARNED);
-};
-let ttCur = null; // то, что сейчас в полях
-let saveT = 0;
-let drawT = 0;
-const ttOn = () => tt && !!state.settings?.tiktokMode;
-
-function ttCompute() {
-  const t = ttCur || (ttCur = ttData());
-  const N = (k) => Math.max(0, Number(t[k]) || 0);
-  const rows = (a) => (a || []).filter((r) => r.label).map((r) => ({ key: r.label, label: r.label, sent: +r.sent || 0, replied: +r.replied || 0, won: +r.won || 0, money: +r.money || 0 }));
-  return {
-    found: N('found'), work: N('work'), funnelSent: N('sent'), funnelReplied: N('replied'), funnelWon: N('won'),
-    sent: N('sent'), replied: N('replied'), won: N('won'), waiting: N('waiting'), due: N('due'),
-    money: N('money'), mrr: N('mrr'), overdue: [],
-    byKind: rows(t.kinds), byTone: rows(t.tones),
-  };
-}
-
-// Настоящие цифры за выбранный период как отправная точка
-function ttFromReal() {
-  const d = compute();
-  const rows = (a) => a.map(({ label, sent, replied, won, money: m }) => ({ label: String(label).slice(0, 40), sent, replied, won, money: m }));
-  return { found: d.found, work: d.work, sent: d.sent, replied: d.replied, won: d.won, waiting: d.waiting, due: d.due, money: d.money, mrr: d.mrr, kinds: rows(d.byKind), tones: rows(d.byTone) };
-}
-
-const rowsEditor = (key, title, rows) => `<div class="tt-rows" data-rows="${key}"><div class="tt-rows-h"><b>${title}</b><span>Отправлено</span><span>Ответили</span><span>Сделки</span><span>Деньги, ₽</span><i></i></div>
-${rows.map((r, i) => `<div class="tt-row" data-i="${i}"><input class="inp" data-f="label" value="${esc(r.label)}" maxlength="40" placeholder="Название"><input class="inp mono" data-f="sent" type="number" min="0" value="${+r.sent || 0}"><input class="inp mono" data-f="replied" type="number" min="0" value="${+r.replied || 0}"><input class="inp mono" data-f="won" type="number" min="0" value="${+r.won || 0}"><input class="inp mono" data-f="money" type="number" min="0" step="1000" value="${+r.money || 0}"><button class="btn ghost" data-tt-del="${key}:${i}" title="Убрать строку">${icon('x', 14)}</button></div>`).join('')}
-<button class="btn ghost tt-add" data-tt-add="${key}">${icon('plus', 14)}Строка</button></div>`;
-
-function panelHtml() {
-  const t = ttCur || (ttCur = ttData());
-  const ev = t.earned ?? '';
-  return `<div class="tt-top"><div><h2>Свои цифры для видео</h2><p class="muted small">Видите их только вы на этой странице. База, Discord и Telegram показывают настоящие. Цифры сохраняются сами.</p></div>
-<div class="tt-acts"><button class="btn" data-tt-act="example">${icon('shuffle', 14)}Пример</button><button class="btn" data-tt-act="real">${icon('download', 14)}Взять мои настоящие</button><button class="btn" data-tt-act="replay">${icon('refresh', 14)}Анимация заново</button><button class="btn pri" data-tt-act="rec">${icon('play', 14)}Кадр для записи</button><button class="btn ghost" data-tt-act="hide" title="Свернуть панель">${icon('chevd', 14)}Свернуть</button></div></div>
-<div class="tt-earn"><label class="field"><span>Заработал всего на сайтах, ₽</span><input class="inp mono" data-earned type="number" min="0" step="1000" value="${ev}" placeholder="например 60000"></label><p class="muted small">Впишите сумму, и остальное посчитается само: сделок = сумма / средний чек ${money(ttCheck())} (цена сайта из настроек), ответов в ~4,5 раза больше сделок, отправлено в ~5,5 раза больше ответов, плюс ниши и подходы. Любую цифру ниже можно поправить руками.</p></div>
-<div data-tt-fields>${fieldsHtml(t)}</div>`;
-}
-
-const fieldsHtml = (t) => `<div class="tt-nums">${TT_NUMS.map(([k, n]) => `<label class="field"><span class="muted small">${n}</span><input class="inp mono" data-k="${k}" type="number" min="0" ${k === 'money' || k === 'mrr' ? 'step="1000"' : ''} value="${Number(t[k]) || 0}"></label>`).join('')}</div>
-<div class="tt-two">${rowsEditor('kinds', 'По нишам', t.kinds || [])}${rowsEditor('tones', 'По подходу', t.tones || [])}</div>`;
-
-function drawPanel() {
-  const p = root?.querySelector('[data-tt-panel]');
-  if (!p) return;
-  p.hidden = !ttOn() || !ttPanel;
-  if (!p.hidden) p.innerHTML = panelHtml();
-  const op = root.querySelector('[data-tt-open]');
-  if (op) op.hidden = !ttOn() || ttPanel;
-}
-
-function ttSave() {
-  clearTimeout(saveT);
-  saveT = setTimeout(async () => {
-    try {
-      const r = await api('/api/settings', { method: 'PUT', body: { tiktokStats: ttCur } });
-      state.settings.tiktokStats = r.tiktokStats ?? ttCur;
-    } catch (e) {
-      toast(e.message, 'err');
-    }
-  }, 600);
-}
-
-function ttInput(e) {
-  const el = e.target;
-  if (!ttCur || !el.closest('[data-tt-panel]')) return;
-  if ('earned' in el.dataset) {
-    ttCur = fromEarned(el.value);
-    if (el.value === '') ttCur.earned = '';
-    const f = root.querySelector('[data-tt-fields]'); // поле суммы не перерисовываем, чтобы не сбить ввод
-    if (f) f.innerHTML = fieldsHtml(ttCur);
-    ttSave();
-    clearTimeout(drawT);
-    drawT = setTimeout(() => render(true), 400);
-    return;
-  }
-  if (el.dataset.k) ttCur[el.dataset.k] = Math.max(0, Number(el.value) || 0);
-  const row = el.closest('.tt-row');
-  if (row && el.dataset.f) {
-    const list = ttCur[row.closest('[data-rows]').dataset.rows];
-    const r = list[Number(row.dataset.i)];
-    r[el.dataset.f] = el.dataset.f === 'label' ? el.value.slice(0, 40) : Math.max(0, Number(el.value) || 0);
-  }
-  ttSave();
-  clearTimeout(drawT);
-  drawT = setTimeout(() => render(), 250);
-}
-
-function setRec(v) {
-  rec = v;
-  document.body.classList.toggle('tt-rec', rec);
-  root?.querySelector('[data-tt-hint]')?.remove();
-  if (rec) {
-    root.insertAdjacentHTML('beforeend', '<div class="tt-hint" data-tt-hint>Пробел: анимация заново · Esc: выйти</div>');
-    setTimeout(() => render(true), 350);
-  }
-}
-
-function onKey(e) {
-  if (!rec) return;
-  if (!root?.isConnected) return setRec(false);
-  if (e.key === 'Escape') setRec(false);
-  else if (e.key === ' ' && !e.target.closest('input,textarea')) {
-    e.preventDefault();
-    render(true);
-  }
-}
-document.addEventListener('keydown', onKey);
-window.addEventListener('hashchange', () => rec && setRec(false));
 
 // Счёт с нуля: для записи видео цифры «набегают»
 function countUp(el, to, fmt = String, dur = 1400) {
@@ -322,28 +148,29 @@ ${unread ? `<p class="muted small">Переписку ещё не удалось
 
 function render(replay = false) {
   if (!root?.isConnected) return;
-  const fake = ttOn();
-  const d = fake ? ttCompute() : compute();
+  const calc = isCalc(), rec = isRec();
+  const clean = calc || rec; // кадр для видео: без подсказок и названий заведений
+  const d = calc ? videoData() : compute();
   const body = root.querySelector('[data-stats]');
   body.innerHTML = `
 <div class="st-tiles">
-${tile('Отправлено', '<span data-n="sent"></span>', d.waiting ? `ждут ответа ${d.waiting}${d.due ? `, пора напомнить ${d.due}` : ''}` : 'отметьте «Отправил» в сообщении')}
+${tile('Отправлено', '<span data-n="sent"></span>', d.waiting ? `ждут ответа ${d.waiting}${d.due ? `, пора напомнить ${d.due}` : ''}` : clean ? '&nbsp;' : 'отметьте «Отправил» в сообщении')}
 ${tile('Ответили', '<span data-n="replied"></span>', d.sent ? `${pct(d.replied, d.sent)}% от отправленных` : '–')}
 ${tile('Сделки', '<span data-n="won"></span>', d.sent ? `${pct(d.won, d.sent)}% от отправленных` : '–')}
-${tile('Получено', fake ? '<span data-money></span>' : money(d.money), d.mrr ? `поддержка ${money(d.mrr)} в месяц` : 'оплаты записываются во вкладке «Сделка»')}
+${tile('Получено', '<span data-money></span>', d.mrr ? `поддержка ${money(d.mrr)} в месяц` : clean ? '&nbsp;' : 'оплаты записываются во вкладке «Сделка»')}
 </div>
-<div class="st-grid">
-<section class="st-card st-main"><h2>Воронка</h2>${funnel(d)}<p class="muted small">Здесь показаны заведения, добавленные за период. В сводке и таблицах учитываются первые сообщения и оплаты за период.</p></section>
-<section class="st-card"><h2>Поддержка</h2>${
+<div class="st-grid ${clean ? 'one' : ''}">
+<section class="st-card st-main"><h2>Воронка</h2>${funnel(d)}${clean ? '' : `<p class="muted small">Здесь показаны заведения, добавленные за период. В сводке и таблицах учитываются первые сообщения и оплаты за период.</p>`}</section>
+${clean ? '' : `<section class="st-card"><h2>Поддержка</h2>${
     d.overdue.length
       ? `<ul class="docs">${d.overdue.map((l) => `<li><a href="#" data-open="${l.id}">${esc(l.name)}</a><span class="mono">${money(l.deal.support)}</span><span class="bad small">просрочено</span></li>`).join('')}</ul>`
       : `<p class="muted small">${d.mrr ? 'Все абонплаты оплачены.' : 'Абонплату за поддержку можно указать во вкладке «Сделка» у заведения.'}</p>`
-  }</section>
+  }</section>`}
 </div>
-${fake ? '' : compareCard(d.compare)}
-${table(d.byKind, 'По нишам', 'Ниша', !fake)}
-${fake ? '' : channelCard(d.byCh)}
-${table(d.byTone, fake ? 'По подходу первого сообщения' : 'Все первые сообщения, вместе с отправленными вручную', 'Подход', !fake)}`;
+${clean ? '' : compareCard(d.compare)}
+${table(d.byKind, 'По нишам', 'Ниша', !clean)}
+${clean ? '' : channelCard(d.byCh)}
+${table(d.byTone, clean ? 'По подходу первого сообщения' : 'Все первые сообщения, вместе с отправленными вручную', 'Подход', !clean)}`;
   for (const k of ['sent', 'replied', 'won']) {
     const el = body.querySelector(`[data-n="${k}"]`);
     if (replay) countUp(el, d[k]);
@@ -357,47 +184,9 @@ ${table(d.byTone, fake ? 'По подходу первого сообщения'
 
 export function mountStats(el) {
   root = el;
-  if (!state.settings?.tiktokMode) tt = false;
-  ttCur = null;
-  const ttBtn = state.settings?.tiktokMode ? `<button class="btn ghost tt-hide-rec" data-tt-open hidden>${icon('pen', 14)}Цифры</button><button class="btn tt-btn tt-hide-rec ${tt ? 'on' : ''}" data-tt aria-pressed="${tt}" title="Режим для TikTok: свои цифры для записи видео">${icon('play', 14)}TikTok</button>` : '';
-  root.innerHTML = `<div class="head"><h1>Статистика</h1>${ttBtn}<div class="seg" role="group" aria-label="Период">${[['7', '7 дней'], ['30', '30 дней'], ['all', 'Всё время']].map(([v, n]) => `<button data-p="${v}" class="${period === v ? 'on' : ''}">${n}</button>`).join('')}</div></div><div class="stats-page"><section class="st-card tt-panel" data-tt-panel hidden></section><div class="st-body" data-stats></div></div>`;
-  root.addEventListener('input', ttInput);
+  root.innerHTML = `<div class="head"><h1>Статистика</h1>${videoNote}${videoButton()}<div class="seg" role="group" aria-label="Период" data-period>${[['7', '7 дней'], ['30', '30 дней'], ['all', 'Всё время']].map(([v, n]) => `<button data-p="${v}" class="${period === v ? 'on' : ''}">${n}</button>`).join('')}</div></div><div class="stats-page">${videoPanel}<div class="st-body" data-stats></div></div>`;
+  bindVideo(root, render);
   root.addEventListener('click', (e) => {
-    if (e.target.closest('[data-tt]')) {
-      tt = !tt;
-      const b = root.querySelector('[data-tt]');
-      b.classList.toggle('on', tt);
-      b.setAttribute('aria-pressed', String(tt));
-      drawPanel();
-      return render(true);
-    }
-    if (e.target.closest('[data-tt-open]')) return (ttPanel = true), drawPanel();
-    const del = e.target.closest('[data-tt-del]');
-    if (del) {
-      const [k, i] = del.dataset.ttDel.split(':');
-      ttCur[k].splice(Number(i), 1);
-      ttSave();
-      drawPanel();
-      return render();
-    }
-    const add = e.target.closest('[data-tt-add]');
-    if (add) {
-      (ttCur[add.dataset.ttAdd] ||= []).push({ label: 'Новая строка', sent: 0, replied: 0, won: 0, money: 0 });
-      drawPanel();
-      root.querySelector(`[data-rows="${add.dataset.ttAdd}"] .tt-row:last-of-type input`)?.select();
-      ttSave();
-      return render();
-    }
-    const act = e.target.closest('[data-tt-act]')?.dataset.ttAct;
-    if (act === 'example' || act === 'real') {
-      ttCur = act === 'example' ? fromEarned(TT_DEFAULT_EARNED) : ttFromReal();
-      ttSave();
-      drawPanel();
-      return render(true);
-    }
-    if (act === 'replay') return render(true);
-    if (act === 'rec') return setRec(true);
-    if (act === 'hide') return (ttPanel = false), drawPanel();
     const p = e.target.closest('[data-p]');
     if (p) {
       period = p.dataset.p;
@@ -410,8 +199,7 @@ export function mountStats(el) {
       import('./drawer.js').then((m) => m.openDrawer(o.dataset.open, 'deal'));
     }
   });
-  drawPanel();
-  render(ttOn());
+  render();
 }
-on('lead', () => root?.isConnected && !ttOn() && render());
-on('leads', () => root?.isConnected && !ttOn() && render());
+on('lead', () => root?.isConnected && !isCalc() && !isRec() && render());
+on('leads', () => root?.isConnected && !isCalc() && !isRec() && render());

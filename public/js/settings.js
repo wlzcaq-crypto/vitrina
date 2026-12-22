@@ -229,7 +229,7 @@ const discordCard = (s) => `<section class="set-card"><h2>Discord: «Играе�
 <label class="tog"><input type="checkbox" id="discordStats" ${s.discordStats !== false ? 'checked' : ''}><span class="sw"></span>Показывать цифры: сколько заведений в воронке, демо, ответов и сделок (без названий)</label></section>`;
 
 const tiktokCard = (s) => `<section class="set-card"><h2>Режим для TikTok</h2>
-<p class="hint">В «Статистике» появится кнопка «TikTok». В этом режиме вы сами вписываете цифры: заведения, сообщения, ответы, сделки, деньги, ниши, и страница красиво показывает их для записи видео, с «набегающими» числами и кадром без лишних кнопок. Настоящая база не меняется, Discord и Telegram продолжают показывать настоящие цифры.</p>
+<p class="hint">В «Статистике» появится кнопка «TikTok». Она готовит чистый кадр для видео: без меню и лишних кнопок, с «набегающими» числами. Можно показать настоящую статистику или пример: вписываете сумму и цену сайта, остальное считается по формуле. Пример в кадре подписан, настоящая база не меняется.</p>
 <label class="tog"><input type="checkbox" id="tiktokMode" ${s.tiktokMode ? 'checked' : ''}><span class="sw"></span>Показывать кнопку «TikTok» в статистике</label></section>`;
 
 const autostartCard = () => `<section class="set-card"><h2>Запуск вместе с Windows</h2>
