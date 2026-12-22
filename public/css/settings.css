@@ -30,3 +30,15 @@
 .pay-row>.pay-err{margin-top:-4px}
 .pay-view{padding:14px 16px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font:400 13px/20px var(--sans);color:var(--t2);white-space:pre-wrap;overflow-wrap:anywhere}
 @media (max-width:560px){.pay-top{grid-template-columns:minmax(0,1fr) auto}.pay-top .sel{grid-column:1/-1}}
+/* редкие настройки (public/js/rare.js) */
+.set-seldom{margin:16px 10px 4px;font-size:12px;line-height:16px;color:var(--t3)}
+.set-rare>summary{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 4px;border-radius:8px;cursor:pointer;list-style:none;color:var(--t2);font-size:13px}
+.set-rare>summary::-webkit-details-marker{display:none}
+.set-rare>summary:hover{color:var(--t1)}
+.set-rare>summary b{font-weight:500;white-space:nowrap}
+.set-rare>summary span{min-width:0;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.set-rare>summary .ic{color:var(--t3);transform:rotate(-90deg);transition:transform .18s var(--ease)}
+.set-rare[open]>summary .ic{transform:none}
+.set-rare-b{display:grid;gap:16px;padding-top:12px}
+.set-card .set-rare{border-top:1px solid var(--line);padding-top:8px}
+@media (max-width:1000px){.set-seldom{display:none}}
