@@ -11,7 +11,7 @@ import { vulnsOf, vulnsText } from './vulns.js';
 import { variantsFor, normVariant, VARIANT_LABEL } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
 import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDeal } from './order.js';
-import { msgrBlock, srcTag, autoSendButton, drawerAction } from './outreach.js';
+import { msgrBlock, srcTag, autoSendButton, sendCheckNote, drawerAction } from './outreach.js';
 import { replyBlock, replyAction } from './reply.js';
 import { sendBlock, sendAction } from './send-file.js';
 
@@ -467,7 +467,7 @@ ${tg ? `<button class="btn" data-act="open-tg"><i class="dot" style="background:
 ${c.max ? `<button class="btn" data-act="open-max"><i class="dot" style="background:var(--max)"></i>MAX</button>` : ''}
 ${c.vk ? `<button class="btn" data-act="open-vk"><i class="dot" style="background:var(--vk)"></i>VK</button>` : ''}
 ${autoSendButton(l)}
-</div>${!wa && !tg && !c.max && !c.vk ? `<p class="sec" style="font-size:13px;line-height:20px">Мессенджеров нет. ${c.phones?.length ? `${phoneButtons(c)}` : 'Добавьте контакты на соседней вкладке.'}</p>` : `<p class="muted" style="font-size:12px;line-height:16px">Отправляйте сами, по несколько штук в день. Массовая рассылка холодным контактам блокируется мессенджерами и нарушает закон о рекламе.</p>`}</div>
+</div>${sendCheckNote(l)}${!wa && !tg && !c.max && !c.vk ? `<p class="sec" style="font-size:13px;line-height:20px">Мессенджеров нет. ${c.phones?.length ? `${phoneButtons(c)}` : 'Добавьте контакты на соседней вкладке.'}</p>` : `<p class="muted" style="font-size:12px;line-height:16px">Отправляйте сами, по несколько штук в день. Массовая рассылка холодным контактам блокируется мессенджерами и нарушает закон о рекламе.</p>`}</div>
 ${objectionsBlock(l)}`;
 }
 

@@ -392,6 +392,17 @@ function findSiteFor(id) {
   return run;
 }
 
+/** Чем рассылка проверяет текст перед отправкой (lib/send-check.js) */
+const sendChecks = {
+  findSite: SEARCH_WEB ? findSiteFor : null,
+  recheckSite: SEARCH_WEB ? async (id) => {
+    const url = sanitizeContacts(store.getLead(id)?.contacts).website;
+    const site = url && (await withTimeout(checkSite(url), 60000).catch(() => null));
+    if (!site || sanitizeContacts(store.getLead(id)?.contacts).website !== url) return { ...store.getLead(id), site: null };
+    return store.patchLead(id, { site });
+  } : null,
+};
+
 const CONTACTED = new Set(['sent', 'replied', 'deal', 'rejected']);
 const PROVIDER_BY_SOURCE = { yandex: 'yandex', '2gis-web': '2gis-web', '2gis': '2gis', demo: 'demo' };
 
@@ -1149,7 +1160,7 @@ function readyMessage(lead, requestedVariant = '') {
   const due = !!dueAt && (lead.touches || []).length > 0;
   // A genuinely due follow-up remains a follow-up; an explicit choice affects fresh drafts only.
   const variant = due ? 'followup' : requestedVariant ? normVariant(requestedVariant) : lead.lastVariant && lead.lastVariant !== 'followup' ? normVariant(lead.lastVariant) : 'demo';
-  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}|${s.shortMsg ? 's' : ''}`;
+  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}|${s.shortMsg ? 's' : ''}|${lead.contacts?.website || ''}|${lead.site?.status || ''}|${lead.booking?.url || lead.booking?.via || ''}`; // нашёлся сайт или запись: старый текст уже неправда
   const hit = readyCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
   const p = (async () => {
@@ -1551,7 +1562,7 @@ async function api(req, res, url) {
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
   // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
-  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile }))(req, res, url);
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile, checks: sendChecks }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -2509,7 +2520,7 @@ export const ready = new Promise((resolve, reject) => {
     shotSync.start();
     autostart.init().catch((e) => console.error('Автозапуск:', e.message));
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
-    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile }); // фоновая проверка мессенджеров по номеру
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile, checks: sendChecks }); // фоновая проверка мессенджеров по номеру
     // боты в контактах (Telegram на «bot», ссылки ?start=) из старых карточек: убрать из мессенджеров
     try {
       for (const l of store.allLeads()) {
