@@ -43,8 +43,9 @@ import { pickQuotes } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
-import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo } from './lib/outreach.js';
+import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending } from './lib/outreach.js';
 import { updateApi, startUpdateLoop, install as installUpdate, status as updStatus } from './lib/updater.js';
+import { check as checkAccess, forget as forgetInstall, isBlocked, startUsage } from './lib/usage.js';
 import { updateHold } from './lib/update-hold.js';
 import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
@@ -567,7 +568,7 @@ const demoExpire = createExpire({
     if (s.hubUrl && s.hubSecret && s.hubState?.redis) await pullEvents();
     return takeOffline();
   },
-  busy: holdsDemo,
+  busy: (l) => isBlocked() || holdsDemo(l), // доступ закрыт: ничего у человека не удаляем
 });
 
 function statusPatch(lead, status, at = Date.now()) {
@@ -1306,6 +1307,18 @@ let outreachApi = null;
 async function api(req, res, url) {
   const m = req.method;
   const p = url.pathname;
+  // автор закрыл доступ этой установке (lib/usage.js): работает только экран с объяснением и выгрузка своей базы
+  if (p === '/api/access' && m === 'GET') return json(res, 200, { blocked: isBlocked() });
+  if (p === '/api/access/check' && m === 'POST') return json(res, 200, { ok: await checkAccess(), blocked: isBlocked() });
+  if (p === '/api/access/forget' && m === 'POST') {
+    try {
+      await forgetInstall();
+      return json(res, 200, { ok: true });
+    } catch {
+      return json(res, 502, { error: 'Нет связи с сервером автора. Попробуйте позже.' });
+    }
+  }
+  if (isBlocked() && !(m === 'GET' && ['/api/backup', '/api/export.xlsx'].includes(p))) return json(res, 423, { error: 'Доступ к Витрине закрыт', locked: true });
   const parts = p.split('/').filter(Boolean); // ['api', ...]
   // расширение браузера (lib/extapi.js)
   if (p.startsWith('/api/ext/')) return (extApi ||= createExtApi({ json, readBody, withDemoInfo, enrichLead }))(req, res, url);
@@ -1353,8 +1366,9 @@ async function api(req, res, url) {
   // согласие с условиями (public/terms.md, окно: public/js/terms.js). Работу сервера оно не держит
   if (p === '/api/terms/accept' && m === 'POST') {
     const b = await readBody(req);
-    const terms = { edition: String(b.edition || '').replace(/\D/g, '').slice(0, 6), app: VERSION, at: Date.now() };
+    const terms = { edition: String(b.edition || '').replace(/\D/g, '').slice(0, 6), app: VERSION, at: Date.now(), data: b.data === true };
     store.updateSettings({ terms });
+    checkAccess().catch(() => {});
     return json(res, 200, terms);
   }
 
@@ -2230,6 +2244,11 @@ export const ready = new Promise((resolve, reject) => {
   setInterval(() => store.autoBackup(), 3 * 3600e3).unref();
   startHubLoop();
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
+  // отметка для автора и закрытие доступа: рассылка встаёт на паузу, бот отключается, база не меняется
+  startUsage((blocked) => {
+    if (blocked) pauseSending();
+    Promise.resolve(blocked && stopBot()).catch(() => {}).then(() => restartBot()).catch(() => {});
+  });
   demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)
   startUpdateLoop(); // проверка новой версии на GitHub каждую минуту
   setTimeout(() => hold.after().catch((e) => console.error('Рассылка после обновления:', e.message)), 10000); // вернуть рассылку, которую придержало обновление

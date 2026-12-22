@@ -7,7 +7,7 @@ import { expireCardHtml, mountExpireCard } from './demo-expire.js';
 import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
 import { voiceCardHtml, mountVoiceCard } from './voicepack.js';
 import { payCardHtml, mountPayCard } from './pay-settings.js';
-import { termsCard, openTerms } from './terms.js';
+import { termsCard, openTerms, revokeData } from './terms.js';
 
 // Разделы настроек. Новая настройка: добавьте карточку <section class="set-card"> в cards нужного раздела;
 // если карточке нужно что-то загрузить, допишите функцию в mount. Поиск по настройкам найдёт её сам, по тексту.
@@ -328,6 +328,7 @@ async function onClick(e) {
   const act = b.dataset.act, k = b.dataset.k, sec = b.closest('.set-sec')?.dataset.sec;
   if (act === 'section') return openSection(b.dataset.v);
   if (act === 'terms') return openTerms();
+  if (act === 'revoke-data') return revokeData().catch((e) => toast(e.message, 'err'));
   try {
     if (act === 'ai-pick') { $('#aiModel', root).value = b.dataset.v; renderModels(); $('#ai-res', root).className = 'res'; $('#ai-res', root).textContent = `Выбрана ${b.dataset.v}. Нажмите «Проверить», потом «Сохранить».`; return; }
     if (act === 'ai-test' || act === 'ai-save' || act === 'ai-models') return await aiAction(act, b);
