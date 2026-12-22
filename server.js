@@ -24,6 +24,7 @@ import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { cleanPay } from './public/js/pay.js';
+import { cleanVideo } from './public/js/video-math.js';
 import { auditPlan, auditHtml, auditMessage } from './lib/audit.js';
 import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
 import { leadOps } from './lib/cloud/ops.js';
@@ -539,18 +540,6 @@ function applyDetails(lead, d) {
   return patch;
 }
 
-// Свои цифры для режима TikTok в статистике: только числа и короткие подписи, в базу заведений не попадают.
-function cleanTiktok(t) {
-  if (!t || typeof t !== 'object') return null;
-  const n = (v) => Math.min(1e10, Math.max(0, Math.round(Number(v) || 0)));
-  const rows = (a) => (Array.isArray(a) ? a : []).slice(0, 12).map((r) => ({ label: String(r?.label || '').trim().slice(0, 40), sent: n(r?.sent), replied: n(r?.replied), won: n(r?.won), money: n(r?.money) })).filter((r) => r.label);
-  const out = {};
-  for (const k of ['earned', 'found', 'work', 'demo', 'sent', 'replied', 'won', 'waiting', 'due', 'money', 'mrr']) out[k] = n(t[k]);
-  out.kinds = rows(t.kinds);
-  out.tones = rows(t.tones);
-  return out;
-}
-
 const cleanDeal = (d, prev) => dealOf(d, prev, store.settings());
 
 const ORDERS_DIR = path.join(store.DATA_DIR, 'orders');
@@ -725,6 +714,8 @@ async function runSearch(req, res, body) {
   const needMessenger = body.needMessenger === true;
   // Одно заведение по номеру или названию: человек знает, кого ищет, поэтому фильтры поиска не действуют
   const find = String(body.find || '').trim().slice(0, 100);
+  // Поиск из бота: предел считает только новые заведения, те, что уже в базе, в него не входят
+  const onlyNew = body.onlyNew === true && !body.find;
 
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
   const send = (o) => {
@@ -762,7 +753,7 @@ async function runSearch(req, res, body) {
 
   const state = { regions: {}, contacts: undefined };
   const stats = { seen: 0, kept: 0, added: 0, skipped: 0 };
-  const skippedBy = { booking: 0, bookingUnknown: 0, nomsg: 0, hidden: 0, site: 0, site_ok: 0, site_unk: 0, excluded: 0, rating: 0, reviews: 0, chain: 0, blocked: 0, contacted: 0, dup: 0 };
+  const skippedBy = { booking: 0, bookingUnknown: 0, nomsg: 0, hidden: 0, site: 0, site_ok: 0, site_unk: 0, excluded: 0, rating: 0, reviews: 0, chain: 0, blocked: 0, contacted: 0, dup: 0, known: 0 };
   const runKept = new Set(); // заведения, уже показанные в этом поиске: второй источник их не повторяет
   const full = () => target > 0 && stats.kept >= target;
   // Несколько городов: общий предел делим поровну, чтобы первый город не забирал всё.
@@ -771,6 +762,10 @@ async function runSearch(req, res, body) {
   const quota = target > 0 && cities.length > 1 ? Math.ceil(target / cities.length) : 0;
   let pass = 1;
   const cityFull = (c) => pass === 1 && quota > 0 && (byCity[c]?.kept || 0) >= quota;
+  // Предел общий на всё, а запросов несколько: в первом круге каждый берёт свою долю, чтобы первый не забрал всё
+  const share = onlyNew && target > 0 && queries.length > 1 ? Math.max(1, Math.ceil(target / (cities.length * queries.length))) : 0;
+  const byQuery = new Map();
+  const queryFull = (c, q) => pass === 1 && share > 0 && (byQuery.get(c + '|' + q) || 0) >= share;
   const seenIn = (c) => {
     stats.seen++;
     if (byCity[c]) byCity[c].seen++;
@@ -890,11 +885,24 @@ async function runSearch(req, res, body) {
     return '';
   };
 
+  // Поиск из бота: заведение уже было в базе до этого поиска. Дополняем карточку, но новым не считаем
+  const isKnown = (draft) => {
+    const old = onlyNew && store.findDuplicate(draft);
+    if (!old || runKept.has(old.id)) return false;
+    const patch = mergeDraft(old, draft);
+    if (Object.keys(patch).length) store.patchLead(old.id, patch);
+    runKept.add(old.id);
+    return true;
+  };
+  // Пока проверяли сайт, город набрал свою долю. Боту обещали ровно столько, сколько просили, поэтому готовое не выбрасываем
+  const late = (city) => !onlyNew && cityFull(city);
+
   let perQuery = 0;
-  const keep = async (draft, pid, city) => {
+  const keep = async (draft, pid, city, query = '') => {
     // чёрный список: таким уже писали или они отказали
     if (store.isBlocked(draft) && !(find && store.findDuplicate(draft))) return skip('blocked');
-    if (full() || cityFull(city)) return;
+    if (full() || late(city)) return;
+    if (isKnown(draft)) return skip('known');
     if (!find && excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
     if (signal.aborted || full()) return;
     let lead = store.findDuplicate(draft);
@@ -945,6 +953,7 @@ async function runSearch(req, res, body) {
       }
     }
     runKept.add(lead.id);
+    byQuery.set(city + '|' + query, (byQuery.get(city + '|' + query) || 0) + 1);
     if (byCity[city]) byCity[city].kept++;
     send({ type: 'lead', lead: withDemoInfo(lead), fresh });
     afterKeep(lead);
@@ -985,13 +994,13 @@ async function runSearch(req, res, body) {
   const runSeen = new Set();
   let why = '';
   outer: for (pass of [1, 2]) {
-  if (pass === 2 && ((firstBudget === Infinity && !quota) || full())) break;
+  if (pass === 2 && ((firstBudget === Infinity && !quota && !share) || full())) break;
   if (pass === 2) send({ type: 'status', message: `Набралось ${stats.kept}, смотрю запросы глубже` });
   for (const city of cities) {
     for (const query of queries) {
      for (const [pid, prov] of provs) {
       if (signal.aborted || full()) break outer;
-      if (cityFull(city)) continue; // этот город свою долю набрал, остальное возьмут другие
+      if (cityFull(city) || queryFull(city, query)) continue; // этот город свою долю набрал, остальное возьмут другие
       const budget = pass === 1 ? firstBudget : Infinity;
       let scanned = 0;
       const group = GROUPS.find((g) => g.queries.includes(query))?.id || 'home';
@@ -999,7 +1008,7 @@ async function runSearch(req, res, body) {
       send({ type: 'progress', city, query, ...stats, skippedBy, byCity });
       perQuery = 0;
       // в режиме «с плохим сайтом» большинство сайтов оказываются нормальными, поэтому просматриваем больше
-      const maxItems = Math.min(siteFilter === 'all' ? limit : Math.min(limit * (siteFilter === 'none_or_bad' ? 12 : 4), 600), budget);
+      const maxItems = Math.min(onlyNew ? 500 : siteFilter === 'all' ? limit : Math.min(limit * (siteFilter === 'none_or_bad' ? 12 : 4), 600), budget);
       // Яндекс и 2ГИС через сайт умеют сами отбрасывать заведения с сайтом и листать дальше
       const webAccept =
         siteFilter === 'none' && pid !== '2gis' && pid !== 'demo'
@@ -1018,7 +1027,7 @@ async function runSearch(req, res, body) {
         const gen =
           pid === '2gis'
             ? prov.mod.search({ key: s.dgisKey, tier: s.dgisTier, city, query, group, maxItems, state, signal })
-            : prov.mod.search({ city, query, group, maxItems: webAccept ? limit : maxItems, signal, onStatus, accept: webAccept, maxScan: webAccept ? Math.min(500, limit * 10, budget) : undefined });
+            : prov.mod.search({ city, query, group, maxItems: onlyNew ? Math.min(500, budget) : webAccept ? limit : maxItems, signal, onStatus, accept: webAccept, maxScan: webAccept ? Math.min(500, onlyNew ? 500 : limit * 10, budget) : undefined });
         for await (const raw of gen) {
           if (signal.aborted) break outer;
           scanned++;
@@ -1036,22 +1045,23 @@ async function runSearch(req, res, body) {
           else if (excludeChains && (draft.chain || (draft.branchCount || 1) >= 2)) skip('chain');
           else if (draft.contacts.website && siteFilter === 'none') skip('site');
           else if ((why = prefilter(draft))) skip(why);
+          else if (isKnown(draft)) skip('known'); // в Яндекс за сайтом ради него не ходим
           else if (!draft.contacts.website && webFinder && !webOff && siteFilter !== 'all') {
             webq.add(async () => {
-              if (signal.aborted || full() || cityFull(city) || store.isBlocked(draft)) return;
+              if (signal.aborted || full() || late(city) || store.isBlocked(draft)) return;
               if (excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
               const d = await lookSite(draft);
               if (signal.aborted) return;
-              const late = prefilter(d); // запись нашлась только в поиске
-              if (late) return skip(late);
+              const found = prefilter(d); // запись нашлась только в поиске
+              if (found) return skip(found);
               const w = d.contacts.website;
               // бесплатная страница Яндекса своим сайтом не считается: такому заведению сайт нужен
-              if (!w || (siteFilter === 'none' && isFreePage(hostOf(w)))) return keep(d, pid, city);
+              if (!w || (siteFilter === 'none' && isFreePage(hostOf(w)))) return keep(d, pid, city, query);
               if (siteFilter === 'none') return skip('site');
               const site = await checkSite(w);
               if (signal.aborted) return;
               if (siteSkip(site.status)) skip(siteSkip(site.status));
-              else await keep({ ...d, site }, pid, city);
+              else await keep({ ...d, site }, pid, city, query);
             });
             // не убегаем по карте далеко вперёд, пока эти не проверены
             if (webq.pending > 5) send({ type: 'status', message: 'Ищу сайты этих заведений в Яндексе' });
@@ -1059,25 +1069,25 @@ async function runSearch(req, res, body) {
           } else if (draft.contacts.website && siteFilter === 'none_or_bad') {
             if (draft.site?.status) {
               if (siteSkip(draft.site.status)) skip(siteSkip(draft.site.status));
-              else await keep(draft, pid, city);
+              else await keep(draft, pid, city, query);
             } else {
               const dup = store.findDuplicate(draft);
               if (dup?.site?.status && Date.now() - (dup.site.checkedAt || 0) < 7 * 864e5) {
                 if (siteSkip(dup.site.status)) skip(siteSkip(dup.site.status));
-                else await keep({ ...draft, site: dup.site }, pid, city);
+                else await keep({ ...draft, site: dup.site }, pid, city, query);
               } else {
                 sites.add(async () => {
                   if (signal.aborted) return;
                   const site = await checkSite(draft.contacts.website);
                   if (signal.aborted) return;
                   if (siteSkip(site.status)) skip(siteSkip(site.status));
-                  else await keep({ ...draft, site }, pid, city);
+                  else await keep({ ...draft, site }, pid, city, query);
                 });
               }
             }
-          } else await keep(draft, pid, city);
+          } else await keep(draft, pid, city, query);
           if (stats.seen % 10 === 0) send({ type: 'progress', city, query, ...stats, skippedBy, byCity });
-          if (perQuery >= limit || full() || cityFull(city) || scanned >= budget) break;
+          if (perQuery >= limit || full() || cityFull(city) || queryFull(city, query) || scanned >= budget) break;
         }
       } catch (e) {
         if (signal.aborted) break outer;
@@ -1629,6 +1639,7 @@ async function api(req, res, url) {
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
+    if ('salesGoal' in patch) patch.salesGoal = Math.min(50, Math.max(0, Math.round(Number(patch.salesGoal)) || 0));
     if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
     if ('demoExpireDays' in patch) patch.demoExpireDays = Math.min(60, Math.max(1, Math.round(Number(patch.demoExpireDays)) || 3));
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
@@ -1640,7 +1651,7 @@ async function api(req, res, url) {
     if ('discordRpc' in patch) patch.discordRpc = !!patch.discordRpc;
     if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
     if ('tiktokMode' in patch) patch.tiktokMode = !!patch.tiktokMode;
-    if ('tiktokStats' in patch) patch.tiktokStats = cleanTiktok(patch.tiktokStats);
+    if ('tiktokStats' in patch) patch.tiktokStats = cleanVideo(patch.tiktokStats);
     if ('pay' in patch) patch.pay = cleanPay(patch.pay);
     if ('pricelist' in patch) patch.pricelist = cleanPricelist(patch.pricelist);
     if ('discordAppId' in patch) patch.discordAppId = String(patch.discordAppId || '').replace(/\D/g, '').slice(0, 24);
