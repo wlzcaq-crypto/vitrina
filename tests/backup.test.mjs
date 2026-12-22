@@ -67,6 +67,12 @@ test('чёрный список: убранные туда не возвраща
   assert.ok(!r.leads.gone); assert.equal(r.count.blocked, 1); assert.equal(r.docSeq, 7);
   assert.deepEqual(r.blacklist.map((b) => b.id), ['x', 'z']);
 });
+test('карточка с грубым отказом удалена вместе со всеми: возвращается и остаётся под запретом', () => {
+  const black = [{ id: 'x', leadId: 'rude', keys: ['tel:1'], auto: true }], rude = L('rude', { blocked: true, status: 'rejected' });
+  const r = mergeBack({ ...base(), blacklist: black }, { ...base(rude), blacklist: black });
+  assert.equal(r.leads.rude.blocked, true); assert.deepEqual(r.blacklist, black);
+  assert.deepEqual(mergeBack(base(), { ...base(), blacklist: black }, { freed: () => true }).blacklist, []);
+});
 test('заведение нашли заново: дубля нет, переписка переходит к новой карточке', () => {
   const twin = L('new', { createdAt: 2000 });
   const r = mergeBack(base(twin), base(L('old', { status: 'sent', touches: [{ at: 5 }] })), { findDup: () => twin });
