@@ -60,6 +60,7 @@ function render() {
   const d = st.download || {};
   const l = st.latest;
   let card = '';
+  if (st.needKey) card = '<div class="upd-card"><b>Обновления по ключу</b><small>Введите ключ доступа, и новые версии будут приходить.</small><a class="btn acc sm" href="#/settings?s=app">Ввести ключ</a></div>';
   if (st.available && l) {
     const notes = esc((l.notes || '').replace(/[#*_`>]/g, '').trim().split('\n').map((x) => x.replace(/^\s*[-•+]\s*/, '').trim()).filter(Boolean)[0] || '');
     let body;
@@ -72,7 +73,7 @@ function render() {
         ? `<button class="btn acc sm" data-u="install">Открыть установщик</button><small>Система попросит пароль, после установки перезапустите Витрину.</small>`
         : st.canInstall
           ? `<button class="btn acc sm" data-u="install">Установить и перезапустить</button>`
-          : `<small>Файл скачан. Поставьте его вручную со страницы релиза.</small><a href="${esc(l.url)}" target="_blank" rel="noopener">Открыть страницу релиза</a>`;
+          : `<small>Файл скачан. Поставьте его вручную${l.url ? ' со страницы релиза' : ', он лежит в папке data/updates'}.</small>${l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">Открыть страницу релиза</a>` : ''}`;
     } else {
       const direct = l.asset?.url ? `<a href="${esc(l.asset.url)}" target="_blank" rel="noopener">Скачать установщик через браузер</a>` : '';
       body = `${d.state === 'error' ? `<small>${esc(d.error)}</small>` : ''}<button class="btn acc sm" data-u="download">${d.state === 'error' ? 'Скачать ещё раз' : 'Скачать обновление'}</button><small>Скачивая, вы принимаете <a href="#" data-u="terms">условия пользования</a>.</small>${d.state === 'error' ? direct : ''}`;
@@ -166,7 +167,7 @@ const fmtDate = (d) => {
 async function openHistory() {
   const root = document.getElementById('modal-root');
   if (!root) return;
-  root.innerHTML = `<div class="modal-w on"><div class="modal hist" role="dialog" aria-modal="true" aria-label="История обновлений"><div class="hist-h"><h2>История обновлений</h2><button class="btn ghost sm" data-hclose>Закрыть</button></div><div class="hist-list"><p class="muted small">Загружаю…</p></div><div class="row"><button class="btn sm" data-hcheck>Проверить обновления</button><a class="small" href="https://github.com/wlzcaq-crypto/vitrina/releases" target="_blank" rel="noopener">Все релизы на GitHub</a></div></div></div>`;
+  root.innerHTML = `<div class="modal-w on"><div class="modal hist" role="dialog" aria-modal="true" aria-label="История обновлений"><div class="hist-h"><h2>История обновлений</h2><button class="btn ghost sm" data-hclose>Закрыть</button></div><div class="hist-list"><p class="muted small">Загружаю…</p></div><div class="row"><button class="btn sm" data-hcheck>Проверить обновления</button>${st?.closed || st?.needKey ? '' : '<a class="small" href="https://github.com/wlzcaq-crypto/vitrina/releases" target="_blank" rel="noopener">Все релизы на GitHub</a>'}</div></div></div>`;
   const w = root.firstElementChild;
   const close = () => (root.innerHTML = '');
   w.addEventListener('mousedown', (e) => e.target === w && close());
@@ -196,7 +197,7 @@ async function openHistory() {
     const cur = st?.current || '';
     const box = w.querySelector('.hist-list');
     if (!items.length) {
-      box.innerHTML = '<p class="muted small">Историю не удалось загрузить. Все версии есть на странице релизов GitHub.</p>';
+      box.innerHTML = '<p class="muted small">Историю не удалось загрузить.</p>';
       return;
     }
     box.innerHTML = items
