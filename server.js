@@ -47,7 +47,7 @@ import { withBeacon } from './lib/hubsrc.js';
 import { wantOffer, withWantPreview } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
 import { pickQuotes } from './lib/sitegen/quotes.js';
-import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
+import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createSiteFinder, needsSiteSearch, sitePatch, isFreePage } from './lib/findsite.js';
@@ -164,6 +164,7 @@ function publicSettings() {
 
 let videoBusy = false;
 let searching = 0; // сколько поисков идёт прямо сейчас
+const searches = new Set(); // они же с подписью, для экрана «Что запущено» в боте
 // Для текста сообщения: конкуренты рядом с сайтом (из того, что поиск видел на картах)
 const msgInfo = (lead) => {
   const d = withDemoInfo(lead);
@@ -1399,11 +1400,33 @@ async function recordPromo(id, { problem = true, price = false } = {}) {
     // пока снимали, демо поменяли или удалили: ролик уже не про него
     if (!cur?.demo?.slug || JSON.stringify(cur.demo.config) !== JSON.stringify(lead.demo.config)) throw new Error('Демо поменялось во время съёмки, запишите видео ещё раз');
     fs.writeFileSync(path.join(store.SITES_DIR, slug, 'promo.mp4'), r.mp4);
-    return store.patchLead(id, { demo: { ...cur.demo, promoAt: Date.now(), promoInfo: { seconds: r.seconds, size: r.mp4.length, codec: r.codec, lines: promoLines(plan, r), message: promoMessage(lead, r.seconds, plan) } } });
+    return store.patchLead(id, { demo: { ...cur.demo, promoAt: Date.now(), promoInfo: { seconds: r.seconds, size: r.mp4.length, codec: r.codec, website: lead.contacts?.website || '', lines: promoLines(plan, r), message: promoMessage(lead, r.seconds, plan) } } });
   } finally {
     videoBusy = false;
     Object.assign(videoState, { id: '', name: '', mode: '', step: '', p: 0, startedAt: 0 });
   }
+}
+
+// Ролик для авторассылки: готовый свежий или новый. Видео пишется по одному, поэтому ждём своей очереди.
+// Один и тот же ролик могут попросить дважды: заранее, пока идёт пауза, и перед самой отправкой
+const promoJobs = new Map();
+function promoFileFor(id) {
+  if (promoJobs.has(id)) return promoJobs.get(id);
+  const job = (async () => {
+    const until = Date.now() + 30 * 60000;
+    while (videoBusy && Date.now() < until) await new Promise((r) => setTimeout(r, 1000));
+    let lead = store.getLead(id);
+    // в ролике сказано «сайта нет»: как и перед отправкой текста, сначала ищем сайт (lib/send-check.js)
+    if (sendChecks.findSite && needsSiteSearch(lead)) {
+      lead = (await sendChecks.findSite(id)) || lead;
+      if (needsSiteSearch(lead)) throw new Error('не вышло проверить в Яндексе, есть ли у заведения сайт');
+    }
+    const file = () => path.join(store.SITES_DIR, lead.demo.slug, 'promo.mp4');
+    if (!promoFresh(lead) || !fs.existsSync(file())) lead = await recordPromo(id);
+    return { file: file(), lead };
+  })().finally(() => promoJobs.delete(id));
+  promoJobs.set(id, job);
+  return job;
 }
 
 // ───────── PDF-разбор для клиента: подробная пара к видео (lib/audit.js) ─────────
@@ -1572,7 +1595,7 @@ async function api(req, res, url) {
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
   // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
-  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile, checks: sendChecks }))(req, res, url);
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile, checks: sendChecks }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -1614,7 +1637,7 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgKeys', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('salesGoal' in patch) patch.salesGoal = Math.min(50, Math.max(0, Math.round(Number(patch.salesGoal)) || 0));
@@ -1784,7 +1807,15 @@ async function api(req, res, url) {
   if (p === '/api/search' && m === 'POST') {
     const b = await readBody(req);
     searching++;
-    try { return await runSearch(req, res, b); } finally { searching--; }
+    const list = (x) => (Array.isArray(x) ? x : []).map(String).slice(0, 3).join(', ');
+    const me = { what: [list(b.queries), list(b.cities)].filter(Boolean).join(', ').slice(0, 120), bot: b.fromBot === true };
+    searches.add(me);
+    try { return await runSearch(req, res, b); } finally { searching--; searches.delete(me); }
+  }
+  // что программа делает прямо сейчас (рассылка и мессенджеры: /api/outreach, поиск из бота знает сам бот)
+  if (p === '/api/running' && m === 'GET') {
+    const { mode, name, step, p: done } = videoState;
+    return json(res, 200, { searches: [...searches].filter((x) => !x.bot).map(({ what }) => ({ what })), bulk: bulkDemo.view(), video: videoBusy ? { name, mode, step, p: Math.round(done * 100) } : null });
   }
 
   if (p === '/api/leads' && m === 'POST') {
@@ -2531,7 +2562,7 @@ export const ready = new Promise((resolve, reject) => {
     shotSync.start();
     autostart.init().catch((e) => console.error('Автозапуск:', e.message));
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
-    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile, checks: sendChecks }); // фоновая проверка мессенджеров по номеру
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile, checks: sendChecks }); // фоновая проверка мессенджеров по номеру
     // боты в контактах (Telegram на «bot», ссылки ?start=) из старых карточек: убрать из мессенджеров
     try {
       for (const l of store.allLeads()) {

@@ -118,6 +118,6 @@ test('Кнопки: оставить одного, оставить всех, с
   assert.equal((await leads()).aaaa0003.demoExpire, null);
   await tap(btn(w, /Оставить все/).callback_data); assert.ok((await leads()).aaaa0004.demo.keep);
   await wait('пустой список', () => said(/удалять больше нечего/));
-  await tap('cD'); await tap('cI:demoExpireDays:1'); assert.match(said(/Демо-сайты/).text, /4 дня молчит/);
-  await tap('cT:demoExpire'); assert.match(said(/Демо-сайты/).text, /▫️ Снимать/);
+  await tap('cD'); const s = await wait('настройки', () => said(/Демо-сайты/)); assert.match(s.text, /Снимать через: <b>3/);
+  await tap(btn(s, /Снимать, если/).callback_data); await wait('выключено', () => btn(said(/Демо-сайты/) || {}, /▫️ Снимать, если/));
 });
