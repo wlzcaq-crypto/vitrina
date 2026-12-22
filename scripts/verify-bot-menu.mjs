@@ -121,7 +121,7 @@ const say = async (text, until = (c) => SCREEN.includes(c.m)) => { calls.length 
 const kbOf = (s) => (s.v.reply_markup?.inline_keyboard || []).flat();
 
 // не нажимаем: удаление карточек (кончится база), подтверждение питания, закрытия, отвязки и установки, живой поиск
-const SKIP = /^(DL|pW|pU|PZ|pQ|qp:.*:(confirm|cancel))/;
+const SKIP = /^(DL|pW|pU|PZ|pQ|qs:go)/;
 const kindOf = (d) => d.replace(/\b(dddd\d+|n[a-z0-9]{8,})\b/g, 'ID').replace(/[a-z0-9]{8}(?=:|$)/g, (x) => (/\d/.test(x) ? '#' : x)).replace(/\d+/g, '#');
 
 async function crawl(start, budget) {
