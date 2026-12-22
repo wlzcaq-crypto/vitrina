@@ -76,11 +76,26 @@ try {
   assert.equal((await call('/api/restore?name=../db.json', {})).status, 400);
   console.log('PASS отмена возврата и повторный возврат');
 
+  // чёрный список: t1 занесён (уже после копии), карточка удалена; с t2 запрет сняли после второй копии
+  await call('/api/blacklist', { ids: ['t1', 't2'] });
+  const listed = (await call('/api/backups', {})).body.name;
+  assert.equal((await call('/api/blacklist/unblock', { id: 't2' })).status, 200);
+  await call('/api/leads/bulk-delete', { ids: ['t1'] });
+  assert.equal((await call('/api/restore?name=' + listed + '&full=1', {})).body.returned, 1);
+  now = await all();
+  assert.ok(now.t1.blocked && !now.t2.blocked);
+  assert.deepEqual((await call('/api/blacklist')).body.items.map((x) => x.leadId), ['t1']);
+  // удалили и карточку, и сам запрет: из копии возвращаются оба
+  await call('/api/blacklist/unblock', { id: 't1' }); await call('/api/leads/bulk-delete', { ids: ['t1'] });
+  await call('/api/restore?name=' + listed, {});
+  assert.ok((await all()).t1.blocked); assert.equal((await call('/api/blacklist')).body.items.length, 1);
+  console.log('PASS чёрный список в копии: запрет возвращается с карточкой, снятый не возвращается');
+
   await stop();
   const was = Object.keys(JSON.parse(fs.readFileSync(DB, 'utf8')).leads).length; assert.equal(was, N);
   fs.writeFileSync(DB, Buffer.alloc(5000)); // так выглядит файл после отключения света
   const st = (await start()).body;
-  assert.ok(st.leads.length === N && st.recovered?.broken);
+  assert.ok(st.leads.length === N && st.recovered?.broken && st.leads.find((l) => l.id === 't1').blocked);
   assert.equal(fs.statSync(path.join(data, st.recovered.broken)).size, 5000);
   if (browser) {
     const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2 });
