@@ -17,6 +17,7 @@ import { renderSite } from './lib/sitegen/render.js';
 import { templateFor } from './lib/sitegen/themes.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
+import { createExpire, expireAt } from './lib/demo-expire.js';
 import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
@@ -36,17 +37,18 @@ import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, star
 import { withBeacon } from './lib/hubsrc.js';
 import { wantOffer } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
+import { pickQuotes } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
-import { createOutreachApi, markSource, manualSource, autoQueue } from './lib/outreach.js';
+import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo } from './lib/outreach.js';
 import { updateApi, startUpdateLoop, install as installUpdate, status as updStatus } from './lib/updater.js';
 import { updateHold } from './lib/update-hold.js';
 import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
 import * as autostart from './lib/autostart.js';
 import { createShotSync } from './lib/shotsync.js';
-import { startBot, stopBot, restartBot, tgbotApi, event as botEvent } from './lib/tgbot.js';
+import { startBot, stopBot, restartBot, tgbotApi, event as botEvent, takeOffline } from './lib/tgbot.js';
 import { assistantApi } from './lib/assistant.js';
 // Для локальных тестов исполняемой сборки. Не разрешаем внешние запросы
 // даже если в тестовую карточку случайно внесён интернет-адрес.
@@ -155,7 +157,7 @@ const msgInfo = (lead) => {
   try { d.rivals = competitors(lead, { extra: store.allLeads() }); } catch { d.rivals = []; }
   return d;
 };
-const withDemoInfo = (lead) => ({ ...decorate(lead), followupAt: followupDue(lead, store.settings()) });
+const withDemoInfo = (lead) => ({ ...decorate(lead), followupAt: followupDue(lead, store.settings()), demoExpire: expireAt(lead, store.settings()) });
 
 // ───────── модули других частей программы (грузим осторожно: сервер работает и без них) ─────────
 
@@ -413,9 +415,10 @@ function applyDetails(lead, d) {
   if (Array.isArray(d.staff) && d.staff.length) patch.staff = d.staff.slice(0, 12).map((x) => ({ name: String(x.name || '').slice(0, 40), role: String(x.role || '').slice(0, 40), photo: /^https?:/.test(x.photo || '') ? String(x.photo).slice(0, 400) : '' }));
   if (d.chain) patch.chain = typeof d.chain === 'string' ? d.chain.slice(0, 80) : true;
   if (Number(d.branchCount) > (lead.branchCount || 1)) patch.branchCount = Number(d.branchCount);
-  // отзывы не храним, только найденные жалобы с короткой цитатой
+  // все отзывы не храним: только найденные жалобы с короткой цитатой и до 12 хороших для демо-сайта
   if (Array.isArray(d.reviewTexts) && d.reviewTexts.length) {
     patch.weak = weakPoints(d.reviewTexts);
+    patch.quotes = pickQuotes(d.reviewTexts, patch.staff || lead.staff || []);
     patch.reviewsReadAt = Date.now();
     patch.reviewsRead = d.reviewTexts.length;
   }
@@ -595,6 +598,21 @@ async function drainVercelTrash() {
 
 // время действия из бота, сделанного при выключенном компьютере: только прошлое, не старше двух месяцев
 const pastTime = (t) => (Number.isFinite(t) && t > Date.now() - 60 * 864e5 && t < Date.now() ? t : Date.now());
+
+// Автоудаление демо: клиент молчит или отказал (lib/demo-expire.js)
+const demoExpire = createExpire({
+  store,
+  unpublish: (token, slug, project) => withTimeout(unpublishFromVercel(token, slug, project), 20000),
+  warn: (batch) => botEvent('expire', { what: 'warn', batch }),
+  done: (leads) => botEvent('expire', { what: 'done', leads }),
+  // заявка с демо или кнопка «Оставить», нажатая без компьютера, важнее срока
+  ready: async () => {
+    const s = store.settings();
+    if (s.hubUrl && s.hubSecret && s.hubState?.redis) await pullEvents();
+    return takeOffline();
+  },
+  busy: holdsDemo,
+});
 
 function statusPatch(lead, status, at = Date.now()) {
   const patch = status === lead.status ? {} : { status, statusAt: at };
@@ -1085,7 +1103,11 @@ async function packLead(id) {
 // ───────── демо-сайт ─────────
 
 async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
-  if (lead.demo?.config && !regenerate) return { config: lead.demo.config, aiError: null };
+  if (lead.demo?.config && !regenerate) {
+    // отзывы с карт появились позже самого демо: добавляем их, если пользователь список ещё не трогал
+    const c = lead.demo.config;
+    return { config: c.quotes || !lead.quotes?.length ? c : { ...c, quotes: lead.quotes, staff: c.staff?.length ? c.staff : lead.staff || [] }, aiError: null };
+  }
   const s = store.settings();
   const cfg = buildConfig(decorate(lead), s);
   let aiError = null;
@@ -1428,6 +1450,8 @@ async function api(req, res, url) {
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
+    if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
+    if ('demoExpireDays' in patch) patch.demoExpireDays = Math.min(60, Math.max(1, Math.round(Number(patch.demoExpireDays)) || 3));
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
@@ -1451,6 +1475,8 @@ async function api(req, res, url) {
     }
     return json(res, 200, { ...publicSettings(), browserRestart: 'browser' in patch && modCache.has('lib/browser/cdp.js') });
   }
+
+  if (p === '/api/demo-expire' && m === 'GET') return json(res, 200, { items: demoExpire.list(), unsure: demoExpire.unsure() });
 
   if (p === '/api/discord' && m === 'GET') return json(res, 200, discordStatus());
 
@@ -2045,6 +2071,12 @@ async function api(req, res, url) {
         if (!pick) return json(res, 404, { error: 'Нет вариантов' });
         return json(res, 200, pick);
       }
+      // «Оставить»: само с Vercel не снимется. { on: false } возвращает обычный срок
+      if (act === 'keep' && m === 'POST') {
+        if (!lead.demo?.slug) return json(res, 400, { error: 'Демо ещё не создано' });
+        const b = await readBody(req);
+        return json(res, 200, withDemoInfo(demoExpire.keep(id, b.on !== false)));
+      }
       if (act === 'publish' && m === 'POST') {
         const s = store.settings();
         if (!s.vercelToken) return json(res, 400, { error: 'Нужен токен Vercel: Настройки, «Демо-сайты»' });
@@ -2249,6 +2281,7 @@ export const ready = new Promise((resolve, reject) => {
   setInterval(() => store.autoBackup(), 3 * 3600e3).unref();
   startHubLoop();
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
+  demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)
   startUpdateLoop(); // проверка новой версии на GitHub каждую минуту
   setTimeout(() => hold.after().catch((e) => console.error('Рассылка после обновления:', e.message)), 10000); // вернуть рассылку, которую придержало обновление
   care.start(); // сайты клиентов на обслуживании и напоминания об оплате (lib/care.js)
