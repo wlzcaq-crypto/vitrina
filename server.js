@@ -49,8 +49,8 @@ import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createSiteFinder, needsSiteSearch, sitePatch, isFreePage } from './lib/findsite.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending } from './lib/outreach.js';
-import { updateApi, startUpdateLoop, install as installUpdate, status as updStatus } from './lib/updater.js';
-import { check as checkAccess, forget as forgetInstall, isBlocked, startUsage } from './lib/usage.js';
+import { check as checkUpdate, updateApi, startUpdateLoop, REPO as UPDATE_REPO, install as installUpdate, status as updStatus } from './lib/updater.js';
+import { accessInfo, check as checkAccess, forget as forgetInstall, isBlocked, setKey, startUsage } from './lib/usage.js';
 import { updateHold } from './lib/update-hold.js';
 import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
@@ -149,12 +149,13 @@ function publicSettings() {
     dgisKey: '',
     ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, ''])),
     vercelToken: '',
+    ghToken: '',
     tgToken: '',
     hubSecret: '',
     hubKeysHash: '',
     demoParallelAuto: demoParallel(0),
-    has: { dgisKey: !!s.dgisKey, ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, !!s[k]])), ai: hasAi(s), vercelToken: !!s.vercelToken, tgToken: !!s.tgToken, hub: !!(s.hubUrl && s.hubSecret) },
-    masked: { dgisKey: mask(s.dgisKey), ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, mask(s[k])])), vercelToken: mask(s.vercelToken), tgToken: mask(s.tgToken) },
+    has: { dgisKey: !!s.dgisKey, ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, !!s[k]])), ai: hasAi(s), vercelToken: !!s.vercelToken, ghToken: !!s.ghToken, tgToken: !!s.tgToken, hub: !!(s.hubUrl && s.hubSecret) },
+    masked: { dgisKey: mask(s.dgisKey), ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, mask(s[k])])), vercelToken: mask(s.vercelToken), ghToken: mask(s.ghToken || ''), tgToken: mask(s.tgToken) },
     ai: { ...(({ key, ...c }) => c)(aiConfig(s)), providers: AI_PROVIDERS.map(({ id, name, keyField, format, url, model, keyUrl, ph }) => ({ id, name, keyField, format, url, model, keyUrl, ph })) },
   };
 }
@@ -1491,8 +1492,18 @@ async function api(req, res, url) {
   const m = req.method;
   const p = url.pathname;
   // автор закрыл доступ этой установке (lib/usage.js): работает только экран с объяснением и выгрузка своей базы
-  if (p === '/api/access' && m === 'GET') return json(res, 200, { blocked: isBlocked() });
+  if (p === '/api/access' && m === 'GET') return json(res, 200, accessInfo());
   if (p === '/api/access/check' && m === 'POST') return json(res, 200, { ok: await checkAccess(), blocked: isBlocked() });
+  // ключ доступа (lib/hubkeys.js): после него обновления проверяем сразу
+  if (p === '/api/access/key' && m === 'POST') {
+    try {
+      await setKey((await readBody(req)).key);
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+    if (process.env.VITRINA_NO_UPDATES !== '1') checkUpdate().catch(() => {});
+    return json(res, 200, accessInfo());
+  }
   if (p === '/api/access/forget' && m === 'POST') {
     try {
       await forgetInstall();
@@ -1559,7 +1570,7 @@ async function api(req, res, url) {
     const b = await readBody(req);
     const patch = { ...b };
     const prevTok = store.settings().tgToken;
-    const KEYS = ['dgisKey', ...AI_KEY_FIELDS, 'vercelToken', 'tgToken'];
+    const KEYS = ['dgisKey', ...AI_KEY_FIELDS, 'vercelToken', 'ghToken', 'tgToken'];
     for (const k of KEYS) if (!patch[k]) delete patch[k]; // пустое поле не затирает ключ
     for (const k of AI_KEY_FIELDS) if (patch[k]) patch[k] = String(patch[k]).trim();
     if (Array.isArray(b.clear)) for (const k of b.clear) if (KEYS.includes(k)) patch[k] = '';
@@ -1573,6 +1584,7 @@ async function api(req, res, url) {
     }
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
+    if (patch.ghToken) patch.ghToken = String(patch.ghToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
     if ('demoExpireDays' in patch) patch.demoExpireDays = Math.min(60, Math.max(1, Math.round(Number(patch.demoExpireDays)) || 3));
@@ -1593,7 +1605,7 @@ async function api(req, res, url) {
     if ('browser' in patch && !['auto', 'edge', 'chrome'].includes(patch.browser)) delete patch.browser;
     store.updateSettings(patch);
     if ('browser' in patch) applyBrowserPref();
-    if (['vercelToken', 'cloudKeys', 'aiProvider', 'aiModels', 'aiUrl', 'aiFormat', ...AI_KEY_FIELDS].some((k) => k in patch)) refreshHubKeys();
+    if (['vercelToken', 'ghToken', 'cloudKeys', 'aiProvider', 'aiModels', 'aiUrl', 'aiFormat', ...AI_KEY_FIELDS].some((k) => k in patch)) refreshHubKeys();
     if (patch.vercelToken) scheduleVercelTrash(1000);
     if (['discordRpc', 'discordStats', 'discordAppId'].some((k) => k in patch)) refreshDiscord();
     if (patch.tgToken || (Array.isArray(b.clear) && b.clear.includes('tgToken'))) {
@@ -1710,6 +1722,20 @@ async function api(req, res, url) {
       return json(res, 404, { error: 'Нет такого действия' });
     } catch (e) {
       return json(res, 200, { ok: false, message: e.message, settings: publicSettings() });
+    }
+  }
+
+  // токен GitHub для раздачи обновлений: видит ли он релизы
+  if (p === '/api/test/github' && m === 'POST') {
+    try {
+      const b = await readBody(req);
+      const key = String(b.key || store.settings().ghToken || '').trim();
+      if (!key) throw new Error('Токен не указан');
+      const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, { headers: { authorization: `Bearer ${key}`, accept: 'application/vnd.github+json', 'user-agent': 'Vitrina' }, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(r.status === 401 ? 'GitHub не принял токен' : r.status === 404 ? 'Токен не видит репозиторий vitrina: проверьте, что он выбран и есть право Contents: Read-only' : `GitHub ответил ${r.status}`);
+      return json(res, 200, { ok: true });
+    } catch (e) {
+      return json(res, 200, { ok: false, message: e.message });
     }
   }
 

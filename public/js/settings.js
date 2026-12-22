@@ -7,7 +7,8 @@ import { expireCardHtml, mountExpireCard } from './demo-expire.js';
 import { pricelistCardHtml, mountPricelistCard } from './pricelist.js';
 import { voiceCardHtml, mountVoiceCard } from './voicepack.js';
 import { payCardHtml, mountPayCard } from './pay-settings.js';
-import { termsCard, openTerms, revokeData } from './terms.js';
+import { termsCard, openTerms, openPrivacy, revokeData } from './terms.js';
+import { accessCard, mountAccess } from './access-key.js';
 
 // Разделы настроек. Новая настройка: добавьте карточку <section class="set-card"> в cards нужного раздела;
 // если карточке нужно что-то загрузить, допишите функцию в mount. Поиск по настройкам найдёт её сам, по тексту.
@@ -23,7 +24,7 @@ const SECTIONS = [
   { id: 'bot', name: 'Telegram и заявки', icon: 'bell', hint: 'Бот-пульт, уведомления и заявки с демо', cards: (s) => [botCardHtml(), hubCard(s)], mount: [(el) => mountBotCard(el, state.settings)] },
   { id: 'ai', name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов, голосовой ввод', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`, voiceCardHtml()], mount: [mountVoiceCard] },
   { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', cards: (s) => [backupCard(s), dataCard(s)], mount: [loadBackups] },
-  { id: 'app', name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows, условия пользования', cards: () => [autostartCard(), termsCard()], mount: [loadAutostart] },
+  { id: 'app', name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows, условия пользования', cards: (s) => [autostartCard(), accessCard(s), termsCard()], mount: [loadAutostart, mountAccess] },
   { id: 'show', name: 'Discord и TikTok', icon: 'play', hint: 'Статус в Discord и цифры для видео', cards: (s) => [discordCard(s), tiktokCard(s)], mount: [loadDiscord] },
 ];
 
@@ -328,6 +329,7 @@ async function onClick(e) {
   const act = b.dataset.act, k = b.dataset.k, sec = b.closest('.set-sec')?.dataset.sec;
   if (act === 'section') return openSection(b.dataset.v);
   if (act === 'terms') return openTerms();
+  if (act === 'privacy') return openPrivacy();
   if (act === 'revoke-data') return revokeData().catch((e) => toast(e.message, 'err'));
   try {
     if (act === 'ai-pick') { $('#aiModel', root).value = b.dataset.v; renderModels(); $('#ai-res', root).className = 'res'; $('#ai-res', root).textContent = `Выбрана ${b.dataset.v}. Нажмите «Проверить», потом «Сохранить».`; return; }
@@ -337,7 +339,7 @@ async function onClick(e) {
       out.className = 'res';
       out.textContent = 'Проверяю…';
       const key = $('#' + k, root).value.trim();
-      const ep = { dgisKey: 'dgis', deepseekKey: 'deepseek', vercelToken: 'vercel' }[k];
+      const ep = { dgisKey: 'dgis', deepseekKey: 'deepseek', vercelToken: 'vercel', ghToken: 'github' }[k];
       if (key) await api('/api/settings', { method: 'PUT', body: { [k]: key } }); // чтобы после проверки ключ не потерялся
       const r = await api('/api/test/' + ep, { body: key ? { key } : {} });
       out.className = 'res ' + (r.ok ? 'ok' : 'err');
