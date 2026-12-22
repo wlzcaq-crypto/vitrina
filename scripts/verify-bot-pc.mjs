@@ -112,3 +112,9 @@ test('Питание: подтверждение, отмена, старая к�
   await wait('бот перешёл на копию базы', () => !db.has('pc')); assert.ok(seen(/сейчас выключится/));
   s = await ask('m', /Компьютер выключен/);
 });
+test('Обновление: кнопка в меню, какая версия стоит', async () => {
+  await off(); await on();
+  let s = await ask('m', /Витрина/); assert.equal(btn(s, /бновл|бновить/).callback_data, 'pu');
+  s = await ask('pu', /Стоит версия/); assert.match(s.text, /каждую минуту/); assert.ok(btn(s, /Проверить ещё раз/));
+  assert.deepEqual(errors, []);
+});
