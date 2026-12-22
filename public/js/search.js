@@ -1,8 +1,9 @@
-import { $, esc, icon, toast, plural, api } from './util.js';
+import { $, esc, icon, toast, plural, api, fmtPhone } from './util.js';
 import { state, savePrefs, on, upsert, currentProvider, providerInfo, providersOf } from './state.js';
 import { createLeadsView } from './leadsview.js';
 import { setNum } from './fx.js';
 import { suggestCities } from './cities.js';
+import { phoneFull, phoneHas } from './phone-find.js';
 
 const CATEGORY_PRESETS_KEY = 'vitrina.artpole.search.category-presets.v1';
 const RECOMMENDED_QUERIES = {
@@ -57,6 +58,7 @@ const noBooking = (p) => {
 };
 
 let root, running = false, abortCtl = null;
+let findText = ''; // что ввели в «Найти одно заведение»: поле перерисовывается вместе с параметрами
 let run$ = { line: '', status: '', captcha: '', notice: '', last: null, found: 0 };
 
 const view = createLeadsView({
@@ -66,7 +68,8 @@ const view = createLeadsView({
   sortKey: 'sort',
   pool: () => {
     const src = state.prefs.scope === 'all' ? [...state.leads.values()] : state.session.map((id) => state.leads.get(id)).filter(Boolean);
-    return src.filter((l) => l.status !== 'rejected');
+    // искали одно заведение: показываем и отказавших, иначе кажется, что его нет
+    return src.filter((l) => l.status !== 'rejected' || (run$.find && state.prefs.scope !== 'all'));
   },
   animate: () => running,
   tools: () =>
@@ -136,6 +139,9 @@ export function renderParams() {
     return '';
   };
   $('#params', root).innerHTML = `
+<div class="step find-one"><div class="step-h"><b>Найти одно заведение</b></div>
+<div class="row" style="flex-wrap:nowrap"><input class="inp" id="find-in" style="flex:1;min-width:0" placeholder="Телефон или название" value="${esc(findText)}" autocomplete="off" spellcheck="false" aria-label="Телефон или название заведения" aria-describedby="find-hint"><button type="button" class="btn" data-act="p-find" ${running ? 'disabled' : ''}>${icon('search', 14)}Найти</button></div>
+<small class="muted" id="find-hint">Номер можно вводить в любом виде, город для него не важен. Сначала ищу в базе, потом на картах.</small></div>
 <div class="step"><div class="step-h"><span class="step-n">1</span><b>Где искать</b></div>
 <div class="chips">${p.cities.map((c) => `<span class="chip on">${esc(c)}<button class="x" data-act="p-city-del" data-v="${esc(c)}" aria-label="Убрать ${esc(c)}">${icon('x', 12)}</button></span>`).join('')}</div>
 <div class="ac-w"><input class="inp" id="city-in" placeholder="Начните вводить город" autocomplete="off" aria-label="Добавить город" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="city-ac" spellcheck="false"><span class="ac-ghost" aria-hidden="true"></span><div class="ac" id="city-ac" role="listbox" hidden></div></div>
@@ -208,7 +214,19 @@ function skippedList(sb = {}) {
   ].filter(([v]) => v > 0).sort((a, b) => b[0] - a[0]);
 }
 
+const findLabel = (t) => (phoneFull(t) ? `по номеру ${fmtPhone(phoneFull(t))}` : `по названию «${t}»`);
+function findSummary(d) {
+  const what = esc(findLabel(d.find));
+  if (d.inBase) return `<span>В базе ${what}: <b class="mono">${d.inBase}</b>.</span><button class="btn ghost sm" data-act="p-find-maps">Поискать ещё и на картах</button>`;
+  if (d.kept) return `<span>На картах ${what}: <b class="mono">${d.kept}</b>, новых в базе <b class="mono">${d.added}</b>.</span>`;
+  if (d.aborted) return `<span>Поиск ${what} остановлен.</span>`;
+  if (d.skippedBy?.blocked) return `<span>Нашлось ${what}, но заведение у вас в чёрном списке, поэтому не добавлено.</span>`;
+  if (d.failed || !('failed' in d)) return `<span>Поиск ${what} прервался, проверить удалось не всё.</span><button class="btn ghost sm" data-act="p-find-maps">Попробовать ещё раз</button>`;
+  return `<span>На картах ${what} ничего не нашлось.</span><span class="muted">${phoneFull(d.find) ? 'Проверьте цифры. Бывает, что заведение не указало этот номер на картах.' : 'Проверьте название и город в шаге 1 или введите номер телефона.'}</span>`;
+}
+
 function summary(d) {
+  if (d.find) return findSummary(d);
   const skipped = skippedList(d.skippedBy);
   const top = skipped[0];
   // фильтр, который отсеял больше всех: подсказываем, что ослабить
@@ -271,6 +289,7 @@ function paintAc() {
     .join('');
 }
 function onInput(e) {
+  if (e.target.id === 'find-in') findText = e.target.value;
   if (e.target.id !== 'city-in') return;
   ac.i = 0;
   paintAc();
@@ -306,6 +325,7 @@ function onKey(e) {
   }
   if (e.key !== 'Enter') return;
   const p = state.prefs;
+  if (e.target.id === 'find-in') return void findOne(e.target.value);
   if (e.target.id === 'city-in' && e.target.value.trim()) {
     // Enter берёт выделенную подсказку, если она есть: «санкт» + Enter = Санкт-Петербург
     const pick = !$('#city-ac', root)?.hidden && ac.items[ac.i];
@@ -313,6 +333,7 @@ function onKey(e) {
   }
   if (e.target.id === 'q-in' && e.target.value.trim()) {
     const v = e.target.value.trim().toLowerCase();
+    if (phoneFull(v)) { findText = e.target.value.trim(); return void findOne(findText); } // номер ввели как запрос
     if (!p.queries.includes(v)) p.queries.push(v);
     savePrefs();
     renderParams();
@@ -388,6 +409,8 @@ async function onClick(e) {
     case 'limit': p.limit = Number(v); break;
     case 'target': p.target = Number(v) || 0; break;
     case 'run': return run();
+    case 'find': return findOne(findText);
+    case 'find-maps': return run(run$.find);
     case 'stop': abortCtl?.abort(); return;
     case 'try-demo': p.provider = 'demo'; savePrefs(); renderParams(); return run();
     case 'scope': p.scope = v; savePrefs(); view.renderBar(); view.render(true); return;
@@ -404,17 +427,38 @@ async function onClick(e) {
   renderParams();
 }
 
-async function run() {
+// Одно заведение по телефону или названию: база отвечает сразу, на карты идём, если в ней нет
+function findOne(raw) {
+  const text = String(raw || '').trim();
+  if (running) return toast('Дождитесь конца поиска или остановите его', 'err');
+  const tel = phoneFull(text);
+  if (!tel && /^[\d\s()+.-]+$/.test(text) && text.replace(/\D/g, '').length < 5) return toast('Введите номер телефона или название', 'err');
+  if (text.length < 2) return toast('Введите номер телефона или название', 'err');
+  const low = text.toLowerCase().replace(/ё/g, 'е');
+  const base = [...state.leads.values()].filter((l) => phoneHas(text, l.contacts?.phones || []) || (!tel && String(l.name || '').toLowerCase().replace(/ё/g, 'е').includes(low)));
+  if (!base.length) return run(text);
+  state.session = base.map((l) => l.id);
+  state.prefs.scope = 'session';
+  savePrefs();
+  run$ = { line: '', status: '', captcha: '', notice: '', last: { find: text, inBase: base.length }, found: base.length, find: text };
+  renderParams();
+  renderBanner();
+  view.renderBar();
+  view.render(true);
+  $('#s-sub', root).textContent = `${base.length} в базе`;
+}
+
+async function run(find = '') {
   const p = state.prefs;
   if (running) return;
   const prov = currentProvider();
   if (!providerInfo(prov).available) return toast(`Источник «${providerInfo(prov).name}» пока недоступен, выберите другой`, 'err');
   running = true;
   abortCtl = new AbortController();
-  state.session = [];
+  if (!(find && run$.last?.inBase && run$.last.find === find)) state.session = []; // найденное в базе остаётся на экране, пока смотрим карты
   p.scope = 'session';
   savePrefs();
-  run$ = { line: 'Запускаю поиск', status: prov === 'yandex' || prov === 'both' ? 'Открываю Яндекс Карты в браузере' : 'Запускаю поиск', captcha: '', notice: '', last: null, found: 0 };
+  run$ = { line: 'Запускаю поиск', status: prov === 'yandex' || prov === 'both' ? 'Открываю Яндекс Карты в браузере' : 'Запускаю поиск', captcha: '', notice: '', last: null, found: 0, find };
   renderParams();
   renderBanner();
   view.renderBar();
@@ -425,7 +469,7 @@ async function run() {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       signal: abortCtl.signal,
-      body: JSON.stringify({ cities: p.cities, queries: p.queries, limit: p.limit, minRating: p.minRating, minReviews: p.minReviews, excludeChains: p.excludeChains, checkSites: p.checkSites, provider: providersOf(prov)[0], providers: providersOf(prov), target: p.target || 0, siteFilter: p.siteFilter, noBooking: noBooking(p), needMessenger: !!p.needMessenger }),
+      body: JSON.stringify({ cities: p.cities, queries: p.queries, limit: p.limit, minRating: p.minRating, minReviews: p.minReviews, excludeChains: p.excludeChains, checkSites: p.checkSites, provider: providersOf(prov)[0], providers: providersOf(prov), target: p.target || 0, siteFilter: p.siteFilter, noBooking: noBooking(p), needMessenger: !!p.needMessenger, ...(find ? { find } : {}) }),
     });
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -485,7 +529,8 @@ async function run() {
   run$.last = done || (kept || aborted ? { seen: kept, kept, added, skippedBy: {}, aborted } : null);
   if (run$.last) run$.last.aborted ||= aborted;
   setLine('');
-  if (done && !aborted) toast(`Готово: подошло ${done.kept}, новых ${done.added}`);
+  if (find) { if (run$.last) run$.last.find = find; }
+  else if (done && !aborted) toast(`Готово: подошло ${done.kept}, новых ${done.added}`);
   else if (aborted) toast(`Остановлено: найдено ${kept}`);
   if (!root?.isConnected) return;
   renderParams();

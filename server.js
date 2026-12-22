@@ -4,6 +4,7 @@ import path from 'node:path';
 import { exec, execFile, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import * as store from './lib/store.js';
+import { findPlace } from './lib/find-place.js';
 import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts, isBotHandle } from './lib/analyze.js';
 import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, detectKind, groupOfKind } from './lib/taxonomy.js';
 import { writeMessage, templateMessage } from './lib/ai.js';
@@ -605,11 +606,13 @@ async function runSearch(req, res, body) {
   const pid = pids[0];
   // Сколько заведений нужно всего: поиск останавливается, когда набралось. 0 = без общего предела.
   const target = Math.max(0, Math.min(Number(body.target) || 0, 2000));
-  const siteFilter = SITE_FILTERS.some((f) => f.id === body.siteFilter) ? body.siteFilter : 'none';
+  const siteFilter = body.find ? 'all' : SITE_FILTERS.some((f) => f.id === body.siteFilter) ? body.siteFilter : 'none';
   // Фильтры записи: без YCLIENTS, без DIKIDI, без записи в Картах, без любой онлайн-записи. Работают вместе (И).
   const BOOKING_KEYS = ['yclients', 'dikidi', 'maps', 'online'];
   const noBooking = [...new Set([...(Array.isArray(body.noBooking) ? body.noBooking : []), body.noYclients === true && 'yclients', body.noMaps === true && 'maps'])].filter((k) => BOOKING_KEYS.includes(k));
   const needMessenger = body.needMessenger === true;
+  // Одно заведение по номеру или названию: человек знает, кого ищет, поэтому фильтры поиска не действуют
+  const find = String(body.find || '').trim().slice(0, 100);
 
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
   const send = (o) => {
@@ -619,9 +622,14 @@ async function runSearch(req, res, body) {
   const signal = ctl.signal;
   res.on('close', () => ctl.abort());
 
-  if (!cities.length || !queries.length) {
+  if (!find && (!cities.length || !queries.length)) {
     send({ type: 'error', message: 'Выберите город и хотя бы один запрос' });
     return res.end();
+  }
+  if (find) {
+    // у 2ГИС API поиск только внутри города, а демо-данные ни при чём: берём сами карты
+    const maps = pids.filter((x) => x === 'yandex' || x === '2gis-web');
+    pids.splice(0, pids.length, ...(maps.length ? maps : ['yandex', '2gis-web']));
   }
   if (pids.includes('2gis') && !s.dgisKey) {
     send({ type: 'error', message: 'Для источника «2ГИС API» нужен ключ: Настройки, 2ГИС. Или выберите Яндекс Карты, там ключ не нужен.' });
@@ -752,12 +760,12 @@ async function runSearch(req, res, body) {
   let perQuery = 0;
   const keep = async (draft, pid, city) => {
     // чёрный список: таким уже писали или они отказали
-    if (store.isBlocked(draft)) return skip('blocked');
+    if (store.isBlocked(draft) && !(find && store.findDuplicate(draft))) return skip('blocked');
     if (full() || cityFull(city)) return;
-    if (excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
+    if (!find && excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
     if (signal.aborted || full()) return;
     let lead = store.findDuplicate(draft);
-    if (noBooking.length || needMessenger) {
+    if (!find && (noBooking.length || needMessenger)) {
       const merged = lead ? { ...lead, ...mergeDraft(lead, draft) } : draft;
       const checked = availability(merged);
       if (noBooking.some((key) => checked[key] === true)) return skip('booking');
@@ -783,13 +791,13 @@ async function runSearch(req, res, body) {
       const patch = mergeDraft(lead, draft);
       if (Object.keys(patch).length) lead = store.patchLead(lead.id, patch);
       // база помнит, что это сеть (например, после «Найти контакты»)
-      if (excludeChains && (lead.chain || (lead.branchCount || 1) >= 2)) {
+      if (!find && excludeChains && (lead.chain || (lead.branchCount || 1) >= 2)) {
         stats.kept--;
         perQuery--;
         return skip('chain');
       }
       // дубль того, с кем уже идёт переписка: в выдачу не возвращаем
-      if (lead.blocked || lead.touches?.length || CONTACTED.has(lead.status)) {
+      if (!find && (lead.blocked || lead.touches?.length || CONTACTED.has(lead.status))) {
         stats.kept--;
         perQuery--;
         return skip('contacted');
@@ -808,6 +816,30 @@ async function runSearch(req, res, body) {
     afterKeep(lead);
     if (full()) send({ type: 'status', message: `Набралось ${stats.kept}, как вы просили. Останавливаю поиск.` });
   };
+
+  if (find) {
+    let failed = 0;
+    for (const [id, prov] of provs) {
+      if (signal.aborted) break;
+      try {
+        for await (const draft of findPlace({ mod: prov.mod, text: find, cities, signal, onStatus })) {
+          stats.seen++;
+          await keep({ ...draft, contacts: sanitizeContacts(draft.contacts) }, id, draft.city);
+        }
+      } catch (e) {
+        if (signal.aborted) break;
+        failed++;
+        send({ type: 'error', message: `${providerName(id)}: ${e?.message || e}` });
+      }
+    }
+    if (!signal.aborted && (sites.pending || finder.pending)) {
+      send({ type: 'status', message: 'Нашлось. Проверяю сайт и ищу мессенджеры' });
+      await sites.wait(60000);
+      if (!signal.aborted) await finder.wait(60000);
+    }
+    send({ type: 'done', find, ...stats, skippedBy, failed, aborted: signal.aborted });
+    return res.end();
+  }
 
   send({ type: 'start', provider: pid, providers: provs.map(([id]) => id), siteFilter, target, cities, quota });
   if (cities.length > 1) send({ type: 'status', message: `Ищу в ${cities.length} городах: ${cities.join(', ')}${quota ? `, примерно по ${quota} в каждом` : ''}` });
