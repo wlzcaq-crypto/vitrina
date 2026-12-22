@@ -76,4 +76,5 @@ try {
   // Only this function's own mkdtemp test directory is removed, after the child exits.
   await fs.rm(fixture,{recursive:true,force:true,maxRetries:3});
 }
-console.log(passed+' passed, '+failed+' failed');if(failed)process.exitCode=1;
+// экраны программы опрашивают сервер по таймеру, сами из Node не выйдут
+console.log(passed+' passed, '+failed+' failed');process.exit(failed?1:0);

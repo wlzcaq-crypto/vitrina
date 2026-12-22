@@ -19,14 +19,17 @@ import { renderSite } from './lib/sitegen/render.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
 import { createExpire, expireAt } from './lib/demo-expire.js';
+import { createRaid, flyerLink, RAID_MAX } from './lib/raid.js';
 import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { cleanPay } from './public/js/pay.js';
+import { cleanVideo } from './public/js/video-math.js';
 import { auditPlan, auditHtml, auditMessage } from './lib/audit.js';
 import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
 import { leadOps } from './lib/cloud/ops.js';
 import { composeDemo } from './lib/demo-compose.js';
+import { checkPhotos } from './lib/photo-check.js';
 import { createBulkDemo, demoParallel, cleanParallel } from './lib/bulk-demo.js';
 import { createSlots } from './lib/slots.js';
 import { buildPack, packName } from './lib/leadpack.js';
@@ -45,7 +48,7 @@ import { wantOffer, withWantPreview } from './lib/want.js';
 import { applyEdit } from './lib/edit.js';
 import { weakPoints } from './lib/weak.js';
 import { pickQuotes } from './lib/sitegen/quotes.js';
-import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
+import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createSiteFinder, needsSiteSearch, sitePatch, isFreePage } from './lib/findsite.js';
@@ -391,6 +394,17 @@ function findSiteFor(id) {
   return run;
 }
 
+/** Чем рассылка проверяет текст перед отправкой (lib/send-check.js) */
+const sendChecks = {
+  findSite: SEARCH_WEB ? findSiteFor : null,
+  recheckSite: SEARCH_WEB ? async (id) => {
+    const url = sanitizeContacts(store.getLead(id)?.contacts).website;
+    const site = url && (await withTimeout(checkSite(url), 60000).catch(() => null));
+    if (!site || sanitizeContacts(store.getLead(id)?.contacts).website !== url) return { ...store.getLead(id), site: null };
+    return store.patchLead(id, { site });
+  } : null,
+};
+
 const CONTACTED = new Set(['sent', 'replied', 'deal', 'rejected']);
 const PROVIDER_BY_SOURCE = { yandex: 'yandex', '2gis-web': '2gis-web', '2gis': '2gis', demo: 'demo' };
 
@@ -525,18 +539,6 @@ function applyDetails(lead, d) {
     patch.reviewsRead = d.reviewTexts.length;
   }
   return patch;
-}
-
-// Свои цифры для режима TikTok в статистике: только числа и короткие подписи, в базу заведений не попадают.
-function cleanTiktok(t) {
-  if (!t || typeof t !== 'object') return null;
-  const n = (v) => Math.min(1e10, Math.max(0, Math.round(Number(v) || 0)));
-  const rows = (a) => (Array.isArray(a) ? a : []).slice(0, 12).map((r) => ({ label: String(r?.label || '').trim().slice(0, 40), sent: n(r?.sent), replied: n(r?.replied), won: n(r?.won), money: n(r?.money) })).filter((r) => r.label);
-  const out = {};
-  for (const k of ['earned', 'found', 'work', 'demo', 'sent', 'replied', 'won', 'waiting', 'due', 'money', 'mrr']) out[k] = n(t[k]);
-  out.kinds = rows(t.kinds);
-  out.tones = rows(t.tones);
-  return out;
 }
 
 const cleanDeal = (d, prev) => dealOf(d, prev, store.settings());
@@ -713,6 +715,8 @@ async function runSearch(req, res, body) {
   const needMessenger = body.needMessenger === true;
   // Одно заведение по номеру или названию: человек знает, кого ищет, поэтому фильтры поиска не действуют
   const find = String(body.find || '').trim().slice(0, 100);
+  // Поиск из бота: предел считает только новые заведения, те, что уже в базе, в него не входят
+  const onlyNew = body.onlyNew === true && !body.find;
 
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
   const send = (o) => {
@@ -750,7 +754,7 @@ async function runSearch(req, res, body) {
 
   const state = { regions: {}, contacts: undefined };
   const stats = { seen: 0, kept: 0, added: 0, skipped: 0 };
-  const skippedBy = { booking: 0, bookingUnknown: 0, nomsg: 0, hidden: 0, site: 0, site_ok: 0, site_unk: 0, excluded: 0, rating: 0, reviews: 0, chain: 0, blocked: 0, contacted: 0, dup: 0 };
+  const skippedBy = { booking: 0, bookingUnknown: 0, nomsg: 0, hidden: 0, site: 0, site_ok: 0, site_unk: 0, excluded: 0, rating: 0, reviews: 0, chain: 0, blocked: 0, contacted: 0, dup: 0, known: 0 };
   const runKept = new Set(); // заведения, уже показанные в этом поиске: второй источник их не повторяет
   const full = () => target > 0 && stats.kept >= target;
   // Несколько городов: общий предел делим поровну, чтобы первый город не забирал всё.
@@ -759,6 +763,10 @@ async function runSearch(req, res, body) {
   const quota = target > 0 && cities.length > 1 ? Math.ceil(target / cities.length) : 0;
   let pass = 1;
   const cityFull = (c) => pass === 1 && quota > 0 && (byCity[c]?.kept || 0) >= quota;
+  // Предел общий на всё, а запросов несколько: в первом круге каждый берёт свою долю, чтобы первый не забрал всё
+  const share = onlyNew && target > 0 && queries.length > 1 ? Math.max(1, Math.ceil(target / (cities.length * queries.length))) : 0;
+  const byQuery = new Map();
+  const queryFull = (c, q) => pass === 1 && share > 0 && (byQuery.get(c + '|' + q) || 0) >= share;
   const seenIn = (c) => {
     stats.seen++;
     if (byCity[c]) byCity[c].seen++;
@@ -878,11 +886,24 @@ async function runSearch(req, res, body) {
     return '';
   };
 
+  // Поиск из бота: заведение уже было в базе до этого поиска. Дополняем карточку, но новым не считаем
+  const isKnown = (draft) => {
+    const old = onlyNew && store.findDuplicate(draft);
+    if (!old || runKept.has(old.id)) return false;
+    const patch = mergeDraft(old, draft);
+    if (Object.keys(patch).length) store.patchLead(old.id, patch);
+    runKept.add(old.id);
+    return true;
+  };
+  // Пока проверяли сайт, город набрал свою долю. Боту обещали ровно столько, сколько просили, поэтому готовое не выбрасываем
+  const late = (city) => !onlyNew && cityFull(city);
+
   let perQuery = 0;
-  const keep = async (draft, pid, city) => {
+  const keep = async (draft, pid, city, query = '') => {
     // чёрный список: таким уже писали или они отказали
     if (store.isBlocked(draft) && !(find && store.findDuplicate(draft))) return skip('blocked');
-    if (full() || cityFull(city)) return;
+    if (full() || late(city)) return;
+    if (isKnown(draft)) return skip('known');
     if (!find && excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
     if (signal.aborted || full()) return;
     let lead = store.findDuplicate(draft);
@@ -933,6 +954,7 @@ async function runSearch(req, res, body) {
       }
     }
     runKept.add(lead.id);
+    byQuery.set(city + '|' + query, (byQuery.get(city + '|' + query) || 0) + 1);
     if (byCity[city]) byCity[city].kept++;
     send({ type: 'lead', lead: withDemoInfo(lead), fresh });
     afterKeep(lead);
@@ -973,13 +995,13 @@ async function runSearch(req, res, body) {
   const runSeen = new Set();
   let why = '';
   outer: for (pass of [1, 2]) {
-  if (pass === 2 && ((firstBudget === Infinity && !quota) || full())) break;
+  if (pass === 2 && ((firstBudget === Infinity && !quota && !share) || full())) break;
   if (pass === 2) send({ type: 'status', message: `Набралось ${stats.kept}, смотрю запросы глубже` });
   for (const city of cities) {
     for (const query of queries) {
      for (const [pid, prov] of provs) {
       if (signal.aborted || full()) break outer;
-      if (cityFull(city)) continue; // этот город свою долю набрал, остальное возьмут другие
+      if (cityFull(city) || queryFull(city, query)) continue; // этот город свою долю набрал, остальное возьмут другие
       const budget = pass === 1 ? firstBudget : Infinity;
       let scanned = 0;
       const group = GROUPS.find((g) => g.queries.includes(query))?.id || 'home';
@@ -987,7 +1009,7 @@ async function runSearch(req, res, body) {
       send({ type: 'progress', city, query, ...stats, skippedBy, byCity });
       perQuery = 0;
       // в режиме «с плохим сайтом» большинство сайтов оказываются нормальными, поэтому просматриваем больше
-      const maxItems = Math.min(siteFilter === 'all' ? limit : Math.min(limit * (siteFilter === 'none_or_bad' ? 12 : 4), 600), budget);
+      const maxItems = Math.min(onlyNew ? 500 : siteFilter === 'all' ? limit : Math.min(limit * (siteFilter === 'none_or_bad' ? 12 : 4), 600), budget);
       // Яндекс и 2ГИС через сайт умеют сами отбрасывать заведения с сайтом и листать дальше
       const webAccept =
         siteFilter === 'none' && pid !== '2gis' && pid !== 'demo'
@@ -1006,7 +1028,7 @@ async function runSearch(req, res, body) {
         const gen =
           pid === '2gis'
             ? prov.mod.search({ key: s.dgisKey, tier: s.dgisTier, city, query, group, maxItems, state, signal })
-            : prov.mod.search({ city, query, group, maxItems: webAccept ? limit : maxItems, signal, onStatus, accept: webAccept, maxScan: webAccept ? Math.min(500, limit * 10, budget) : undefined });
+            : prov.mod.search({ city, query, group, maxItems: onlyNew ? Math.min(500, budget) : webAccept ? limit : maxItems, signal, onStatus, accept: webAccept, maxScan: webAccept ? Math.min(500, onlyNew ? 500 : limit * 10, budget) : undefined });
         for await (const raw of gen) {
           if (signal.aborted) break outer;
           scanned++;
@@ -1024,22 +1046,23 @@ async function runSearch(req, res, body) {
           else if (excludeChains && (draft.chain || (draft.branchCount || 1) >= 2)) skip('chain');
           else if (draft.contacts.website && siteFilter === 'none') skip('site');
           else if ((why = prefilter(draft))) skip(why);
+          else if (isKnown(draft)) skip('known'); // в Яндекс за сайтом ради него не ходим
           else if (!draft.contacts.website && webFinder && !webOff && siteFilter !== 'all') {
             webq.add(async () => {
-              if (signal.aborted || full() || cityFull(city) || store.isBlocked(draft)) return;
+              if (signal.aborted || full() || late(city) || store.isBlocked(draft)) return;
               if (excludeChains && (await isChainDraft(draft, pid))) return skip('chain');
               const d = await lookSite(draft);
               if (signal.aborted) return;
-              const late = prefilter(d); // запись нашлась только в поиске
-              if (late) return skip(late);
+              const found = prefilter(d); // запись нашлась только в поиске
+              if (found) return skip(found);
               const w = d.contacts.website;
               // бесплатная страница Яндекса своим сайтом не считается: такому заведению сайт нужен
-              if (!w || (siteFilter === 'none' && isFreePage(hostOf(w)))) return keep(d, pid, city);
+              if (!w || (siteFilter === 'none' && isFreePage(hostOf(w)))) return keep(d, pid, city, query);
               if (siteFilter === 'none') return skip('site');
               const site = await checkSite(w);
               if (signal.aborted) return;
               if (siteSkip(site.status)) skip(siteSkip(site.status));
-              else await keep({ ...d, site }, pid, city);
+              else await keep({ ...d, site }, pid, city, query);
             });
             // не убегаем по карте далеко вперёд, пока эти не проверены
             if (webq.pending > 5) send({ type: 'status', message: 'Ищу сайты этих заведений в Яндексе' });
@@ -1047,25 +1070,25 @@ async function runSearch(req, res, body) {
           } else if (draft.contacts.website && siteFilter === 'none_or_bad') {
             if (draft.site?.status) {
               if (siteSkip(draft.site.status)) skip(siteSkip(draft.site.status));
-              else await keep(draft, pid, city);
+              else await keep(draft, pid, city, query);
             } else {
               const dup = store.findDuplicate(draft);
               if (dup?.site?.status && Date.now() - (dup.site.checkedAt || 0) < 7 * 864e5) {
                 if (siteSkip(dup.site.status)) skip(siteSkip(dup.site.status));
-                else await keep({ ...draft, site: dup.site }, pid, city);
+                else await keep({ ...draft, site: dup.site }, pid, city, query);
               } else {
                 sites.add(async () => {
                   if (signal.aborted) return;
                   const site = await checkSite(draft.contacts.website);
                   if (signal.aborted) return;
                   if (siteSkip(site.status)) skip(siteSkip(site.status));
-                  else await keep({ ...draft, site }, pid, city);
+                  else await keep({ ...draft, site }, pid, city, query);
                 });
               }
             }
-          } else await keep(draft, pid, city);
+          } else await keep(draft, pid, city, query);
           if (stats.seen % 10 === 0) send({ type: 'progress', city, query, ...stats, skippedBy, byCity });
-          if (perQuery >= limit || full() || cityFull(city) || scanned >= budget) break;
+          if (perQuery >= limit || full() || cityFull(city) || queryFull(city, query) || scanned >= budget) break;
         }
       } catch (e) {
         if (signal.aborted) break outer;
@@ -1133,6 +1156,12 @@ function exportXlsx(leads) {
 // ───────── готовое сообщение для быстрой отправки ─────────
 // Карточка одновременно открывает мессенджер (через /go) и копирует текст в буфер: оба запроса должны получить один текст,
 // поэтому держим его 10 минут и не генерируем ИИ дважды.
+// Текст к демо говорит, есть ли у заведения фото: сначала смотрим, открываются ли они (раз в 12 часов).
+async function withPhotoCheck(lead) {
+  if (!lead.demo?.slug) return lead;
+  const patch = await checkPhotos(lead).catch(() => null);
+  return (patch && store.getLead(lead.id) && store.patchLead(lead.id, patch)) || lead;
+}
 const readyCache = new Map();
 function readyMessage(lead, requestedVariant = '') {
   const s = store.settings();
@@ -1142,11 +1171,11 @@ function readyMessage(lead, requestedVariant = '') {
   const due = !!dueAt && (lead.touches || []).length > 0;
   // A genuinely due follow-up remains a follow-up; an explicit choice affects fresh drafts only.
   const variant = due ? 'followup' : requestedVariant ? normVariant(requestedVariant) : lead.lastVariant && lead.lastVariant !== 'followup' ? normVariant(lead.lastVariant) : 'demo';
-  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}|${s.shortMsg ? 's' : ''}`;
+  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}|${s.shortMsg ? 's' : ''}|${lead.contacts?.website || ''}|${lead.site?.status || ''}|${lead.booking?.url || lead.booking?.via || ''}`; // нашёлся сайт или запись: старый текст уже неправда
   const hit = readyCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
-  const d = msgInfo(lead);
   const p = (async () => {
+    const d = msgInfo(await withPhotoCheck(lead));
     if (variant === 'followup') return { text: followupMessage(d, s, link), variant, link, ai: false };
     const out = await withTimeout(writeMessage(d, s, variant, link), 25000).catch(() => ({ text: templateMessage(d, s, variant, link), ai: false }));
     return { text: out.text, variant, link, ai: !!out.ai };
@@ -1371,11 +1400,33 @@ async function recordPromo(id, { problem = true, price = false } = {}) {
     // пока снимали, демо поменяли или удалили: ролик уже не про него
     if (!cur?.demo?.slug || JSON.stringify(cur.demo.config) !== JSON.stringify(lead.demo.config)) throw new Error('Демо поменялось во время съёмки, запишите видео ещё раз');
     fs.writeFileSync(path.join(store.SITES_DIR, slug, 'promo.mp4'), r.mp4);
-    return store.patchLead(id, { demo: { ...cur.demo, promoAt: Date.now(), promoInfo: { seconds: r.seconds, size: r.mp4.length, codec: r.codec, lines: promoLines(plan, r), message: promoMessage(lead, r.seconds, plan) } } });
+    return store.patchLead(id, { demo: { ...cur.demo, promoAt: Date.now(), promoInfo: { seconds: r.seconds, size: r.mp4.length, codec: r.codec, website: lead.contacts?.website || '', lines: promoLines(plan, r), message: promoMessage(lead, r.seconds, plan) } } });
   } finally {
     videoBusy = false;
     Object.assign(videoState, { id: '', name: '', mode: '', step: '', p: 0, startedAt: 0 });
   }
+}
+
+// Ролик для авторассылки: готовый свежий или новый. Видео пишется по одному, поэтому ждём своей очереди.
+// Один и тот же ролик могут попросить дважды: заранее, пока идёт пауза, и перед самой отправкой
+const promoJobs = new Map();
+function promoFileFor(id) {
+  if (promoJobs.has(id)) return promoJobs.get(id);
+  const job = (async () => {
+    const until = Date.now() + 30 * 60000;
+    while (videoBusy && Date.now() < until) await new Promise((r) => setTimeout(r, 1000));
+    let lead = store.getLead(id);
+    // в ролике сказано «сайта нет»: как и перед отправкой текста, сначала ищем сайт (lib/send-check.js)
+    if (sendChecks.findSite && needsSiteSearch(lead)) {
+      lead = (await sendChecks.findSite(id)) || lead;
+      if (needsSiteSearch(lead)) throw new Error('не вышло проверить в Яндексе, есть ли у заведения сайт');
+    }
+    const file = () => path.join(store.SITES_DIR, lead.demo.slug, 'promo.mp4');
+    if (!promoFresh(lead) || !fs.existsSync(file())) lead = await recordPromo(id);
+    return { file: file(), lead };
+  })().finally(() => promoJobs.delete(id));
+  promoJobs.set(id, job);
+  return job;
 }
 
 // ───────── PDF-разбор для клиента: подробная пара к видео (lib/audit.js) ─────────
@@ -1411,6 +1462,20 @@ async function makeAudit(id, { price = false } = {}) {
   const pages = (buf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length;
   return store.patchLead(id, { auditAt: Date.now(), auditInfo: { state: plan.site.state, title: plan.title, pages, size: buf.length, message: auditMessage(plan, pages) } });
 }
+
+// ───────── рейд по улице: листовки с кодом на демо и маршрутный лист (lib/raid.js, lib/flyers.js) ─────────
+const raid = createRaid({
+  store,
+  fonts: priceFonts,
+  link: (demo) => flyerLink(demo, store.settings().vercelToken),
+  shot: async (slug) => (await printer()).screenshotJpeg(selfUrl(`/demo/${slug}/?clean`), { width: 390, height: 780, scale: 2, mobile: true }),
+  pdf: async (html, name) => {
+    const file = path.join(DOCS_DIR(), name);
+    fs.writeFileSync(file + '.html', html);
+    fs.writeFileSync(file + '.pdf', await (await printer()).pdf(selfUrl(`/demo/_docs/${name}.html`)));
+    return `/demo/_docs/${name}.pdf`;
+  },
+});
 
 // ───────── «Демо всем»: по несколько сразу, в фоне (lib/bulk-demo.js) ─────────
 const demoSlots = createSlots(2); // общий предел для «Демо всем» и авторассылки
@@ -1530,7 +1595,7 @@ async function api(req, res, url) {
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
   // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
-  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile }))(req, res, url);
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile, checks: sendChecks }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -1575,6 +1640,7 @@ async function api(req, res, url) {
     for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
+    if ('salesGoal' in patch) patch.salesGoal = Math.min(50, Math.max(0, Math.round(Number(patch.salesGoal)) || 0));
     if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
     if ('demoExpireDays' in patch) patch.demoExpireDays = Math.min(60, Math.max(1, Math.round(Number(patch.demoExpireDays)) || 3));
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
@@ -1586,7 +1652,7 @@ async function api(req, res, url) {
     if ('discordRpc' in patch) patch.discordRpc = !!patch.discordRpc;
     if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
     if ('tiktokMode' in patch) patch.tiktokMode = !!patch.tiktokMode;
-    if ('tiktokStats' in patch) patch.tiktokStats = cleanTiktok(patch.tiktokStats);
+    if ('tiktokStats' in patch) patch.tiktokStats = cleanVideo(patch.tiktokStats);
     if ('pay' in patch) patch.pay = cleanPay(patch.pay);
     if ('pricelist' in patch) patch.pricelist = cleanPricelist(patch.pricelist);
     if ('discordAppId' in patch) patch.discordAppId = String(patch.discordAppId || '').replace(/\D/g, '').slice(0, 24);
@@ -1786,6 +1852,29 @@ async function api(req, res, url) {
     const removed = store.removeMany(ids);
     removed.forEach(removeLeadFiles);
     return json(res, 200, { deleted: removed.length, ids: removed.map((l) => l.id), unpublished: removed.filter((l) => l.demo?.publishedUrl).length });
+  }
+
+  // Рейд по улице: собрать листовки, ход сборки, отметка «отдал»
+  if (p === '/api/raid/flyers' && m === 'GET') {
+    const st = raid.view();
+    return json(res, 200, { ...st, leads: (st.result?.ids || []).map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo) });
+  }
+  if (p === '/api/raid/flyers' && m === 'POST') {
+    const b = await readBody(req);
+    const ids = [...new Set(Array.isArray(b.ids) ? b.ids.map(String) : [])].filter((id) => store.getLead(id));
+    if (!ids.length) return json(res, 400, { error: 'Не выбрано ни одного заведения' });
+    if (ids.length > RAID_MAX) return json(res, 400, { error: `За один раз не больше ${RAID_MAX} заведений` });
+    try {
+      return json(res, 200, raid.start(ids, { color: b.color !== false, per: Number(b.per) === 4 ? 4 : 2, title: String(b.title || 'Маршрут').slice(0, 120) }));
+    } catch (e) {
+      return json(res, 409, { error: e.message });
+    }
+  }
+  if (p === '/api/raid/given' && m === 'POST') {
+    const b = await readBody(req);
+    const l = store.getLead(String(b.id || ''));
+    if (!l?.flyer) return json(res, 400, { error: 'Листовка этому заведению ещё не напечатана' });
+    return json(res, 200, withDemoInfo(store.patchLead(l.id, { flyer: { ...l.flyer, given: b.on === false ? 0 : Date.now() } })));
   }
 
   // «Демо всем»: запуск, ход, отмена
@@ -2137,7 +2226,7 @@ async function api(req, res, url) {
     }
 
     if (sub === 'queue-draft-preview' && m === 'GET') {
-      const s=store.settings(), d=msgInfo(lead), link=lead.demo?.publishedUrl || '';
+      const s=store.settings(), d=msgInfo(await withPhotoCheck(lead)), link=lead.demo?.publishedUrl || '';
       const q=url.searchParams.get('variant') || '';
       const due=followupDue(lead,s) && (lead.touches || []).length;
       const v=due ? 'followup' : q ? normVariant(q) : lead.lastVariant && lead.lastVariant!=='followup' ? normVariant(lead.lastVariant) : 'demo';
@@ -2182,7 +2271,7 @@ async function api(req, res, url) {
 
     if (sub === 'message' && m === 'POST') {
       const b = await readBody(req);
-      const d = msgInfo(lead);
+      const d = msgInfo(await withPhotoCheck(lead));
       const link = lead.demo?.publishedUrl || '';
       if (b.variant === 'followup') return json(res, 200, { text: followupMessage(d, store.settings(), link), ai: false, due: followupDue(lead, store.settings()) });
       if (b.variant && b.variant !== lead.lastVariant) store.patchLead(id, { lastVariant: String(b.variant).slice(0, 20) });
@@ -2444,7 +2533,7 @@ export const ready = new Promise((resolve, reject) => {
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
   // отметка для автора и закрытие доступа: рассылка встаёт на паузу, бот отключается, база не меняется
   startUsage((blocked) => {
-    if (blocked) pauseSending();
+    if (blocked) { pauseSending(); bulkDemo.stop(); }
     Promise.resolve(blocked && stopBot()).catch(() => {}).then(() => restartBot()).catch(() => {});
   });
   demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)
@@ -2475,7 +2564,7 @@ export const ready = new Promise((resolve, reject) => {
     shotSync.start();
     autostart.init().catch((e) => console.error('Автозапуск:', e.message));
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
-    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile }); // фоновая проверка мессенджеров по номеру
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile, checks: sendChecks }); // фоновая проверка мессенджеров по номеру
     // боты в контактах (Telegram на «bot», ссылки ?start=) из старых карточек: убрать из мессенджеров
     try {
       for (const l of store.allLeads()) {
