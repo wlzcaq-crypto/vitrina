@@ -6,6 +6,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { planService } from '../lib/bot-search-plan.js';
 import { GROUPS, SITE_FILTERS } from '../lib/taxonomy.js';
 import { hubTgMain } from '../lib/hubtg.js';
+import { botMenu, botPaint } from '../lib/bot-menu.js';
 
 const KEY = 'bot:search-plan:1:27';
 function mem(opts = {}) {
@@ -91,9 +92,9 @@ test('задание, поставленное старым сборщиком, 
 });
 test('сборщик на Vercel: тот же экран без компьютера, выбор общий, с компьютером не вмешивается', async () => {
   const m = mem(), calls = [], up = []; let alive = false, uid = 8;
-  const H = { redis: async (cmds) => { if (cmds[0][0] === 'HGET') return ['dummy', '27', alive ? '1' : null, '0', 'UTC', '0']; if (cmds[0][0] === 'RPUSH') { up.push(cmds[0][2]); return [1, 1, 1]; } if (cmds[0][0] === 'SET' && /^upd:/.test(cmds[0][1])) return ['OK']; if (cmds[0][1] === 'cset') return [JSON.stringify({ defaultCity: 'Пермь', minRating: 4.2 })]; return m.db(cmds); }, body: async (req) => req.body, send: (_, c) => c };
+  const H = { redis: async (cmds) => { if (cmds[0][0] === 'HGET') return ['dummy', '27', alive ? '1' : null, '0', 'UTC', '0', m.rows.get('wait') || null]; if (cmds[0][0] === 'RPUSH') { up.push(cmds[0][2]); return [1, 1, 1]; } if (cmds[0][0] === 'SET' && /^upd:/.test(cmds[0][1])) return ['OK']; if (cmds[0][1] === 'cset') return [JSON.stringify({ defaultCity: 'Пермь', minRating: 4.2 })]; return m.db(cmds); }, body: async (req) => req.body, send: (_, c) => c };
   const sandbox = { require: () => ({ createHash, timingSafeEqual }), Buffer, Date, JSON, process: { env: { HUB_SECRET: 'local-fixture' } }, console, fetch: async (url, p) => { const j = JSON.parse(p.body); calls.push({ m: url.split('/').pop(), ...j }); return { json: async () => ({ ok: true, result: { message_id: 1 } }) }; } };
-  const handler = vm.runInNewContext('(' + hubTgMain.toString() + ')', sandbox)(H, { searchGroups: GROUPS, siteFilters: SITE_FILTERS, statuses: [], icons: {} }, () => {}, vm.runInNewContext('(' + planService.toString() + ')', sandbox), () => {}, () => ({ handle: async () => null, answer: async () => false }));
+  const handler = vm.runInNewContext('(' + hubTgMain.toString() + ')', sandbox)(H, { searchGroups: GROUPS, siteFilters: SITE_FILTERS, statuses: [], icons: {} }, () => {}, vm.runInNewContext('(' + planService.toString() + ')', sandbox), () => {}, () => ({ handle: async () => null, answer: async () => false, queue: async () => [] }), () => false, botMenu, botPaint);
   const header = createHash('sha256').update('local-fixture:tg').digest('hex');
   const post = (u) => handler({ method: 'POST', headers: { 'x-telegram-bot-api-secret-token': header }, body: { update_id: ++uid, ...u } }, {});
   const msg = (text, from = 27) => post({ message: { message_id: uid, chat: { id: from, type: 'private' }, from: { id: from }, text } });
