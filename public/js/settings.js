@@ -27,7 +27,7 @@ const SECTIONS = [
 ];
 
 // Поля, которые сохраняются сразу при изменении
-const FIELDS = ['browser', 'dgisTier', 'senderName', 'senderContact', 'priceFrom', 'priceSupport', 'showRibbon', 'wantButton', 'autoPublish', 'linkFirst', 'shortMsg', 'caseWork', 'caseUrl', 'followupDays', 'followupMax', 'bizName', 'bizStatus', 'bizInn', 'bizCity', 'bizBank', 'prepayPercent', 'devDays', 'tiktokMode', 'dgisKey', 'vercelToken'];
+const FIELDS = ['browser', 'dgisTier', 'senderName', 'senderContact', 'priceFrom', 'priceSupport', 'showRibbon', 'wantButton', 'autoPublish', 'linkFirst', 'shortMsg', 'caseWork', 'caseUrl', 'followupDays', 'followupMax', 'bizName', 'bizStatus', 'bizInn', 'bizCity', 'bizBank', 'prepayPercent', 'devDays', 'tiktokMode', 'dgisKey', 'vercelToken', 'cloudKeys'];
 const fieldValue = (el) => (el.type === 'checkbox' ? el.checked : el.value.trim());
 
 let root;
@@ -357,7 +357,7 @@ async function onClick(e) {
       if (tok) await api('/api/settings', { method: 'PUT', body: { tgToken: tok } });
       b.disabled = true;
       out.className = 'res';
-      out.textContent = act === 'hub-setup' ? 'Создаю сборщик в вашем Vercel, это около минуты…' : 'Пересобираю сборщик и проверяю связь, до минуты…';
+      out.textContent = act === 'hub-setup' ? 'Создаю сборщик в вашем Vercel, это пара минут…' : 'Обновляю сборщик и проверяю связь, это пара минут…';
       const r = await api('/api/hub/' + (act === 'hub-setup' ? 'setup' : 'check'), { body: {} });
       b.disabled = false;
       if (!r.ok) {
@@ -366,6 +366,11 @@ async function onClick(e) {
         return;
       }
       const st = r.state || {};
+      if (st.deployError) {
+        out.className = 'res err';
+        out.textContent = 'Сборщик не обновился, бот работает по-старому. ' + st.deployError;
+        return;
+      }
       out.className = 'res ' + (st.redis && st.tg ? 'ok' : '');
       out.textContent = !st.redis ? 'Сборщик готов. Осталось подключить базу в Vercel (шаг 2) и нажать «Проверить»' : st.tg ? `Всё работает, бот @${st.bot || ''} прислал сообщение` : st.tgError || 'База подключена. Добавьте бота Telegram (шаг 3)';
       await refresh(sec);
@@ -505,6 +510,7 @@ async function refresh(sec) {
 }
 
 // Заявки с демо-сайтов, отметки «открыл демо» и Telegram-бот: всё в вашем Vercel
+const CLOUD_HUB = 12; // с этой версии сборщика бот умеет всё это сам
 function hubCard(s) {
   const st = s.hubState || {};
   const has = s.has || {};
@@ -518,6 +524,8 @@ ${step(st.redis, 2, 'База для событий', st.redis ? '<small class="
 ${step(st.tg, 3, 'Бот в Telegram', st.tg ? `<small class="muted">Пишет вам${st.bot ? ' от @' + esc(st.bot) : ''}</small>` : '<small class="muted">Подключите бота в блоке «Пульт в Telegram» и нажмите «Проверить».</small>')}
 </ol>
 <p class="hint">Токен бота вставляется в блоке «Пульт в Telegram» выше. Один бот и пульт, и уведомления.</p>
+<label class="tog"><input type="checkbox" id="cloudKeys" ${s.cloudKeys !== false ? 'checked' : ''}><span class="sw"></span>Бот работает и без компьютера: делает демо, пишет ответы, присылает счёт и договор</label>
+<p class="hint">Для этого ключ нейросети и токен Vercel лежат в скрытых переменных вашего же проекта vitrina-hub, а карточки и реквизиты в вашей базе Upstash. В сообщениях бота ключей нет.${has.hub && (Number(s.hubVersion) || 0) < CLOUD_HUB ? ' <b>Нажмите «Проверить»</b>, чтобы бот получил новые возможности, это займёт пару минут.' : ''}</p>
 <div class="row">${has.hub ? `<button class="btn pri" data-act="hub-check">Проверить</button>` : `<button class="btn pri" data-act="hub-setup" ${has.vercelToken ? '' : 'disabled'}>Создать сборщик</button>`}
 ${st.tg ? '<button class="btn" data-act="hub-test">Тестовое сообщение</button>' : ''}${st.redis ? '<button class="btn ghost" data-act="hub-pull">Забрать сейчас</button>' : ''}${has.hub ? '<button class="btn ghost" data-act="hub-setup" title="Выложить сборщик заново">Пересоздать</button>' : ''}</div>
 <div class="res" id="hub-res">${st.redis && when ? 'Последняя проверка в ' + when + '. Программа сама забирает события раз в 3 минуты.' : ''}</div>
