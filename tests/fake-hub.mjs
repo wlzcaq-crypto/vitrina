@@ -19,11 +19,9 @@ export function fakeHub() {
     if (c === 'HGET') return H(k).get(String(a[0])) ?? null;
     if (c === 'HDEL') return a.filter((x) => H(k).delete(String(x))).length;
     if (c === 'HEXISTS') return H(k).has(String(a[0])) ? 1 : 0;
-    if (c === 'HLEN' || c === 'SCARD') return H(k).size;
+    if (c === 'HLEN') return H(k).size;
+    if (c === 'HKEYS') return [...H(k).keys()];
     if (c === 'HGETALL') return [...H(k)].flat();
-    if (c === 'SADD') { H(k).set(String(a[0]), 1); return 1; }
-    if (c === 'SMEMBERS') return [...H(k).keys()];
-    if (c === 'SISMEMBER') return H(k).has(String(a[0])) ? 1 : 0;
     if (c === 'LRANGE') return [];
     if (c === 'LLEN') return 0;
     throw Error('нет в имитации: ' + c);
