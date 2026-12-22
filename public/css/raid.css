@@ -1,0 +1,30 @@
+/* Рейд по улице: список слева, карта справа */
+.rd { flex: 1; min-height: 0; display: grid; grid-template-columns: 460px minmax(0,1fr); }
+.rd-side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+.rd-top, .rd-foot { display: grid; gap: 12px; padding: 16px 20px; flex: none; }
+.rd-top > .seg { justify-self: start; }
+.rd-foot { border-top: 1px solid var(--line); }
+.rd-side .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rd-list { flex: 1; min-height: 80px; overflow: auto; list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.rd-list li { display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+.rd-list li.off .rd-who { opacity: .55; }
+.rd-pick { display: flex; align-items: center; gap: 8px; align-self: stretch; cursor: pointer; }
+.rd-pick input { width: 16px; height: 16px; accent-color: var(--accent); }
+.rd-n { width: 20px; text-align: right; color: var(--t2); }
+.rd-who { flex: 1; min-width: 0; display: grid; justify-items: start; }
+.rd-who > * { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.rd-ok { color: var(--good); }
+.rd-bad { color: var(--accent); }
+.rd-none { flex: 1; padding: 20px; }
+.rd-res { display: grid; gap: 8px; }
+.rd-res ul { padding: 6px 0 0; max-height: 120px; overflow: auto; }
+.rd-res summary { cursor: pointer; }
+.rd-map { margin: 16px; }
+.lmap .rd-pin { display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--on-accent); font: 500 12px/1 var(--mono); border: 2px solid #141415; }
+.lmap .rd-pin.no { background: #85858b; color: #141415; }
+@media (max-width: 1000px) {
+  .rd { display: block; overflow: auto; }
+  .rd-side { border-right: 0; }
+  .rd-list { flex: none; max-height: 50vh; }
+  .rd-map { height: 340px; }
+}
