@@ -76,7 +76,7 @@ export function channelValue(k, c) {
 const hasCh = (k, c) => (k === 'phones' ? !!c.phones?.length : !!c[k]);
 // Когда демо готово, кнопка мессенджера открывает чат с готовым сообщением и ссылкой на демо (/api/leads/:id/go/...)
 const GO = { whatsapp: 'wa', telegram: 'tg', max: 'max', vk: 'vk' };
-const canSend = (l, k) => !!GO[k] && !!(l.demo?.slug || l.demo?.publishedUrl);
+const canSend = (l, k) => !!GO[k] && !l.blocked && !!(l.demo?.slug || l.demo?.publishedUrl);
 const chHref = (l, k, c) => (canSend(l, k) ? `/api/leads/${l.id}/go/${GO[k]}` : channelHref(k, c));
 const chAttrs = (l, k) => (canSend(l, k) ? `data-send="${l.id}" data-ch="${GO[k]}"` : '');
 const chTitle = (l, k, n, c) => (canSend(l, k) ? `${n}: открыть чат с готовым сообщением и ссылкой на демо` : `${n}: ${channelValue(k, c)}`);

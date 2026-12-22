@@ -17,5 +17,10 @@ export function chatPlace(l) {
   }
   return '';
 }
+/** Все мессенджеры, где есть переписка с заведением: первым тот, где разговор идёт сейчас */
+export function chatPlaces(l) {
+  const used = (l?.touches || []).flatMap((t) => String(t.ch || '').split('+')).filter((x) => ['wa', 'tg', 'max', 'vk'].includes(x) && x !== l.lost?.ch);
+  return [...new Set([chatPlace(l), ...used.reverse()])].filter(Boolean);
+}
 /** Когда и куда файл уже отправляли. Перезаписанное видео считается новым */
 export const fileSentAt = (l, kind) => { const s = l.sentFiles?.[kind]; return s && s.file === FILES[kind].at(l) ? s : null; };

@@ -171,6 +171,9 @@ body.tt-rec .side, body.tt-rec .tt-panel, body.tt-rec .tt-btn, body.tt-rec .upd-
 .hub-info p { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--t2); }
 .inq { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .inq li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--raised); }
+.eds li { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 2px 12px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.eds s { color: var(--t3); }
+.eds b { font-weight: 500; color: var(--t1); }
 .inq pre { margin: 4px 0 0; white-space: pre-wrap; font: 400 13px/20px var(--sans); color: var(--t1); }
 .ev svg { flex: none; width: 12px; height: 12px; }
 /* видео-превью демо */
@@ -257,16 +260,31 @@ button.phone-copy:focus-visible { outline: 2px solid currentColor; outline-offse
 .outreach-bar .small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* плашка авторассылки не закрывает панель выделения внизу */
 body:is([data-route=search],[data-route=crm]) .outreach-bar { bottom: 112px; }
-/* ───────── ответ клиенту: переписка и черновик (public/js/reply.js) ───────── */
-.rp-talk { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; line-height: 18px; }
-.rp-talk li { justify-self: start; max-width: 85%; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--good) 12%, transparent); }
-.rp-talk li.out { justify-self: end; background: color-mix(in srgb, var(--t3) 16%, transparent); }
-.rp-talk b { display: block; font-weight: 500; color: var(--t3); }
-.rp-talk span { white-space: pre-wrap; overflow-wrap: anywhere; }
-.rp .msg-ta { min-height: 96px; }
-.rp-again { display: flex; gap: 8px; align-items: flex-start; }
-.rp-again .txt { flex: 1; min-width: 0; min-height: 36px; padding: 7px 12px; }
-.rp-again .btn { flex: none; }
+/* ───────── переписка с клиентом (public/js/chat.js) ───────── */
+.ch .sect-h .seg { margin-left: 4px; }
+.ch-state { display: flex; align-items: center; gap: 8px; min-height: 18px; min-width: 0; margin-left: 8px; }
+.ch-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--t3); }
+.ch-dot.on { background: var(--good); } .ch-dot.bad { background: var(--bad); }
+.ch-log { height: clamp(200px, 42vh, 460px); overflow-y: auto; overscroll-behavior: contain; padding: 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; line-height: 18px; }
+.ch-log ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; min-height: 100%; justify-content: flex-end; }
+.ch-log li { max-width: 82%; padding: 7px 11px; border-radius: 12px; align-self: flex-start; background: color-mix(in srgb, var(--good) 12%, transparent); overflow-wrap: anywhere; }
+.ch-log li > span:not(.sr) { white-space: pre-wrap; user-select: text; }
+.ch-log li.out { align-self: flex-end; background: color-mix(in srgb, var(--t3) 16%, transparent); }
+.ch-log li.end { margin-bottom: 7px; }
+.ch-log li small { float: right; margin: 3px 0 -2px 10px; font-size: 11px; line-height: 15px; color: var(--t3); }
+.ch-log li small i { font-style: normal; }
+.ch-log li small .bad { color: var(--bad); }
+.ch-log li.ch-day { align-self: center; max-width: none; padding: 6px 0; background: none; font-size: 12px; color: var(--t3); }
+.ch-log .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ch-none { text-align: center; margin: 24px 0; }
+.ch-more { display: block; margin: 0 auto 8px; }
+.ch-in { min-height: 60px; resize: none; }
+#ch-side { display: grid; gap: 8px; } #ch-side:empty { display: none; }
+#ch-side .notice { margin: 0; } #ch-side .notice .row { margin-top: 8px; } #ch-side p { margin: 0; }
+.ch-var { display: grid; gap: 6px; justify-items: start; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; font-size: 13px; line-height: 18px; }
+.ch-var p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ch-hint { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ch-hint .inp { flex: 1 1 220px; min-width: 0; }
 
 /* Цель по продажам: карточка в «Статистике» и строка в «Сегодня» */
 .goal .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

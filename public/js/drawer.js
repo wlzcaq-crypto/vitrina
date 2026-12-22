@@ -12,7 +12,7 @@ import { variantsFor, normVariant, VARIANT_LABEL } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
 import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDeal } from './order.js';
 import { msgrBlock, srcTag, autoSendButton, sendCheckNote, drawerAction } from './outreach.js';
-import { replyBlock, replyAction } from './reply.js';
+import { chatBlock, chatShown, chatAction } from './chat.js';
 import { sendBlock, sendAction } from './send-file.js';
 
 let objSel = ''; // выбранное возражение во вкладке «Сообщение»
@@ -152,6 +152,7 @@ function render() {
   typed();
   $('.dr-b', d).scrollTop = tabAnim ? 0 : keepScroll;
   tabAnim = false;
+  if (tab === 'msg') chatShown(l);
   if (tab === 'overview' && !insights.has(insKey(l))) loadInsights(l);
   if (tab === 'call' && !calls.has(callKey(l))) loadCall(l);
 }
@@ -244,7 +245,7 @@ function statusSelect(l) {
 function footer(l) {
   return `${statusSelect(l)}<span class="grow"></span>
 <button class="btn ghost${l.pinned ? ' on' : ''}" data-act="pin" aria-pressed="${l.pinned ? 'true' : 'false'}" title="${l.pinned ? 'Открепить' : 'Закрепить сверху списка'}">${icon('tack')}</button>
-<button class="btn ghost" data-act="block" title="${l.blocked ? 'Уже в чёрном списке: в поиске не появится' : 'В чёрный список: больше не показывать в поиске'}" ${l.blocked ? 'disabled' : ''}>${icon('ban')}</button>
+<button class="btn ghost" data-act="block" title="${l.blocked ? 'Уже в чёрном списке: не пишем и не показываем в поиске' : 'В чёрный список: больше не писать и не показывать в поиске'}" ${l.blocked ? 'disabled' : ''}>${icon('ban')}</button>
 <button class="btn ghost danger" data-act="del" title="Удалить из базы">${icon('trash')}</button>
 ${l.status === 'new' ? `<button class="btn" data-act="to-work">В работу</button>` : ''}
 ${['work', 'demo'].includes(l.status) ? `<button class="btn" data-act="mark-sent">${icon('send')}Отправлено</button>` : ''}
@@ -413,6 +414,16 @@ function videoBlock(l) {
 }
 
 // Открытия и заявки с опубликованного демо (сборщик в Vercel)
+// Клиент сам менял демо кнопкой «Редактировать»: что было, что стало, и перенос в сайт одной кнопкой (lib/edit.js)
+function editsBlock(l) {
+  const x = (l.demo?.edits || []).filter((y) => y.e.length || y.c || y.ph).at(-1);
+  if (!x) return '';
+  const when = new Date(x.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const rows = x.e.map(([, a, b, name]) => `<li><small class="muted">${esc(name)}</small><span><s>${esc(a)}</s> ${b ? `<b>${esc(b)}</b>` : 'убрал'}</span></li>`);
+  if (x.c) rows.push(`<li><small class="muted">Цвета</small><b>${esc(x.cn || x.c)}</b></li>`);
+  if (x.ph) rows.push(`<li><small class="muted">Свои фото</small><span>примерил ${x.ph}, попросите прислать</span></li>`);
+  return `<b class="small">Клиент менял сайт ${when}</b><ul class="inq eds">${rows.join('')}</ul>${x.e.length || x.c ? (x.done ? '<p class="small muted">Правки уже в демо. Опубликуйте его заново, чтобы их увидел клиент.</p>' : `<div class="row"><button class="btn sm" data-act="take-edits" data-sid="${esc(x.sid)}">${icon('check', 14)}Перенести в демо</button></div>`) : ''}`;
+}
 function hubInfo(l) {
   const d = l.demo || {};
   const inq = l.inquiries || [];
@@ -420,7 +431,7 @@ function hubInfo(l) {
   if (!d.beacon) return `<p class="muted small">Опубликовано до подключения сборщика: откроют ли, не узнаем. Опубликуйте ещё раз, ссылка не изменится.</p>`;
   const dt = (t) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const opens = d.opens ? `Открывали ${d.opens} раз: первый ${dt(d.openedAt)}, последний ${dt(d.lastOpenAt)}${d.openCity ? ', ' + esc(d.openCity) : ''}.` : 'Пока не открывали.';
-  const BLOCK = { price: 'цену сайта', more: 'дополнения', ai: 'пробу консультанта', services: 'услуги и цены', booking: 'запись', gallery: 'фото', contacts: 'контакты', rating: 'отзывы', about: 'о заведении', features: 'преимущества', steps: 'как всё проходит', top: 'первый экран' };
+  const BLOCK = { edit: 'правку сайта', price: 'цену сайта', more: 'дополнения', ai: 'пробу консультанта', services: 'услуги и цены', booking: 'запись', gallery: 'фото', contacts: 'контакты', rating: 'отзывы', about: 'о заведении', features: 'преимущества', steps: 'как всё проходит', top: 'первый экран' };
   const v = (d.visits || [])[(d.visits || []).length - 1];
   const seen = v ? Object.keys(v.p || {}).filter((k) => BLOCK[k]).sort((a, b) => v.p[b] - v.p[a]).slice(0, 4).map((k) => BLOCK[k]) : [];
   const visit = v ? `<p class="small muted">Последний просмотр ${dt(v.at)}: ${v.d >= 60 ? Math.floor(v.d / 60) + ' мин ' : ''}${v.d % 60} сек${seen.length ? ', смотрели ' + seen.join(', ') : ''}${v.st ? '. Вид сайта: ' + esc(v.st) : ''}.</p>` : '';
@@ -430,7 +441,7 @@ function hubInfo(l) {
     .reverse()
     .map((x) => `<li><small class="muted">${dt(x.at)}</small><pre>${esc(x.text || Object.entries(x.f || {}).map(([k, v]) => (LAB[k] || k) + ': ' + v).join('\n'))}</pre></li>`)
     .join('');
-  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${visit}${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
+  return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${visit}${editsBlock(l)}${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
 }
 
 function contacts(l) {
@@ -448,13 +459,15 @@ ${verificationFields('c', l)}
 }
 
 // ───────── сообщение ─────────
+const blockedNote = (l) => (l.blocked ? `<div class="notice" style="margin:0">${icon('ban')}<div><b>В чёрном списке.</b> ${l.reply?.rude ? 'Заведение грубо отказало. ' : ''}Программа не напишет ему ни в одном мессенджере, даже если найдёт заново.<div style="margin-top:8px"><button class="btn sm" data-act="unblock">Убрать из чёрного списка</button></div></div></div>` : '');
 function message(l) {
   const m = msg[l.id] || { text: '', ai: false, loading: true };
   const c = l.contacts || {};
   const hasLink = !!l.demo?.publishedUrl;
   const wa = c.whatsapp, tg = c.telegram;
   return `
-${replyBlock(l)}
+${blockedNote(l)}
+${chatBlock(l)}
 ${touchesBlock(l)}
 <div class="sect"><div class="row"><div class="seg">${[...variantsFor(state.settings).map((v) => [v.id, `${v.label}${v.rate ? ` <span class="rate">${v.rate}%</span>` : ''}`, v.hint]), ...((l.touches || []).length ? [['followup', 'Напоминание <span class="rate">10%</span>', 'Писал на прошлой неделе, заметил ещё одну вещь, могу рассказать']] : [])].map(([k, n, t]) => `<button data-act="variant" data-v="${k}" class="${variant === k ? 'on' : ''}" title="${esc(t)}">${n}</button>`).join('')}</div><span class="grow"></span>
 <button class="btn sm ${state.settings.shortMsg ? 'on' : ''}" data-act="short" aria-pressed="${state.settings.shortMsg ? 'true' : 'false'}" title="Короткие сообщения и ответы: одна-две фразы вместо трёх-четырёх">${state.settings.shortMsg ? 'Коротко: вкл' : 'Коротко'}</button>
@@ -572,6 +585,7 @@ async function onClick(e) {
   if (!b) return;
   const l = lead();
   const act = b.dataset.act, v = b.dataset.v;
+  if (act.startsWith('ch-') && l) return void (await chatAction(act, l, v));
   try {
     switch (act) {
       case 'close': return closeDrawer();
@@ -601,11 +615,18 @@ async function onClick(e) {
         return checkedUrl ? copyText(checkedUrl) : toast('Ссылка не подтверждена. Опубликуйте демо заново.', 'err');
       }
       case 'block': {
-        if (!(await confirmModal({ title: `Добавить «${l.name}» в чёрный список?`, text: 'Заведение останется в базе, но в новых поисках больше не появится, даже если найдётся в другом источнике. Убрать из списка можно в настройках.', ok: 'В чёрный список', danger: false }))) return;
+        if (!(await confirmModal({ title: `Добавить «${l.name}» в чёрный список?`, text: 'Заведение останется в базе, но программа больше не напишет ему ни в одном мессенджере и не покажет в новых поисках, даже если найдёт в другом источнике. Убрать из списка можно здесь же, на вкладке «Сообщение», или в настройках.', ok: 'В чёрный список', danger: false }))) return;
         const out = await api('/api/blacklist', { body: { ids: [id], reason: 'вручную' } });
         out.leads.forEach(upsert);
         state.blacklist = out.total;
-        toast('В чёрном списке: в поиске больше не появится');
+        toast('В чёрном списке: больше не напишу и не покажу в поиске');
+        return;
+      }
+      case 'unblock': {
+        const out = await api('/api/blacklist/unblock', { body: { id } });
+        state.blacklist = out.total;
+        upsert(out.lead);
+        toast('Убрано из чёрного списка');
         return;
       }
       case 'touch': {
@@ -645,6 +666,16 @@ async function onClick(e) {
           if (packing.delete(lid) && id === lid) render();
         }
         return;
+      }
+      case 'take-edits': {
+        const was = b.innerHTML;
+        b.disabled = true; b.textContent = 'Переношу…';
+        try {
+          const r = await api(`/api/leads/${id}/demo/edits`, { body: { sid: b.dataset.sid } });
+          upsert(r.lead); render();
+          toast(r.skipped ? `Перенесено правок: ${r.done}. Пропущено: ${r.skipped}, эти тексты вы уже поменяли сами` : 'Правки в демо. Осталось опубликовать его заново', 'ok');
+        } catch (err) { b.disabled = false; b.innerHTML = was; toast(err.message, 'err'); }
+        break;
       }
       case 'shot': {
         busy3 = 'shot'; render();
@@ -814,7 +845,6 @@ async function onClick(e) {
         return;
       }
       case 'send-promo': case 'send-phone': case 'send-desktop': case 'send-audit': return void (await sendAction(act, l));
-      case 'rp-send': case 'rp-draft': case 'rp-done': case 'rp-copy': return void (await replyAction(act, l));
       case 'msgr-check': return void (await drawerAction(act, l));
       case 'auto-send-one': return void (await drawerAction(act, l, { text: curText() }));
       default:
