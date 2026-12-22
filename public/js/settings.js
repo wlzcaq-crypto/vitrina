@@ -10,6 +10,7 @@ import { payCardHtml, mountPayCard } from './pay-settings.js';
 import { scoutCardHtml, mountScoutCard } from './scout.js';
 import { termsCard, openTerms, openPrivacy, revokeData } from './terms.js';
 import { accessCard, mountAccess } from './access-key.js';
+import { backupCardHtml, mountBackupCard, moveCardHtml, mountMoveCard } from './backups.js';
 import { rareBlock, rareFound } from './rare.js';
 
 // Разделы настроек. Новая настройка: добавьте карточку <section class="set-card"> в cards нужного раздела;
@@ -27,7 +28,7 @@ const SECTIONS = [
   { id: 'sites', name: 'Демо-сайты', icon: 'globe', hint: 'Публикация демо в интернете и автоудаление', cards: (s) => [publishCard(s), expireCardHtml(s)], mount: [mountExpireCard] },
   { id: 'bot', name: 'Telegram и заявки', icon: 'bell', hint: 'Бот-пульт, уведомления и заявки с демо', cards: (s) => [botCardHtml(), hubCard(s)], mount: [(el) => mountBotCard(el, state.settings)] },
   { id: 'ai', seldom: true, name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов, голосовой ввод', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`, voiceCardHtml()], mount: [mountVoiceCard] },
-  { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', seldom: true, cards: (s) => [backupCard(s)], rare: (s) => ['добавить вручную, импорт, удалить всё', dataCard(s)], mount: [loadBackups] },
+  { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', seldom: true, cards: () => [backupCardHtml(), excelCard()], rare: (s) => ['перенос на другой компьютер, добавить вручную, импорт, удалить всё', moveCardHtml(), dataCard(s)], mount: [mountBackupCard, mountMoveCard] },
   { id: 'app', seldom: true, name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows, ключ доступа, условия пользования', cards: (s) => [autostartCard(), accessCard(s), termsCard()], mount: [loadAutostart, mountAccess] },
   { id: 'show', seldom: true, name: 'Discord и TikTok', icon: 'play', hint: 'Статус в Discord и цифры для видео', cards: (s) => [discordCard(s), tiktokCard(s)], mount: [loadDiscord] },
 ];
@@ -174,8 +175,6 @@ async function onChange(e) {
   const t = e.target;
   if (t.id === 'aiProvider') { aiModels = []; return void ($('#ai-card', root).innerHTML = aiCard(state.settings, t.value)); }
   if (t.id === 'aiFormat') return void ($('#aiUrl', root).placeholder = t.value === 'anthropic' ? 'https://api.example.com' : 'https://api.example.com/v1');
-  if (t.id === 'bk-keys') return void ($('#bk-dl', root).href = '/api/backup' + (t.checked ? '?keys=1' : ''));
-  if (t.id === 'bk-file') return restoreFromFile(t);
   if (t.id === 'discordRpc' || t.id === 'discordStats') return saveDiscord();
   if (t.id === 'autostart') return saveAutostart(t);
   if (!FIELDS.includes(t.id)) return;
@@ -258,12 +257,9 @@ const autostartCard = () => `<section class="set-card"><h2>Запуск вмес
 <label class="tog"><input type="checkbox" id="autostart" disabled><span class="sw"></span>Запускать Витрину вместе с Windows</label>
 <div class="res" id="autostart-res"></div></section>`;
 
-const backupCard = (s) => `<section class="set-card"><h2>Excel и резервная копия</h2>
-<p class="hint">Таблица Excel со всеми заведениями: контакты, статусы, касания, оплаты. Копия базы сама сохраняется раз в сутки в папку data\\backups рядом с программой, там лежат последние 20.</p>
-<div class="row"><a class="btn" href="/api/export.xlsx" download>${icon('download')}Скачать Excel</a><a class="btn" id="bk-dl" href="/api/backup" download>${icon('download')}Скачать копию базы</a><button class="btn" data-act="bk-now">${icon('check')}Сделать копию сейчас</button></div>
-<label class="tog"><input type="checkbox" id="bk-keys"><span class="sw"></span>Вместе с ключами нейросетей, 2ГИС и Vercel (храните такой файл только у себя)</label>
-<div id="bk-list" class="bl-list"><p class="muted small">Загружаю…</p></div>
-<div class="row"><label class="btn ghost">${icon('upload')}Восстановить из файла<input type="file" id="bk-file" accept=".json,application/json" hidden></label></div></section>`;
+const excelCard = () => `<section class="set-card"><h2>Excel</h2>
+<p class="hint">Таблица со всеми заведениями: контакты, статусы, касания, оплаты.</p>
+<div class="row"><a class="btn" href="/api/export.xlsx" download>${icon('download')}Скачать Excel</a></div></section>`;
 
 const dataCard = (s) => `<section class="set-card"><h2>База</h2>
 <p class="hint">Сейчас в базе: ${state.leads.size}. Демо-данные придуманы, писать по ним некому. Удалить по статусу или нише можно в воронке: кнопка «Очистить».</p>
@@ -409,16 +405,6 @@ async function onClick(e) {
       if (r.leads) for (const l of r.leads) state.leads.set(l.id, l);
       emit('leads');
       toast(r.events ? `Новых событий: ${r.events}. Открытий ${r.opens}, заявок ${r.inq}` : 'Новых событий нет');
-    } else if (act === 'bk-now') {
-      const r = await api('/api/backups', { method: 'POST', body: {} });
-      toast('Копия сохранена: ' + r.name);
-      renderBackups(r.items);
-    } else if (act === 'bk-restore') {
-      const name = b.dataset.v;
-      if (!(await confirmModal({ title: 'Восстановить базу из копии?', text: `Сейчас в базе ${state.leads.size}. Текущая база сначала сохранится отдельной копией, так что вернуть её можно.`, ok: 'Восстановить', danger: false }))) return;
-      const r = await api('/api/restore?name=' + encodeURIComponent(name), { method: 'POST', body: {} });
-      toast(`Восстановлено заведений: ${r.leads}`);
-      location.reload();
     } else if (act === 'unblock') {
       const r = await api('/api/blacklist/' + b.dataset.v, { method: 'DELETE' });
       state.blacklist = r.total;
@@ -437,7 +423,7 @@ async function onClick(e) {
     } else if (act === 'drop-all') {
       const ids = [...state.leads.keys()], n = ids.length;
       if (!n) return toast('База уже пустая');
-      if (!(await confirmModal({ title: `Удалить всю базу: ${n}?`, text: 'Все заведения, заметки, статусы и локальные демо. Публикации, ключи и настройки останутся. Отменить это нельзя.', ok: `Удалить всё (${n})` }))) return;
+      if (!(await confirmModal({ title: `Удалить всю базу: ${n}?`, text: 'Все заведения, заметки, статусы и локальные демо. Публикации, ключи и настройки останутся. Карточки и переписку потом можно вернуть из последней копии.', ok: `Удалить всё (${n})` }))) return;
       toast(`Удалено: ${await bulkDelete({ ids })}`);
       await refresh(sec);
     } else if (act === 'provider') {
@@ -461,41 +447,6 @@ async function onClick(e) {
     }
   } catch (err) {
     toast(err.message, 'err');
-  }
-}
-
-async function loadBackups() {
-  try {
-    const { items } = await api('/api/backups');
-    renderBackups(items);
-  } catch (e) {
-    const box = $('#bk-list', root);
-    if (box) box.innerHTML = `<p class="muted small">${esc(e.message)}</p>`;
-  }
-}
-function renderBackups(items = []) {
-  const box = $('#bk-list', root);
-  if (!box) return;
-  const kb = (n) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' МБ' : Math.max(1, Math.round(n / 1e3)) + ' КБ');
-  const tag = (n) => (/-before-restore/.test(n) ? 'перед восстановлением' : /-manual/.test(n) ? 'вручную' : 'автоматически');
-  box.innerHTML = items.length
-    ? `<ul class="docs">${items.slice(0, 6).map((x) => `<li><span><b class="mono">${new Date(x.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b><small class="muted">${tag(x.name)} · ${kb(x.size)}</small></span><button class="btn sm ghost" data-act="bk-restore" data-v="${esc(x.name)}">Восстановить</button></li>`).join('')}</ul>`
-    : '<p class="muted small">Копий пока нет. Первая появится сама при следующем запуске или по кнопке.</p>';
-}
-async function restoreFromFile(input) {
-  const f = input.files?.[0];
-  input.value = '';
-  if (!f) return;
-  try {
-    const obj = JSON.parse(await f.text());
-    const n = Object.keys(obj.leads || {}).length;
-    if (!obj.leads) throw new Error('В файле нет базы Витрины');
-    if (!(await confirmModal({ title: `Восстановить базу из файла: ${n} заведений?`, text: `Сейчас в базе ${state.leads.size}. Текущая база сначала сохранится отдельной копией.`, ok: 'Восстановить', danger: false }))) return;
-    const r = await api('/api/restore', { method: 'POST', body: obj });
-    toast(`Восстановлено заведений: ${r.leads}`);
-    location.reload();
-  } catch (e) {
-    toast(e.message, 'err');
   }
 }
 

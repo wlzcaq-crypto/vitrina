@@ -63,6 +63,7 @@ export async function boot() {
   state.siteFilters = s.siteFilters || [];
   state.leads = new Map(s.leads.map((l) => [l.id, l]));
   state.blacklist = s.blacklist || 0;
+  state.recovered = s.recovered || null;
 }
 
 // Кому пора написать ещё раз

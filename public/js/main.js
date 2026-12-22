@@ -15,6 +15,7 @@ import { initTerms } from './terms.js';
 import { showLocked } from './locked.js';
 import { initAssistant } from './assistant.js';
 import { initOutreach } from './outreach.js';
+import { showRecovered } from './backups.js';
 import { initCare, ordersCount } from './order.js';
 const closeBuilder = () => import('./builder.js').then((m) => m.closeBuilder()).catch(() => {});
 
@@ -117,6 +118,7 @@ function route() {
   initBulkDemo();
   initOutreach();
   initCare();
+  showRecovered();
   bindGlobalActions();
   on('lead', counts);
   on('leads', counts);
