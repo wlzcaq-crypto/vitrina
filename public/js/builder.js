@@ -24,6 +24,10 @@ const TPL_SVG = (() => {
     fitness: W('#1E2FD0', r(0, 0, 64, 25, '#5D69E8') + c(32, 11, 6, '#C9CFFF') + r(22, 17, 20, 8, '#C9CFFF', 3) + r(5, 29, 52, 7, '#FFFFFF') + r(5, 39, 18, 2, '#CDD2FA')),
     yoga: W('#D5E0E2', r(5, 12, 24, 8, '#17343B') + r(5, 24, 17, 2, '#4B666C') + r(5, 30, 11, 4, '#17545F', 1) + c(47, 21, 15, '#E8EFF0') + c(47, 21, 11, '#7FA2A8')),
     auto: W('#232628', r(5, 5, 50, 11, '#F1F2EF') + r(0, 20, 38, 24, '#5A6165') + r(38, 20, 26, 24, '#FFC400') + r(42, 25, 14, 3, '#16191B') + r(42, 32, 18, 1, '#16191B') + r(42, 35, 18, 1, '#16191B') + r(42, 39, 9, 3, '#16191B')),
+    ceiling: W('#34304F', '<path d="M0 0h64L50 10H14z" fill="#F4F2FA"/><path d="M8 2h48l-7 6H15z" fill="none" stroke="#FFD98A" stroke-width="1.5"/>' + r(14, 10, 36, 15, '#8C86B0') + '<path d="M0 0v32l14-7V10zM64 0v32l-14-7V10z" fill="#28243F"/>' + r(5, 35, 44, 5, '#F3F0FA')),
+    furniture: W('#BECBD5', r(5, 4, 46, 6, '#22201F') + [5, 18, 31, 44].map((x) => r(x, 14, 12, 9, '#C99A5B') + r(x, 28, 12, 11, '#C99A5B')).join('') + r(5, 26, 51, 2, '#22201F') + r(5, 39, 51, 2, '#22201F')),
+    repair: W('#8A3420', r(5, 5, 40, 6, '#FFF3EA') + r(28, 15, 32, 24, '#FFF3EA') + r(29, 16, 18, 9, '#8A3420') + r(48, 16, 11, 14, '#FFC46B') + r(29, 26, 18, 4, '#8A3420') + r(29, 31, 11, 7, '#8A3420') + r(41, 31, 18, 7, '#8A3420') + r(5, 17, 16, 2, '#F0C9B8') + r(5, 23, 10, 4, '#FFC46B')),
+    windows: W('#D3E2B8', r(5, 11, 20, 6, '#1C3018') + r(5, 21, 15, 2, '#4B6142') + r(5, 27, 10, 4, '#2C6A22', 1) + r(31, 6, 28, 28, '#FFFFFF') + r(33, 8, 11, 24, '#A9D3EA') + r(46, 8, 11, 24, '#A9D3EA') + r(29, 35, 32, 3, '#FFFFFF')),
     generic: W('#FFFFFF', r(5, 5, 52, 8, '#131416') + r(5, 17, 17, 21, '#D0361A') + r(25, 17, 34, 21, '#9AA0A6')),
     relief: W('#BFB8AE', r(0, 0, 42, 25, '#7C7468') + r(42, 0, 22, 25, '#D3CDC4') + `<g fill="none" stroke="#211D18">${[4, 8, 12].map((q) => `<circle cx="64" cy="0" r="${q}"/>`).join('')}</g>` + r(5, 29, 48, 9, '#211D18')),
     showroom: W('#1F1F20', r(0, 0, 64, 36, '#4B4743') + '<path d="M53 5h6M53 8h6" stroke="#F2F0EC"/>' + r(5, 14, 44, 8, '#F2F0EC') + r(5, 26, 10, 3, '#CC9468') + '<path d="M5 33h12M20 33h12M35 33h12M50 33h9" stroke="#F2F0EC"/>' + r(0, 38, 64, 6, '#6A625A')),
@@ -284,7 +288,7 @@ function paneDesign() {
 <div class="grp"><h3>Скругления</h3><div class="seg">${RADII.map((r) => `<button data-act="set" data-k="radius" data-v="${r.id}" class="${t.radius === r.id ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>
 <div class="grp"><h3>Кнопки</h3><div class="seg">${BUTTONS.map((r) => `<button data-act="set" data-k="button" data-v="${r.id}" class="${t.button === r.id ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>`;
 }
-const NICHE_NAMES = { barber: 'барбершоп', nails: 'маникюр', beauty: 'салон', cafe: 'кафе', bakery: 'пекарня', fitness: 'фитнес', yoga: 'йога', auto: 'автосервис', generic: 'любая ниша' };
+const NICHE_NAMES = { barber: 'барбершоп', nails: 'маникюр', beauty: 'салон', cafe: 'кафе', bakery: 'пекарня', fitness: 'фитнес', yoga: 'йога', auto: 'автосервис', ceiling: 'потолки', furniture: 'мебель', repair: 'ремонт', windows: 'окна', interior: 'дизайн', generic: 'любая ниша' };
 const nicheName = (k) => NICHE_NAMES[k] || '';
 
 function paneBlocks() {
