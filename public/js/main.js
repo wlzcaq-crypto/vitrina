@@ -10,6 +10,7 @@ import { initSend } from './send.js';
 import { initHubPoll } from './hubpoll.js';
 import { initBulkDemo } from './bulkdemo.js';
 import { initUpdate } from './update.js';
+import { initTerms } from './terms.js';
 import { initAssistant } from './assistant.js';
 import { initOutreach } from './outreach.js';
 import { initCare, ordersCount } from './order.js';
@@ -136,6 +137,7 @@ function route() {
   const listOpen = CSS.supports('selector(select:open)') ? () => document.querySelector('select:open') : () => null;
   window.addEventListener('keydown', (e) => e.key === 'Escape' && listOpen() && e.stopImmediatePropagation(), true);
   route();
+  initTerms();
   // напоминания наступают по часам, а не только от событий
   setInterval(counts, 60e3);
 })();

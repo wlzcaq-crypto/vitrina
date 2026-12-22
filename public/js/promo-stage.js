@@ -7,7 +7,7 @@ const g = canvas.getContext('2d', { alpha: false });
 
 let P = null; // сценарий
 let imgs = {}; // photo, shot
-let clip = null, clipFrame = null; // разметка съёмки сайта и текущий кадр
+let clip = null, clipFrame = null, cutFrame = null; // разметка съёмки сайта и текущий кадр
 let scenes = [], total = 0;
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -90,8 +90,8 @@ function cover(img, x, y, w, h, zoom = 1) {
 }
 
 // ───────── телефон ─────────
-const SCREEN = { w: 720, h: 1400 }; // столько же пикселей, сколько в кадрах сайта: картинка остаётся резкой
-const PHONE_X = (W - SCREEN.w) / 2, PHONE_Y = 452;
+const SCREEN = { w: 864, h: 1488 }; // столько же пикселей, сколько в кадрах сайта: картинка остаётся резкой
+const PHONE_X = (W - SCREEN.w) / 2, PHONE_Y = 398;
 function phone(x, y, paint) {
   const b = 16;
   box(x - b, y - b, SCREEN.w + b * 2, SCREEN.h + b * 2, 74);
@@ -117,7 +117,7 @@ function caption(text, t, { leave = 0, sub = '' } = {}) {
   const b = fit(up(text), 84, W - PAD * 2, 2, headFont);
   const lh = Math.round(b.size * P.font.scale * 1.12);
   const h = b.lines.length * lh + (sub ? 58 : 0);
-  let y = 110 + Math.max(0, (270 - h) / 2);
+  let y = 84 + Math.max(0, (270 - h) / 2);
   y = rise(b, PAD, y, lh, t, { leave });
   if (sub) fade(sub, bodyFont(36), PAD, y + 46, out(prog(t, 0.35, 0.5)) * (1 - leave), P.theme.muted);
 }
@@ -218,7 +218,11 @@ const S = {
     phone(x, PHONE_Y, () => {
       g.fillStyle = P.theme.bg; g.fillRect(x, PHONE_Y, SCREEN.w, SCREEN.h);
       if (clipFrame) g.drawImage(clipFrame, x, PHONE_Y, SCREEN.w, SCREEN.h);
-      for (const a of clip.taps) { const k = prog(t, a.at - 0.22, 0.6); if (k > 0 && k < 1) touch(x + a.x * 2, PHONE_Y + a.y * 2, k); }
+      // смена места на сайте: прошлый кадр растворяется в новом
+      const cut = clip.cuts.findLast((c) => c / 60 <= t);
+      const gone = cut == null ? 1 : prog(t, cut / 60, 0.45);
+      if (cutFrame && gone < 1) { g.save(); g.globalAlpha = 1 - inOut(gone); g.drawImage(cutFrame, x, PHONE_Y, SCREEN.w, SCREEN.h); g.restore(); }
+      for (const a of clip.taps) { const k = prog(t, a.at - 0.22, 0.6); if (k > 0 && k < 1) touch(x + a.x * SCREEN.w / 360, PHONE_Y + a.y * SCREEN.w / 360, k); }
     });
   },
   order(t) {
@@ -227,7 +231,7 @@ const S = {
     const lh = Math.round(b.size * P.font.scale * 1.08);
     let y = rise(b, PAD, 210, lh, t) + 80;
     const font = bodyFont(46), llh = 68, bw = W - PAD * 2, inner = bw - 112;
-    const lines = clip.message.split('\n').flatMap((l) => wrap(l, font, inner)).slice(0, 12);
+    const lines = clip.message.split('\n').flatMap((l) => wrap(l, font, inner)).slice(0, 11);
     const h = 78 + 76 + lines.length * llh + 50;
     const k = out(prog(t, 0.35, 0.7));
     if (k <= 0) return;
@@ -235,11 +239,12 @@ const S = {
     g.globalAlpha = k;
     g.translate(0, (1 - k) * 120);
     box(PAD, y, bw, h, 40); g.fillStyle = th.surface; g.fill(); g.lineWidth = 2; g.strokeStyle = th.line; g.stroke();
-    fade(clip.via ? `Новое сообщение в ${clip.via}` : 'Новое сообщение', bodyFont(36), PAD + 56, y + 84, 1, th.muted);
+    fade('Новая заявка с сайта', bodyFont(36), PAD + 56, y + 84, 1, th.muted);
     lines.forEach((l, i) => fade(l, font, PAD + 56, y + 78 + 96 + i * llh, out(prog(t, 0.7 + i * 0.12, 0.4)), th.ink));
     g.restore();
+    fade(P.site.via, bodyFont(44, 700), PAD, y + h + 92, out(prog(t, 1.2, 0.5)), th.ink);
     const note = 'Пример заявки: имя и номер придуманы';
-    fade(note, bodyFont(32), PAD, y + h + 66, out(prog(t, 1.4, 0.5)), th.muted);
+    fade(note, bodyFont(32), PAD, y + h + 156, out(prog(t, 1.4, 0.5)), th.muted);
   },
   finale(t) {
     const th = P.theme, F = P.finale;
@@ -262,7 +267,7 @@ const load = (src) => new Promise((r) => { if (!src) return r(null); const i = n
 
 window.promo = {
   canvas,
-  /** plan: сценарий, clip: { seconds, marks, taps, message, via }, images: { photo, shot } как data:. Возвращает длину ролика и где в нём съёмка сайта */
+  /** plan: сценарий, clip: { seconds, marks, taps, cuts, message }, images: { photo, shot } как data:. Возвращает длину ролика и где в нём съёмка сайта */
   async init(plan, clipInfo, images = {}) {
     P = plan; clip = clipInfo;
     const link = document.createElement('link');
@@ -284,9 +289,9 @@ window.promo = {
     total = at;
     return { seconds: total, siteAt: scenes.find((s) => s.id === 'site').at, scenes };
   },
-  async setClipFrame(b64) {
+  async setClipFrame(b64, cut) {
     const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    clipFrame?.close?.();
+    if (cut) { cutFrame?.close?.(); cutFrame = clipFrame; } else clipFrame?.close?.();
     clipFrame = await createImageBitmap(new Blob([bin], { type: 'image/jpeg' }));
   },
   draw(t) {

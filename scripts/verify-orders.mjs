@@ -1,5 +1,6 @@
 // Заказ после «да» и обслуживание. node --test scripts/verify-orders.mjs
 // Временная база, без интернета и без отправки сообщений. PDF делает браузер, если он найден.
+import { closeTestEdge } from './close-test-edge.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -183,5 +184,5 @@ test('сервер: одна кнопка собирает документы и
     assert.equal((await call(`/api/leads/${id}/care`, {})).status, 400);
     await call(`/api/leads/${id}`, null, 'DELETE');
     assert.deepEqual(fs.readdirSync(orders), []);
-  } finally { app.kill(); await new Promise((r) => setTimeout(r, 300)); fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { app.kill(); closeTestEdge(dir); await new Promise((r) => setTimeout(r, 300)); fs.rmSync(dir, { recursive: true, force: true }); }
 });
