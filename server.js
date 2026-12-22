@@ -21,7 +21,7 @@ import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { cleanPay } from './public/js/pay.js';
-import { auditHtml } from './lib/docs.js';
+import { auditPlan, auditHtml, auditMessage } from './lib/audit.js';
 import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
 import { leadOps } from './lib/cloud/ops.js';
 import { composeDemo } from './lib/demo-compose.js';
@@ -1191,6 +1191,40 @@ async function recordPromo(id, { problem = true, price = false } = {}) {
   }
 }
 
+// ───────── PDF-разбор для клиента: подробная пара к видео (lib/audit.js) ─────────
+const auditing = new Set();
+async function makeAudit(id, { price = false } = {}) {
+  // про сайт пишем только по свежей проверке: владелец мог всё починить
+  if (needsCheck(store.getLead(id))) {
+    try { await withTimeout(runMobileCheck(id), 300000, 'Сайт проверялся слишком долго'); } catch (e) { console.error('Разбор, проверка сайта:', e.message); }
+  }
+  const lead = store.getLead(id);
+  if (!lead) throw new Error('Лид не найден');
+  const s = store.settings();
+  const plan = auditPlan(lead, s, { price });
+  const pr = await printer();
+  const { mod } = await loadModule('lib/promo-record.js');
+  const shots = {};
+  const take = async (key, fn) => { try { shots[key] = (await fn()) || ''; } catch (e) { console.error(`Разбор, снимок ${key}:`, e.message); } };
+  const tries = [take('photo', () => mod?.photoData(plan.photo))];
+  if (['bad', 'good'].includes(plan.site.state)) {
+    const vp = (lead.mobile?.viewports || []).find((v) => v.key === '390' && v.shot) || (lead.mobile?.viewports || []).find((v) => v.shot);
+    tries.push(take('old', () => (vp ? 'data:image/jpeg;base64,' + fs.readFileSync(path.join(CHECKS_DIR(id), path.basename(vp.shot))).toString('base64') : '')));
+  }
+  if (plan.offer) {
+    const demo = selfUrl(`/demo/${lead.demo.slug}/?clean`);
+    for (const [key, at] of [['top', ''], ['services', '#services'], ['booking', '#booking']]) tries.push(take(key, () => pr.screenshotJpeg(demo, { width: 390, height: 780, scale: 2, mobile: true, at })));
+  }
+  await Promise.all(tries);
+  const file = path.join(DOCS_DIR(), `audit-${id}`);
+  fs.writeFileSync(file + '.html', auditHtml(plan, shots, s, priceFonts()));
+  const buf = await pr.pdf(selfUrl(`/demo/_docs/audit-${id}.html`));
+  if (!store.getLead(id)) throw new Error('Лид удалён, пока собирался разбор');
+  fs.writeFileSync(file + '.pdf', buf);
+  const pages = (buf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length;
+  return store.patchLead(id, { auditAt: Date.now(), auditInfo: { state: plan.site.state, title: plan.title, pages, size: buf.length, message: auditMessage(plan, pages) } });
+}
+
 // ───────── «Демо всем»: несколько заведений одной кнопкой, по очереди, в фоне ─────────
 const bulkDemo = { running: false, items: [], opts: {}, startedAt: 0, finishedAt: 0, cancel: false };
 const bulkView = () => ({
@@ -1845,30 +1879,16 @@ async function api(req, res, url) {
       return r.error ? json(res, 400, { error: r.error }) : json(res, 200, withDemoInfo(store.patchLead(id, r.patch)));
     }
 
-    // Аудит сайта в PDF: проверка, снимки компьютера и телефона, демо как альтернатива
+    // Разбор для клиента в PDF (lib/audit.js): { price }. Работает и без сайта, и без демо
     if (sub === 'audit' && m === 'POST') {
-      const website = sanitizeContacts(lead.contacts).website;
-      if (!website) return json(res, 400, { error: 'У заведения нет сайта, аудит делать не по чему' });
-      const s = store.settings();
-      let site = lead.site;
-      if (!site || Date.now() - (site.checkedAt || 0) > 864e5) site = await checkSite(website).catch(() => lead.site);
-      if (site) store.patchLead(id, { site });
-      const pr = await printer();
-      const url = site?.url || (/^https?:/i.test(website) ? website : 'http://' + website);
-      const shots = {};
-      const tries = [];
-      if (site?.status !== 'dead') {
-        tries.push(pr.screenshotJpeg(url, { width: 1280, height: 800 }).then((x) => (shots.desktop = x)));
-        tries.push(pr.screenshotJpeg(url, { width: 390, height: 780, scale: 2, mobile: true }).then((x) => (shots.mobile = x)));
+      const b = await readBody(req);
+      if (auditing.has(id)) return json(res, 409, { error: 'Аудит этого заведения уже собирается' });
+      auditing.add(id);
+      try {
+        return json(res, 200, { lead: withDemoInfo(await makeAudit(id, { price: !!b.price })), url: `/demo/_docs/audit-${id}.pdf` });
+      } finally {
+        auditing.delete(id);
       }
-      if (lead.demo?.slug) tries.push(pr.screenshotJpeg(selfUrl(`/demo/${lead.demo.slug}/`), { width: 390, height: 780, scale: 2, mobile: true }).then((x) => (shots.demo = x)));
-      await Promise.allSettled(tries);
-      const file = `audit-${id}`;
-      fs.writeFileSync(path.join(DOCS_DIR(), file + '.html'), auditHtml(withDemoInfo(store.getLead(id)), site, shots, s));
-      const buf = await pr.pdf(selfUrl(`/demo/_docs/${file}.html`));
-      fs.writeFileSync(path.join(DOCS_DIR(), file + '.pdf'), buf);
-      const upd = store.patchLead(id, { auditAt: Date.now() });
-      return json(res, 200, { lead: withDemoInfo(upd), url: `/demo/_docs/${file}.pdf`, html: `/demo/_docs/${file}.html`, shots: Object.keys(shots) });
     }
 
     // Счёт, договор и список материалов: { kind: 'invoice' | 'contract' | 'materials', part: 'prepay' | 'final' | 'full' | 'support' }

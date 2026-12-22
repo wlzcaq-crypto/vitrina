@@ -32,7 +32,6 @@ let tabAnim = false;
 let id = null, tab = 'overview', variant = 'demo', msg = {}, busy2 = false;
 let busy3 = ''; // что сейчас готовится: 'audit' | 'shot' | 'doc' | 'publish'
 const packing = new Set(); // чьи карточки сейчас выгружаются
-const audits = {}; // id лида -> адрес PDF аудита
 const DAY = 864e5;
 const fmtDate = (t) => new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 const money = (n) => `${Math.round(Number(n) || 0).toLocaleString('ru-RU')} ₽`;
@@ -281,8 +280,9 @@ function overview(l) {
 ${linksMaps ? `<div class="row">${linksMaps}</div>` : ''}</div>
 ${msgrBlock(l)}
 
-${c.website ? `<div class="sect"><div class="sect-h"><h3>Сайт</h3><span class="grow"></span><button class="btn sm" data-act="audit" ${busy3 ? 'disabled' : ''} title="PDF «что не так с вашим сайтом» со скриншотами: можно приложить к сообщению">${icon(busy3 === 'audit' ? 'refresh' : 'file', 14)}${busy3 === 'audit' ? 'Готовлю аудит…' : 'Аудит в PDF'}</button><button class="btn sm" data-act="analyze" ${busy2 ? 'disabled' : ''}>${icon('refresh', 14)}${s ? 'Проверить заново' : 'Проверить сайт'}</button></div>
-${audits[l.id] || l.auditAt ? `<div class="link-line"><span>${icon('file', 14)} Аудит от ${fmtDate(l.auditAt || Date.now())}</span><a class="btn sm ghost" href="${esc(audits[l.id] || `/demo/_docs/audit-${l.id}.pdf`)}" target="_blank" rel="noopener">Открыть PDF</a></div>` : ''}<div class="box">
+${l.demo?.slug ? '' : `<div class="sect"><div class="sect-h"><h3>PDF-аудит</h3></div><div class="box">${auditBlock(l)}</div></div>`}
+${c.website ? `<div class="sect"><div class="sect-h"><h3>Сайт</h3><span class="grow"></span><button class="btn sm" data-act="analyze" ${busy2 ? 'disabled' : ''}>${icon('refresh', 14)}${s ? 'Проверить заново' : 'Проверить сайт'}</button></div>
+<div class="box">
 <a href="${esc(channelHref('website', c))}" target="_blank" rel="noopener" class="row link">${esc(hostOf(c.website))}${icon('ext', 14)}</a>
 ${s ? `<div class="score"><div class="big ${s.status === 'ok' ? 'good' : s.status === 'unknown' ? '' : 'bad'}">${s.status === 'unknown' ? '?' : s.score}</div><div class="muted small">${s.status === 'dead' ? 'Сайт недоступен' : s.status === 'unknown' ? 'Проверить не удалось' : s.status === 'bad' ? 'Плохой сайт: чем больше число, тем хуже' : 'Сайт в порядке'}${s.timeMs ? ` · ответ ${(s.timeMs / 1000).toFixed(1)} с` : ''}</div></div>${issuesList(s.issues)}` : ''}</div></div>` : ''}
 ${c.website ? mobileBlock(l) : ''}
@@ -355,11 +355,12 @@ ${expireLine(l)}
 <div class="phone-shot">${l.demo.shotAt ? `<a href="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" target="_blank" rel="noopener" class="ps-img"><img src="${esc(`/demo/${l.demo.slug}/phone.png?t=${l.demo.shotAt}`)}" alt="Демо на телефоне"></a>` : ''}
 <div class="ps-t"><b>Картинка для мессенджера</b><p class="muted small">Сайт на экране телефона. Отправьте её вместе со ссылкой: так сообщение заметнее.</p><div class="row"><button class="btn sm" data-act="shot" ${busy3 ? 'disabled' : ''}>${icon(busy3 === 'shot' ? 'refresh' : 'phoneui', 14)}${busy3 === 'shot' ? 'Снимаю…' : l.demo.shotAt ? 'Снять заново' : 'Сделать картинку'}</button>${l.demo.shotAt ? `<button class="btn sm" data-act="copy-shot">${icon('copy', 14)}Копировать</button>` : ''}</div></div></div>
 ${promoBlock(l)}
+${auditBlock(l)}
 ${videoBlock(l)}</div>`;
 }
 
 // Личное видео для клиента (lib/promo.js): карты, что не так сейчас, новый сайт и заявка
-const promoOpts = { problem: true, price: false };
+const promoOpts = { problem: true, price: false, auditPrice: false };
 function promoBlock(l) {
   const d = l.demo, info = d.promoInfo || {};
   const src = d.promoAt ? `/demo/${d.slug}/promo.mp4?t=${d.promoAt}` : '';
@@ -373,8 +374,20 @@ ${!rec && src && info.lines?.length ? `<details class="promo-l small"><summary>�
 }
 document.addEventListener('change', (e) => { const k = e.target?.dataset?.promo; if (k) promoOpts[k] = e.target.checked; });
 
+// PDF-аудит (lib/audit.js): то же, что в личном видео, но подробно и текстом. Есть и у заведений без демо
+function auditBlock(l) {
+  const info = l.auditInfo || {}, rec = busy3 === 'audit';
+  const src = l.auditAt ? `/demo/_docs/audit-${l.id}.pdf?t=${l.auditAt}` : '';
+  const text = rec ? 'Собираю аудит. Если сайт заведения давно не проверяли, сначала проверю его, это до трёх минут.'
+    : src ? `Готово ${fmtDate(l.auditAt)}${info.pages ? `, страниц: ${info.pages}` : ''}.${info.title ? ` Вывод: «${esc(info.title)}».` : ''} Прочитайте перед отправкой.`
+    : 'Подробно и текстом: что видно на картах, что не так с сайтом и как исправить, зачем нужен сайт и какой вы собрали. Если сайт хороший, так и будет написано.';
+  return `<div class="phone-shot vid audit"><div class="ps-t"><b>PDF-аудит для клиента</b><p class="muted small" role="status">${text}</p>
+<div class="promo-o"><label class="chk small"><input type="checkbox" data-promo="auditPrice" ${promoOpts.auditPrice ? 'checked' : ''} ${busy3 ? 'disabled' : ''}>Назвать цену в конце</label></div>
+<div class="row"><button class="btn sm" data-act="audit" ${busy3 ? 'disabled' : ''}>${icon(rec ? 'refresh' : 'file', 14)}${rec ? 'Собираю…' : src ? 'Собрать заново' : 'Собрать PDF'}</button>${!rec && src ? `<a class="btn sm" href="${esc(src)}" target="_blank" rel="noopener">${icon('eye', 14)}Открыть</a><a class="btn sm" href="${esc(src)}" download="${esc(fileName(l, 'аудит', 'pdf'))}">${icon('download', 14)}Скачать</a>${info.message ? `<button class="btn sm" data-act="audit-text">${icon('copy', 14)}Текст к аудиту</button>` : ''}` : ''}</div></div></div>`;
+}
+
 // Видео демо: прокрутка сайта на телефоне и на компьютере, 60 кадров в секунду, с остановками на каждом блоке
-const fileName = (l, tail) => `${(l.name || 'demo').replace(/[\\/:*?"<>|]+/g, ' ').trim()} - ${tail}.mp4`;
+const fileName = (l, tail, ext = 'mp4') => `${(l.name || 'demo').replace(/[\\/:*?"<>|]+/g, ' ').trim()} - ${tail}.${ext}`;
 const mbOf = (i) => (i?.size ? (i.size / 1048576).toFixed(1).replace('.', ',') + ' МБ' : '');
 function videoBlock(l) {
   const vp = l.demo.videoAt ? `/demo/${l.demo.slug}/preview.mp4?t=${l.demo.videoAt}` : '';
@@ -595,13 +608,16 @@ async function onClick(e) {
       case 'untouch': upsert(await api(`/api/leads/${id}/touch`, { method: 'DELETE' })); return;
       case 'audit': {
         busy3 = 'audit'; render();
-        toast('Готовлю аудит: проверка и снимки сайта, до минуты');
-        const out = await api(`/api/leads/${id}/audit`, { body: {} });
-        busy3 = ''; audits[id] = out.url; upsert(out.lead);
-        if (!out.shots.includes('desktop') || !out.shots.includes('mobile')) toast('Аудит создан, часть снимков сайта недоступна', 'err');
-        window.open(out.url, '_blank');
+        try {
+          const out = await api(`/api/leads/${id}/audit`, { body: { price: promoOpts.auditPrice } });
+          busy3 = ''; upsert(out.lead);
+          toast('Аудит готов');
+        } finally {
+          if (busy3 === 'audit') { busy3 = ''; render(); }
+        }
         return;
       }
+      case 'audit-text': copyText(l.auditInfo?.message || ''); return;
       case 'pack': {
         const lid = id; // пока идёт выгрузка, могут открыть другую карточку
         if (packing.has(lid)) return;
@@ -658,7 +674,7 @@ async function onClick(e) {
           } catch {}
         }, 1500);
         try {
-          const out = await api(`/api/leads/${l.id}/demo/video`, { body: { mode: 'promo', ...promoOpts } });
+          const out = await api(`/api/leads/${l.id}/demo/video`, { body: { mode: 'promo', problem: promoOpts.problem, price: promoOpts.price } });
           upsert(out.lead);
           toast(`Видео для «${l.name}» готово`);
         } finally {
