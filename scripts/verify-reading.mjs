@@ -13,7 +13,11 @@ const b = (cls, t) => `<div class="bubble ${cls}"><div class="bubble-content"><d
 const empty = '<div class="bubble service empty-bubble-placeholder"><span>No messages here yet...</span></div>';
 const vk = (out, t) => `<div class="ConvoStack ${out ? 'ConvoStack--out' : ''}"><div class="ConvoHistory__messageBlock"><span data-testid="vkme_message_text"><span class="MessageText">${t}</span></span><span class="date">23:56</span></div></div>`;
 const wa = (cls, t, icon = '') => `<div class="${cls}"><div class="copyable-text"><span class="selectable-text"><span>${t}</span></span></div><span>12:00</span>${icon && `<span data-icon="${icon}">i</span>`}</div>`;
+// WhatsApp с 22.12.2026: классов message-in / message-out нет
+const wn = (side, t, { aria = [], tail = '' } = {}) => `<div role="row"><div data-testid="conv-msg-X" style="display:flex;justify-content:${side === 'R' ? 'flex-end' : 'flex-start'}"><div data-testid="msg-container" style="width:200px">${tail && `<span data-icon="${tail}">i</span>`}${aria.map((a) => `<span aria-label="${a}"></span>`).join('')}<div class="copyable-text"><span data-testid="selectable-text" class="selectable-text"><span>${t}</span></span></div><span>12:00</span></div></div></div>`;
 const pages = {
+  wanew: '<div id="main" style="width:800px"><div role="row"><div data-testid="conv-msg-0"><div data-testid="system_message">Сообщения защищены</div></div></div>' + wn('R', 'Сделал сайт', { aria: ['Вы:', ' Прочитано '], tail: 'tail-out' }) + wn('L', 'Спасибо', { aria: ['Салон Красоты:'], tail: 'tail-in' }) + wn('L', 'не нужен') + wn('R', 'Понял', { aria: [' Отправлено '] }) + '</div>',
+  waodd: '<div id="main"><div role="row"><div data-testid="что-то-новое">Текст</div></div></div>',
   tgempty: tg(empty), tgoffline: tg(empty, 'Waiting for network...'), tgnone: tg(''),
   tgtalk: tg(b('is-out is-read', 'Здравствуйте!<br>Сделал сайт') + b('is-in', 'Нет. Спасибо <img alt="🙂">') + '<div class="bubble is-in sticker-message"><div class="media-sticker-wrapper"></div></div>'),
   tglost: tg(b('is-out is-error', 'Проверка доставки')), tgsent: tg(b('is-out is-sent', 'Проверка доставки')),
@@ -35,12 +39,25 @@ r = await read('tgtalk'); assert.deepEqual(r.items.map((x) => [x.side, x.text]),
 assert.equal(await read('vkpage'), null, 'страница сообщества — не переписка');
 r = await read('vktalk'); assert.deepEqual(r.items.map((x) => [x.side, x.text]), [['in', 'Какие окна вас интересуют?'], ['out', 'Здравствуйте! Сделал сайт'], ['in', 'Добро пожаловать!\nМы скоро ответим Вам']]);
 r = await read('watalk'); assert.deepEqual(r.items.map((x) => [x.side, x.text, x.lost]), [['out', 'Сделал сайт', false], ['in', 'Не надо', undefined], ['out', 'Понял', true]]);
+r = await read('wanew'); assert.deepEqual(r.items.map((x) => [x.side, x.text, x.lost]), [['out', 'Сделал сайт', false], ['in', 'Спасибо', undefined], ['in', 'не нужен', undefined], ['out', 'Понял', true]], 'новая вёрстка WhatsApp');
+assert.equal(await read('waodd'), null, 'вёрстку не узнали — так и говорим, а не «ответов нет»');
 console.log('PASS чтение: Telegram, VK, WhatsApp');
 const T = 'Проверка доставки';
 const sent = async (n) => m.__test.ensureSent(await open(n), 'tg', T).then((v) => v, (e) => e.code);
 assert.equal(await sent('tgsent'), true); assert.equal(await sent('tglost'), 'undelivered'); assert.equal(await sent('tgslow'), true, 'дождались часиков');
 assert.equal(await sent('tgreject'), 'undelivered', 'отказ пришёл чуть позже');
 console.log('PASS доставка: дошло, отказ, часики');
+// чтение в нескольких вкладках: одновременно, но не во время отправки; лишняя вкладка закрывается
+{
+  const { serial, shared } = m.__test, log = []; let now = 0, most = 0, sending = false;
+  const job = (lane, ms) => shared(lane, async () => { assert(!sending, 'чтение во время отправки'); most = Math.max(most, ++now); await cdp.sleep(ms); now--; log.push(lane); });
+  const a = [job('max', 200), job('max2', 200), job('wa', 200), job('tg', 200)]; await cdp.sleep(50);
+  const send = serial(async () => { assert.equal(now, 0, 'отправка дождалась чтения'); sending = true; await cdp.sleep(150); sending = false; log.push('send'); });
+  const b = [job('max', 20), job('wa', 20)];
+  await Promise.all([...a, send, ...b]); assert.equal(most, 4); assert.equal(log[4], 'send');
+  await assert.rejects(serial(async () => { throw Error('сбой'); })); await job('vk', 5); // сбой не запирает очередь
+  console.log('PASS параллельное чтение и отправка');
+}
 await cdp.closeBrowser(); srv.close(); srv.closeAllConnections(); await cdp.sleep(400);
 try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch {}
 process.exit(0);

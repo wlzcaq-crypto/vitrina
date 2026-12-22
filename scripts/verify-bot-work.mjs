@@ -90,9 +90,10 @@ const btn = (s, re) => (s.reply_markup?.inline_keyboard || []).flat().find((b) =
 
 test('Компьютер выключился: в боте есть всё меню', async () => {
   await on(); await off();
-  const { s } = await say('/menu');
+  assert.ok(btn((await say('/menu')).s, /Сообщения/)); assert.ok(btn((await tap('mb')).s, /Добавить/));
+  const { s } = await tap('mw');
   assert.ok(btn(s, /Писать по очереди · 4$/)); // напомнить + три новых; без контактов не предлагаем
-  assert.ok(btn(s, /Кому писать первым · 2$/)); assert.ok(btn(s, /Сообщения/)); assert.ok(btn(s, /Добавить/));
+  assert.ok(btn(s, /Кому написать первым · 2$/));
 });
 test('Очередь: напоминания первыми, текст в ссылке, дальше, отмена, пропуск, отказ', async () => {
   let { s } = await tap('wq:all'); assert.match(s.text, /Пора напомнить/); assert.match(s.text, /Напоминание/);
@@ -135,7 +136,7 @@ test('Утренний список: кто открывал и кому нап�
 });
 test('Карточка: напоминание, закреп, сумма, удаление, добавление, задания', async () => {
   let r = await tap('rs:aaaa0006:7'); assert.match(r.toast, /Напомню/); assert.match(r.s.text, /Напомнить/);
-  r = await tap('pn:aaaa0006'); assert.ok(btn(r.s, /Открепить/));
+  await tap('pn:aaaa0006'); r = await tap('lm:aaaa0006'); assert.ok(btn(r.s, /Открепить/));
   await tap('sm:aaaa0005'); r = await say('много'); assert.match(r.s.text, /Нужно число/); r = await say('15 000 ₽'); assert.match(r.s.text, /15.000 ₽/);
   await tap('dl:aaaa0008'); r = await tap('DL:aaaa0008'); assert.equal(r.toast, 'Удалено');
   await tap('ad'); r = await say('Кофейня Пятница, 8 999 555-44-33, @pyatnica_cafe, Москва, набрать в среду');
@@ -144,7 +145,7 @@ test('Карточка: напоминание, закреп, сумма, уда
   await tap('tc:' + id); await tap('nt:' + id); r = await say('Перезвонить'); assert.match(r.s.text, /Перезвонить/);
   await tap('ad'); assert.match((await say('Другое имя, +79995554433')).s.text, /уже есть в базе/);
   await tap('mc:' + id); await tap('mc:' + id); assert.equal(L('later').length, 1);
-  r = await tap('ql'); assert.match(r.s.text, /проверку сайта.*Пятница/); await tap('qx'); assert.equal(L('later').length, 0);
+  r = await tap('ql'); assert.match(r.s.text, /Проверку сайта.*Пятница/); await tap('qx'); assert.equal(L('later').length, 0);
 });
 test('Компьютер включился: все правки в базе программы, временем телефона', async () => {
   const touchAt = JSON.parse(H('lc').get('aaaa0001')).lt;
