@@ -24,6 +24,7 @@ import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { cleanPay } from './public/js/pay.js';
+import { cleanVideo } from './public/js/video-math.js';
 import { auditPlan, auditHtml, auditMessage } from './lib/audit.js';
 import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
 import { leadOps } from './lib/cloud/ops.js';
@@ -537,18 +538,6 @@ function applyDetails(lead, d) {
     patch.reviewsRead = d.reviewTexts.length;
   }
   return patch;
-}
-
-// Свои цифры для режима TikTok в статистике: только числа и короткие подписи, в базу заведений не попадают.
-function cleanTiktok(t) {
-  if (!t || typeof t !== 'object') return null;
-  const n = (v) => Math.min(1e10, Math.max(0, Math.round(Number(v) || 0)));
-  const rows = (a) => (Array.isArray(a) ? a : []).slice(0, 12).map((r) => ({ label: String(r?.label || '').trim().slice(0, 40), sent: n(r?.sent), replied: n(r?.replied), won: n(r?.won), money: n(r?.money) })).filter((r) => r.label);
-  const out = {};
-  for (const k of ['earned', 'found', 'work', 'demo', 'sent', 'replied', 'won', 'waiting', 'due', 'money', 'mrr']) out[k] = n(t[k]);
-  out.kinds = rows(t.kinds);
-  out.tones = rows(t.tones);
-  return out;
 }
 
 const cleanDeal = (d, prev) => dealOf(d, prev, store.settings());
@@ -1619,7 +1608,7 @@ async function api(req, res, url) {
     if ('discordRpc' in patch) patch.discordRpc = !!patch.discordRpc;
     if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
     if ('tiktokMode' in patch) patch.tiktokMode = !!patch.tiktokMode;
-    if ('tiktokStats' in patch) patch.tiktokStats = cleanTiktok(patch.tiktokStats);
+    if ('tiktokStats' in patch) patch.tiktokStats = cleanVideo(patch.tiktokStats);
     if ('pay' in patch) patch.pay = cleanPay(patch.pay);
     if ('pricelist' in patch) patch.pricelist = cleanPricelist(patch.pricelist);
     if ('discordAppId' in patch) patch.discordAppId = String(patch.discordAppId || '').replace(/\D/g, '').slice(0, 24);
