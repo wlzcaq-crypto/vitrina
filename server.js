@@ -46,6 +46,7 @@ import { parseLeadTable } from './lib/import-table.js';
 import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop, refreshHubKeys } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
 import { wantOffer, withWantPreview } from './lib/want.js';
+import { applyEdit } from './lib/edit.js';
 import { weakPoints } from './lib/weak.js';
 import { pickQuotes } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './lib/promo.js';
@@ -2389,6 +2390,16 @@ async function api(req, res, url) {
         if (!lead.demo?.slug) return json(res, 400, { error: 'Демо ещё не создано' });
         const b = await readBody(req);
         return json(res, 200, withDemoInfo(demoExpire.keep(id, b.on !== false)));
+      }
+      // «Перенести в демо»: правки, которые клиент сделал сам кнопкой «Редактировать» (lib/edit.js)
+      if (act === 'edits' && m === 'POST') {
+        const b = await readBody(req), edit = (lead.demo?.edits || []).find((x) => x.sid === String(b.sid || ''));
+        if (!edit || !lead.demo?.config) return json(res, 404, { error: 'Правки не найдены' });
+        const r = applyEdit(lead.demo.config, edit);
+        if (!r.done) return json(res, 409, { error: 'Эти тексты в демо уже другие, переносить нечего' });
+        const saved = await saveDemo(lead, r.config), d = saved.lead.demo;
+        const upd = store.patchLead(id, { demo: { ...d, edits: d.edits.map((x) => (x.sid === edit.sid ? { ...x, done: Date.now() } : x)) } });
+        return json(res, 200, { lead: withDemoInfo(upd), done: r.done, skipped: r.skipped });
       }
       if (act === 'publish' && m === 'POST') {
         const s = store.settings();
