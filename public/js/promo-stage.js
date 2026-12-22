@@ -11,13 +11,12 @@ let clip = null, clipFrame = null, cutFrame = null; // разметка съём
 let scenes = [], total = 0;
 let firstFrame = null; // первый кадр сайта: стоит в телефоне в последней сцене
 let C = null; // цвета текущей сцены
-// Сцены идут то на фоне сайта, то на его главном цвете: ролик не сливается в одну картинку, а телефон на цвете хорошо виден
-const GROUND = { intro: 'accent', found: 'bg', ask: 'surface', problem: 'bg', site: 'accent', order: 'bg', finale: 'accent' };
+// Сцены идут через одну: на фоне сайта и на его главном цвете: ролик не сливается в одну картинку, а телефон на цвете хорошо виден
 const mix = (a, b, k) => { const n = (h, i) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16); return '#' + [0, 1, 2].map((i) => Math.round(n(a, i) * k + n(b, i) * (1 - k)).toString(16).padStart(2, '0')).join(''); };
 function tone(id) {
-  const t = P.theme, g0 = GROUND[id];
-  if (g0 === 'accent') return { ...t, bg: t.accent, ink: t.on, muted: mix(t.on, t.accent, 0.78), line: mix(t.on, t.accent, 0.3), text: t.on, accent: t.on, on: t.accent };
-  return g0 === 'surface' ? { ...t, bg: t.surface, surface: t.bg } : t;
+  const t = P.theme, at = scenes.findIndex((x) => x.id === id), site = scenes.findIndex((x) => x.id === 'site');
+  if ((at - site) % 2 === 0) return { ...t, bg: t.accent, ink: t.on, muted: mix(t.on, t.accent, 0.78), line: mix(t.on, t.accent, 0.3), text: t.on, surface: mix(t.on, t.accent, 0.12), accent: t.on, on: t.accent };
+  return t;
 }
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -209,7 +208,7 @@ const S = {
       g.font = headFont(size); g.fillStyle = th.ink; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
       const m = g.measureText('4,8');
       g.fillText(v, PAD - 6, y + m.actualBoundingBoxAscent);
-      y += m.actualBoundingBoxAscent + 56;
+      y += m.actualBoundingBoxAscent + 92;
       for (let i = 0; i < 5; i++) star(PAD + 40 + i * 96, y + 36, 38, clamp(F.rating - i), out(prog(t, 0.3 + i * 0.08, 0.5)), th);
       y += 116;
     }
@@ -243,7 +242,7 @@ const S = {
     const th = C, A = P.ask;
     const b = fit(up(A.title), 116, W - PAD * 2, 3, headFont);
     let y = rise(b, PAD, 190, Math.round(b.size * P.font.scale * 1.1), t) + 90;
-    A.list.forEach((q, i) => { y = bubble(q, y, t - 0.5 - i * 0.6, { fill: th.surface, color: th.ink }) + 34; });
+    A.list.forEach((q, i) => { y = bubble(q, y, t - 0.5 - i * 0.6, { size: 60, fill: th.surface, color: th.ink }) + 38; });
     // ответ сайта одним сообщением на все вопросы
     bubble(A.answer, y + 40, t - 2.5, { mine: true, size: 62, fill: th.accent, color: th.on });
   },

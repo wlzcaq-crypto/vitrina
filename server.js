@@ -44,7 +44,7 @@ import { withBeacon } from './lib/hubsrc.js';
 import { wantOffer, withWantPreview } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
 import { pickQuotes } from './lib/sitegen/quotes.js';
-import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
+import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending } from './lib/outreach.js';
@@ -1227,11 +1227,28 @@ async function recordPromo(id, { problem = true, price = false } = {}) {
     // пока снимали, демо поменяли или удалили: ролик уже не про него
     if (!cur?.demo?.slug || JSON.stringify(cur.demo.config) !== JSON.stringify(lead.demo.config)) throw new Error('Демо поменялось во время съёмки, запишите видео ещё раз');
     fs.writeFileSync(path.join(store.SITES_DIR, slug, 'promo.mp4'), r.mp4);
-    return store.patchLead(id, { demo: { ...cur.demo, promoAt: Date.now(), promoInfo: { seconds: r.seconds, size: r.mp4.length, codec: r.codec, lines: promoLines(plan, r), message: promoMessage(lead, r.seconds, plan) } } });
+    return store.patchLead(id, { demo: { ...cur.demo, promoAt: Date.now(), promoInfo: { seconds: r.seconds, size: r.mp4.length, codec: r.codec, website: lead.contacts?.website || '', lines: promoLines(plan, r), message: promoMessage(lead, r.seconds, plan) } } });
   } finally {
     videoBusy = false;
     Object.assign(videoState, { id: '', name: '', mode: '', step: '', p: 0, startedAt: 0 });
   }
+}
+
+// Ролик для авторассылки: готовый свежий или новый. Видео пишется по одному, поэтому ждём своей очереди.
+// Один и тот же ролик могут попросить дважды: заранее, пока идёт пауза, и перед самой отправкой
+const promoJobs = new Map();
+function promoFileFor(id) {
+  if (promoJobs.has(id)) return promoJobs.get(id);
+  const job = (async () => {
+    const until = Date.now() + 30 * 60000;
+    while (videoBusy && Date.now() < until) await new Promise((r) => setTimeout(r, 1000));
+    let lead = store.getLead(id);
+    const file = () => path.join(store.SITES_DIR, lead.demo.slug, 'promo.mp4');
+    if (!promoFresh(lead) || !fs.existsSync(file())) lead = await recordPromo(id);
+    return { file: file(), name: `${String(lead.name || '').replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 60) || 'Видео'}.mp4`, lead };
+  })().finally(() => promoJobs.delete(id));
+  promoJobs.set(id, job);
+  return job;
 }
 
 // ───────── PDF-разбор для клиента: подробная пара к видео (lib/audit.js) ─────────
@@ -1376,7 +1393,7 @@ async function api(req, res, url) {
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
   // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
-  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert }))(req, res, url);
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -2290,7 +2307,7 @@ export const ready = new Promise((resolve, reject) => {
     shotSync.start();
     autostart.init().catch((e) => console.error('Автозапуск:', e.message));
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
-    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, onReply: onLeadReply, onAlert: onOutreachAlert }); // фоновая проверка мессенджеров по номеру
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert }); // фоновая проверка мессенджеров по номеру
     // боты в контактах (Telegram на «bot», ссылки ?start=) из старых карточек: убрать из мессенджеров
     try {
       for (const l of store.allLeads()) {

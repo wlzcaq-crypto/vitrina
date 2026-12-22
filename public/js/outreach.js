@@ -170,7 +170,7 @@ export async function bulkCheck(ids) {
 const dur = (sec) => (sec < 120 ? `${sec} с` : `${+(sec / 60).toFixed(1)} мин`);
 
 // Авторассылка: по выбранным — демо тем, у кого нет, проверка номеров, отправка с запасными мессенджерами
-const runOpts = { demo: true, check: true, again: false, test: true };
+const runOpts = { demo: true, check: true, again: false, test: true, promo: false };
 const testText = (k, r) => `${NAMES[k]}: ${{ ok: r.note || 'работает', login: 'слетел вход, войдите заново в настройках', broken: `не прошёл проверку (${r.note || 'непонятная страница'})`, limit: 'мессенджер говорит, что лимит на сегодня кончился' }[r.status] || r.status}`;
 /** Проверить мессенджеры и дождаться итога. onStep(html) — что показать, alive() — ждём ли ещё. → список проблем */
 async function runTest(body, onStep, alive = () => true) {
@@ -195,6 +195,7 @@ export async function bulkSend(ids) {
   await refreshOutreach();
   const saved=ost?.settings?.variant || '';
   runOpts.variant=saved==='followup' || saved===ROTATE || variantsFor(state.settings || {}).some(x=>x.id===saved) ? saved : '';
+  runOpts.promo = !!ost?.settings?.promo;
   const { show, close } = await import('./modals.js');
   let revision=0, tested = false, warn = [];
   const draw = async (r) => {
@@ -213,6 +214,8 @@ ${warn.length ? `<div class="m-text warn" role="alert"><b>Проверка на�
 ${rotateHint(p)}<p class="hint">Тем, кому пора напомнить, останется напоминание. Предпросмотр ничего не отправляет.</p></div>
 ${p.go.length ? '<details class="m-text" id="queue-preview"><summary>Предпросмотр шаблона для первой карточки</summary><p class="small" style="white-space:pre-wrap;overflow-wrap:anywhere" data-preview></p></details>' : ''}
 <label class="tog m-text"><input type="checkbox" data-ro="demo" ${runOpts.demo ? 'checked' : ''}><span class="sw"></span>Сделать демо-сайт тем, у кого его нет${p.needDemo ? ` (${p.needDemo})` : ''}: стиль подберётся под заведение сам${p.ai ? ', тексты напишет нейросеть' : ''}${p.vercel ? ', сайт сразу выложу на Vercel' : ''}</label>
+${p.canPromo ? `<label class="tog m-text"><input type="checkbox" data-ro="promo" ${runOpts.promo ? 'checked' : ''}><span class="sw"></span>Вслед за первым сообщением отправлять личный ролик: разбор карточки и демо-сайта этого заведения, около 40 секунд</label>
+${runOpts.promo ? `<p class="hint m-text">${p.promo ? `Ролик получат ${p.promo} из ${p.go.length}.${p.needPromo ? ` Снять нужно ${p.needPromo}, по 2–3 минуты на каждый: сниму сам, пока идут паузы. Ролик не снимется или не уйдёт, сообщение всё равно отправится.` : ' Все уже сняты.'}` : 'Ролик никому не уйдёт: он нужен только к первому сообщению и только с демо-сайтом.'}${p.promo && p.noPromo ? ` Без демо-сайта ролика не будет: ${p.noPromo}.` : ''}</p>` : ''}` : ''}
 <label class="tog m-text"><input type="checkbox" data-ro="check" ${runOpts.check ? 'checked' : ''}><span class="sw"></span>Найти мессенджеры по номеру, если ещё не искали</label>
 <label class="tog m-text"><input type="checkbox" data-ro="test" ${runOpts.test ? 'checked' : ''}><span class="sw"></span>Сначала проверить мессенджеры: вход, кнопки и тестовое сообщение самому себе (в «Избранное», раз в день)</label>
 ${p.againCount || p.again ? `<label class="tog m-text"><input type="checkbox" data-ro="again" ${runOpts.again ? 'checked' : ''}><span class="sw"></span>Написать и тем, кому уже писали («Отправлено»${p.againCount ? `, ${p.againCount}` : ''}): уйдёт напоминание, а если касаний не было, первое сообщение. «Ответили», «Сделка» и «Отказ» не трогаю</label>` : ''}
@@ -257,7 +260,7 @@ ${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.leng
       const box=$('[data-preview]',details); box.textContent='Готовлю предпросмотр…';
       try {const id=encodeURIComponent(p.go[0].id); const v=await api('/api/leads/'+id+'/queue-draft-preview?variant='+encodeURIComponent(runOpts.variant===ROTATE ? p.go[0].variant || '' : runOpts.variant)); if(box.isConnected) box.textContent=(VARIANT_LABEL[v.variant] || '')+' · '+p.go[0].name+'\n\n'+v.text; } catch(e){box.textContent=e.message;delete details.dataset.loading;}
     });
-    r.querySelectorAll('[data-ro]').forEach((x) => x.addEventListener('change', () => { runOpts[x.dataset.ro] = x.checked; draw(r).catch((e) => toast(e.message, 'err')); }));
+    r.querySelectorAll('[data-ro]').forEach((x) => x.addEventListener('change', () => { runOpts[x.dataset.ro] = x.checked; if (x.dataset.ro === 'promo') api('/api/outreach/settings', { method: 'PUT', body: { promo: x.checked } }).then(apply).catch((e) => toast(e.message, 'err')); draw(r).catch((e) => toast(e.message, 'err')); }));
   };
   show(`<h2>Авторассылка</h2><div class="m-body"><p class="muted m-text">Считаю…</p></div>`, (r) => { draw(r).catch((e) => toast(e.message, 'err')); });
 }
@@ -369,6 +372,7 @@ ${Object.entries(ost.guard || {}).map(([k, g]) => `<p class="hint"><span class="
 <label class="tog"><input type="checkbox" data-oc-set="show" ${c.show ? 'checked' : ''}><span class="sw"></span>Показывать окно браузера во время отправки</label>
 <label class="tog"><input type="checkbox" data-oc-set="watch" ${c.watch ? 'checked' : ''}><span class="sw"></span>Следить за ответами: открывать переписки с теми, кому писали, и отмечать «Ответили» или «Отказали» (с уведомлением)</label>
 <p class="hint">При каждом запуске программы проверяю всех, кто ещё не ответил. Дальше каждую переписку смотрю не чаще раза в ${c.watchEvery} мин, ${c.watchDays} ${plural(c.watchDays, 'день', 'дня', 'дней')} после последнего сообщения. ${ost.watch?.lastRun ? `Последняя проверка ${new Date(ost.watch.lastRun).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}, ждут ответа ${ost.watch.waiting}.` : ''} <button class="btn sm ghost" data-oc="watch-now" ${ost.watch?.running ? 'disabled' : ''}>${ost.watch?.running ? 'Проверяю…' : 'Проверить ответы сейчас'}</button></p>
+<label class="tog"><input type="checkbox" data-oc-set="promo" ${c.promo ? 'checked' : ''}><span class="sw"></span>Вслед за первым сообщением отправлять личный ролик заведения (сниму сам, 2–3 минуты на каждый). Переключается и в окне запуска</label>
 <label class="tog"><input type="checkbox" data-oc-set="tgFolder" ${c.tgFolder ? 'checked' : ''}><span class="sw"></span>В Telegram складывать всех, кому написала программа, в папку «Лиды» слева, рядом с другими папками (создам сама)</label>
 <label class="tog"><input type="checkbox" data-oc-set="maxFolder" ${c.maxFolder ? 'checked' : ''}><span class="sw"></span>В MAX складывать всех, кому написала программа, в папку «Лиды» (создам сама)</label>
 <p class="hint">Сегодня отправлено ${c.sentLog.n} из ${c.daily}, проверено номеров ${c.checkLog.n} из ${c.checkDaily}${ost?.check?.waiting ? `, ждут проверки: ${ost.check.waiting}` : ''}. Порядок: ${esc(order)}${c.mode === 'all' ? ', во все сразу' : ''}. Запуск: выделите заведения в списке и нажмите «Авторассылка». Что-то пошло не так: снимки экрана лежат в папке data\\msgr-debug.</p>
