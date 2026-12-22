@@ -6,15 +6,14 @@ import { pathToFileURL } from 'node:url';
 import * as store from './lib/store.js';
 import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts, isBotHandle } from './lib/analyze.js';
 import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, detectKind, groupOfKind } from './lib/taxonomy.js';
-import { writeMessage, writeSiteContent, templateMessage } from './lib/ai.js';
+import { writeMessage, templateMessage } from './lib/ai.js';
 import { AI_PROVIDERS, AI_KEY_FIELDS, aiConfig, hasAi, pingAi, listModels } from './lib/aiprov.js';
 import { publishToVercel, unpublishFromVercel, pingVercel, slugify } from './lib/publish.js';
 import { publishPublicDemo } from './lib/publish-public.js';
 import { publicDemoProof, verifiedDemoUrl } from './lib/public-demo-record.js';
-import { buildConfig, priceLevel } from './lib/sitegen/content.js';
-import { designOptions, nextDesign } from './lib/sitegen/autodesign.js';
+import { priceLevel } from './lib/sitegen/content.js';
+import { nextDesign } from './lib/sitegen/autodesign.js';
 import { renderSite } from './lib/sitegen/render.js';
-import { templateFor } from './lib/sitegen/themes.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
 import { createExpire, expireAt } from './lib/demo-expire.js';
@@ -22,9 +21,12 @@ import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
 import { cleanPay } from './public/js/pay.js';
-import { auditHtml, invoiceHtml, contractHtml, materialsHtml } from './lib/docs.js';
+import { auditHtml } from './lib/docs.js';
+import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
+import { leadOps } from './lib/cloud/ops.js';
+import { composeDemo } from './lib/demo-compose.js';
 import { buildPack, packName } from './lib/leadpack.js';
-import { cleanClient, cleanOrder, cleanCare, newOrder, orderDir, removeOrderDir } from './lib/order.js';
+import { newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
 import { DEFAULT_PRICELIST, cleanPricelist, pricelistOf, fontCss, cardHtml as priceCardHtml0, pdfHtml as pricePdfHtml0 } from './lib/pricelist.js';
 // шрифт прайса прямо в странице: /demo/ отдаётся в песочнице, и внешний шрифт там не грузится
@@ -33,7 +35,7 @@ const priceCardHtml = (p, s) => priceCardHtml0(p, s, priceFonts());
 const pricePdfHtml = (p, s) => pricePdfHtml0(p, s, priceFonts());
 import { buildXlsx } from './lib/xlsx.js';
 import { parseLeadTable } from './lib/import-table.js';
-import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop } from './lib/hub.js';
+import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop, refreshHubKeys } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
 import { wantOffer } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
@@ -42,8 +44,9 @@ import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js'
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending } from './lib/outreach.js';
-import { updateApi, startUpdateLoop } from './lib/updater.js';
+import { updateApi, startUpdateLoop, install as installUpdate, status as updStatus } from './lib/updater.js';
 import { check as checkAccess, forget as forgetInstall, isBlocked, startUsage } from './lib/usage.js';
+import { updateHold } from './lib/update-hold.js';
 import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
 import * as autostart from './lib/autostart.js';
@@ -143,6 +146,7 @@ function publicSettings() {
     vercelToken: '',
     tgToken: '',
     hubSecret: '',
+    hubKeysHash: '',
     has: { dgisKey: !!s.dgisKey, ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, !!s[k]])), ai: hasAi(s), vercelToken: !!s.vercelToken, tgToken: !!s.tgToken, hub: !!(s.hubUrl && s.hubSecret) },
     masked: { dgisKey: mask(s.dgisKey), ...Object.fromEntries(AI_KEY_FIELDS.map((k) => [k, mask(s[k])])), vercelToken: mask(s.vercelToken), tgToken: mask(s.tgToken) },
     ai: { ...(({ key, ...c }) => c)(aiConfig(s)), providers: AI_PROVIDERS.map(({ id, name, keyField, format, url, model, keyUrl, ph }) => ({ id, name, keyField, format, url, model, keyUrl, ph })) },
@@ -218,6 +222,17 @@ async function printer() {
 }
 // адрес этого сервера для браузера, который делает снимки и PDF
 const selfUrl = (rel) => `http://127.0.0.1:${PORT}${rel}`;
+const hold = updateHold({
+  local: async (u, o = {}) => {
+    const r = await fetch(selfUrl(u), o.method ? { method: o.method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(o.body || {}) } : {});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Ошибка ' + r.status);
+    return j;
+  },
+  get: () => store.settings().updating,
+  set: (x) => store.updateSettings({ updating: x }),
+  version: VERSION,
+});
 const DOCS_DIR = () => {
   const d = path.join(store.SITES_DIR, '_docs');
   fs.mkdirSync(d, { recursive: true });
@@ -426,29 +441,7 @@ function cleanTiktok(t) {
   return out;
 }
 
-// Сделка: цена, предоплата в %, срок, абонплата и оплаты. Числа чистим, лишнее не храним.
-function cleanDeal(d = {}, prev = {}) {
-  const s = store.settings();
-  const num = (v, def = 0) => (v === '' || v == null || Number.isNaN(Number(v)) ? def : Math.max(0, Math.round(Number(v))));
-  const pays = (Array.isArray(d.payments) ? d.payments : prev?.payments || [])
-    .map((x) => ({ id: String(x.id || Math.random().toString(36).slice(2, 8)), at: Number(x.at) || Date.now(), amount: num(x.amount), kind: ['prepay', 'final', 'full', 'support', 'other'].includes(x.kind) ? x.kind : 'other', note: String(x.note || '').slice(0, 200), ...(num(x.months) ? { months: Math.min(120, num(x.months)) } : {}) }))
-    .filter((x) => x.amount > 0);
-  return {
-    price: num(d.price, num(prev?.price, s.priceFrom)),
-    prepay: Math.min(100, num(d.prepay, num(prev?.prepay, s.prepayPercent))),
-    days: num(d.days, num(prev?.days, s.devDays)) || 7,
-    support: num(d.support, num(prev?.support, 0)),
-    payments: pays,
-    invoices: Array.isArray(d.invoices) ? d.invoices : prev?.invoices || [],
-    contractNo: d.contractNo || prev?.contractNo || null,
-    contractAt: d.contractAt || prev?.contractAt || null,
-    contractPdf: d.contractPdf ?? prev?.contractPdf ?? true,
-    // путь заказа, данные заказчика и обслуживание (lib/order.js); старые вызовы их не присылают, тогда остаётся прежнее
-    order: cleanOrder('order' in d ? d.order : prev?.order),
-    client: cleanClient('client' in d ? d.client : prev?.client),
-    care: cleanCare('care' in d ? d.care : prev?.care),
-  };
-}
+const cleanDeal = (d, prev) => dealOf(d, prev, store.settings());
 
 const ORDERS_DIR = path.join(store.DATA_DIR, 'orders');
 const ordering = new Set(); // заказы, для которых сейчас собираются документы
@@ -459,32 +452,7 @@ async function makeDoc(id, b) {
   const s = store.settings();
   const lead = store.getLead(id);
   const deal = cleanDeal(lead.deal || {}, lead.deal);
-  let html, file, nice, inv = null;
-  if (b.kind === 'contract') {
-    if (!deal.contractNo) Object.assign(deal, { contractNo: store.nextDocNo(), contractAt: Date.now() });
-    html = contractHtml(withDemoInfo(lead), deal, s);
-    file = `contract-${id}`;
-    nice = `Договор № ${deal.contractNo}`;
-  } else if (b.kind === 'materials') {
-    html = materialsHtml(withDemoInfo(lead), deal, s);
-    file = `materials-${id}`;
-    nice = 'Что нужно для сайта';
-  } else {
-    const price = deal.price || s.priceFrom || 0;
-    const pct = deal.prepay;
-    const prepay = Math.round((price * pct) / 100);
-    const part = ['prepay', 'final', 'full', 'support'].includes(b.part) ? b.part : pct > 0 && pct < 100 ? 'prepay' : 'full';
-    const amount = part === 'prepay' ? prepay : part === 'final' ? price - prepay : part === 'support' ? deal.support || s.priceSupport : price;
-    const title = { prepay: `Предоплата ${pct}% за создание сайта`, final: 'Окончательный расчёт за создание сайта', full: 'Создание сайта', support: `Поддержка сайта за ${new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}` }[part];
-    inv = b.reuse && deal.invoices.findLast((x) => x.part === part && x.amount === amount);
-    if (!inv) {
-      inv = { no: store.nextDocNo(), at: Date.now(), part, amount };
-      deal.invoices = [...deal.invoices, inv];
-    }
-    html = invoiceHtml(withDemoInfo(lead), { ...inv, title, client: deal.client?.name || lead.name, clientInn: deal.client?.inn, clientAddress: deal.client?.address, items: [{ name: title, qty: 1, price: amount }] }, s);
-    file = `invoice-${id}-${inv.no}`;
-    nice = `Счёт № ${inv.no}, ${{ prepay: 'предоплата', final: 'остаток', full: 'оплата', support: 'обслуживание' }[part]}`;
-  }
+  const { html, file, nice, inv } = docFor(withDemoInfo(lead), deal, s, b, store.nextDocNo);
   // номера записываем до печати: пока браузер делает PDF, сделку могут изменить
   store.patchLead(id, { deal });
   const write = (ext, data) => fs.writeFileSync(path.join(DOCS_DIR(), `${file}.${ext}`), data);
@@ -511,7 +479,7 @@ async function makeDoc(id, b) {
   }
   if (b.kind === 'contract') store.patchLead(id, { deal: { ...fresh.deal, contractPdf: pdf } });
   else if (inv) store.patchLead(id, { deal: { ...fresh.deal, invoices: (fresh.deal.invoices || []).map((x) => (x.no === inv.no ? { ...x, pdf } : x)) } });
-  return { url: `/demo/_docs/${file}.${pdf ? 'pdf' : 'html'}`, html: `/demo/_docs/${file}.html`, pdf, folder };
+  return { name: nice, url: `/demo/_docs/${file}.${pdf ? 'pdf' : 'html'}`, html: `/demo/_docs/${file}.html`, pdf, folder };
 }
 
 function removeSiteDir(lead) {
@@ -1097,36 +1065,7 @@ async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
     const c = lead.demo.config;
     return { config: c.quotes || !lead.quotes?.length ? c : { ...c, quotes: lead.quotes, staff: c.staff?.length ? c.staff : lead.staff || [] }, aiError: null };
   }
-  const s = store.settings();
-  const cfg = buildConfig(decorate(lead), s);
-  let aiError = null;
-  if (ai && hasAi(s)) {
-    try {
-      const extra = await writeSiteContent(decorate(lead), s, cfg);
-      if (extra) {
-        for (const k of ['tagline', 'sub', 'about', 'features', 'services', 'steps', 'marquee']) if (extra[k]?.length || typeof extra[k] === 'string') cfg[k] = extra[k];
-        const d = extra.design || {};
-        if (cfg.theme) {
-          // выбор нейросети берём, только если он среди лучших вариантов автоподбора:
-          // так она уточняет характер, но не ставит кафе чужой шаблон или случайную палитру
-          const top = designOptions(decorate(lead), priceLevel(lead.goods, lead.kind), { limit: 4, mood: cfg.theme.mood });
-          const okLayout = new Set([cfg.theme.layout, ...(cfg.theme.layout === 'showroom' ? [] : [templateFor(cfg.kind).id])]);
-          if (d.palette && top.some((o) => o.palette === d.palette)) {
-            cfg.theme.palette = d.palette;
-            if (d.font) cfg.theme.font = d.font;
-          }
-          if (d.layout && d.layout !== cfg.theme.layout && okLayout.has(d.layout)) {
-            // у каждого шаблона свои скругления и кнопки
-            const t = templateFor(d.layout);
-            Object.assign(cfg.theme, { layout: t.id, radius: t.radius, button: t.button });
-          }
-        }
-      }
-    } catch (e) {
-      aiError = e.message;
-    }
-  }
-  return { config: cfg, aiError };
+  return composeDemo(lead, store.settings(), { ai });
 }
 
 // Сохранить демо: файлы на диск, статус «Демо», по желанию сразу на Vercel. Общий для конструктора и «Демо всем».
@@ -1384,6 +1323,15 @@ async function api(req, res, url) {
   // расширение браузера (lib/extapi.js)
   if (p.startsWith('/api/ext/')) return (extApi ||= createExtApi({ json, readBody, withDemoInfo, enrichLead }))(req, res, url);
   // обновления программы из GitHub Releases (lib/updater.js)
+  if (p === '/api/update/install' && m === 'POST') {
+    const b = await readBody(req).catch(() => ({}));
+    // рассылку придерживаем, только если правда есть что ставить
+    if (updStatus().installKind === 'auto' && updStatus().download.state === 'done') {
+      try {
+        return json(res, 200, await hold.around(() => installUpdate(shutdown), { to: updStatus().latest?.version, bot: b?.bot === true }));
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+  }
   if (p === '/api/update' || p.startsWith('/api/update/')) return updateApi(req, res, url, { json, shutdown });
   // Telegram-бот: пульт программы (lib/tgbot.js)
   if (p === '/api/tgbot' || p.startsWith('/api/tgbot/')) return tgbotApi(req, res, url, { json, readBody });
@@ -1440,13 +1388,14 @@ async function api(req, res, url) {
       for (const [k, v] of Object.entries(patch.aiModels || {})) if (AI_PROVIDERS.some((x) => x.id === k)) cur[k] = String(v || '').trim().slice(0, 120);
       patch.aiModels = cur;
     }
-    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
+    for (const k of ['hubSecret', 'hubUrl', 'hubCursor', 'hubState', 'hubVersion', 'hubDeployedAt', 'hubKeysHash', 'vercelTrash', 'tgOwner', 'tgOwnerName', 'tgPair', 'tgProfileFor', 'tgDigestAt', 'tgUpdateSeen', 'updating', 'tgBotName', 'outreach', 'autostart', 'terms']) delete patch[k]; // их ведёт только сервер
     if (patch.tgToken) patch.tgToken = String(patch.tgToken).trim();
     for (const k of ['priceFrom', 'priceSupport', 'minRating', 'minReviews', 'followupDays', 'followupMax', 'prepayPercent', 'devDays']) if (k in patch) patch[k] = Number(patch[k]) || 0;
     if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
     if ('demoExpireDays' in patch) patch.demoExpireDays = Math.min(60, Math.max(1, Math.round(Number(patch.demoExpireDays)) || 3));
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
+    if ('cloudKeys' in patch) patch.cloudKeys = patch.cloudKeys !== false;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
     if ('discordRpc' in patch) patch.discordRpc = !!patch.discordRpc;
@@ -1460,6 +1409,7 @@ async function api(req, res, url) {
     if ('browser' in patch && !['auto', 'edge', 'chrome'].includes(patch.browser)) delete patch.browser;
     store.updateSettings(patch);
     if ('browser' in patch) applyBrowserPref();
+    if (['vercelToken', 'cloudKeys', 'aiProvider', 'aiModels', 'aiUrl', 'aiFormat', ...AI_KEY_FIELDS].some((k) => k in patch)) refreshHubKeys();
     if (patch.vercelToken) scheduleVercelTrash(1000);
     if (['discordRpc', 'discordStats', 'discordAppId'].some((k) => k in patch)) refreshDiscord();
     if (patch.tgToken || (Array.isArray(b.clear) && b.clear.includes('tgToken'))) {
@@ -1869,6 +1819,26 @@ async function api(req, res, url) {
       return json(res, 200, withDemoInfo(store.patchLead(id, { touches, sentVariant: touches[0]?.variant || '' })));
     }
 
+    // Правки из бота операциями (lib/cloud/ops.js): { ops, at }. Что в программе успели поменять после, не перетираем
+    if (sub === 'ops' && m === 'POST') {
+      const b = await readBody(req);
+      const at = pastTime(b.at);
+      const r = leadOps(lead, Array.isArray(b.ops) ? b.ops.slice(0, 50) : [], at);
+      const patch = r.patch;
+      if (patch.deal) patch.deal = cleanDeal(patch.deal, lead.deal);
+      if (patch.contacts) {
+        patch.contacts = sanitizeContacts(patch.contacts);
+        const src = manualSource(lead, sanitizeContacts(lead.contacts), patch.contacts);
+        if (src) patch.contactSrc = src;
+      }
+      if (patch.demo) {
+        const { slug } = writeSiteFiles({ ...lead, demo: patch.demo }, patch.demo.config);
+        for (const name of ['phone.png', 'phone.html', 'shot-phone.jpg', 'shot-desktop.jpg']) fs.rmSync(path.join(store.SITES_DIR, slug, name), { force: true });
+        if (patch.demo.publishedUrl) registerSite(slug, lead.name);
+      }
+      return json(res, 200, { lead: withDemoInfo(Object.keys(patch).length ? store.patchLead(id, patch) : lead), skipped: r.skipped.map((x) => ({ why: x.why })) });
+    }
+
     // Экран «Сегодня»: ответил, написал, позвонил, отложил, вернуть (lib/duty.js)
     if (sub === 'duty' && m === 'POST') {
       const r = dutyPatch(lead, await readBody(req));
@@ -2276,11 +2246,12 @@ export const ready = new Promise((resolve, reject) => {
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
   // отметка для автора и закрытие доступа: рассылка встаёт на паузу, бот отключается, база не меняется
   startUsage((blocked) => {
-    if (blocked) { pauseSending(); Promise.resolve(stopBot()).catch(() => {}); }
-    else restartBot().catch(() => {});
+    if (blocked) pauseSending();
+    Promise.resolve(blocked && stopBot()).catch(() => {}).then(() => restartBot()).catch(() => {});
   });
   demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)
-  startUpdateLoop(); // проверка новой версии на GitHub раз в 6 часов
+  startUpdateLoop(); // проверка новой версии на GitHub каждую минуту
+  setTimeout(() => hold.after().catch((e) => console.error('Рассылка после обновления:', e.message)), 10000); // вернуть рассылку, которую придержало обновление
   care.start(); // сайты клиентов на обслуживании и напоминания об оплате (lib/care.js)
   startDiscord(); // статус «Играет в Storefront Tycoon» в Discord (lib/discord.js)
   server.listen(PORT, '127.0.0.1', () => {

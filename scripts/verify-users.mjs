@@ -47,7 +47,7 @@ const act = (d) => h.call('u', { do: d }, { key: SECRET });
 const browser = await chromium.launch();
 try {
   // автор: свой сборщик совпал с адресом из service.json
-  const me = await start(4394, { hubUrl: HUB, hubSecret: SECRET, tgToken: 'fake', tgOwner: '42', tgVercel: false, terms: { edition: '2', at: 1, app: 'x', data: true } });
+  const me = await start(4394, { hubUrl: HUB, hubSecret: SECRET, tgToken: 'fake', tgOwner: '42', tgVercel: false, terms: { edition: '3', at: 1, app: 'x', data: true } });
   await until(() => h.H('us').size === 1, 'отметка автора');
   updates.push({ update_id: 1, message: { chat: { id: 42, type: 'private' }, from: { id: 42 }, text: '/users' } });
   await until(() => tg.some((x) => /Пользователи Витрины/.test(x.text || '')), 'список в боте автора');
