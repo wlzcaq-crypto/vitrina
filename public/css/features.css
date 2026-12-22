@@ -294,3 +294,7 @@ body:has(.selbar) .outreach-bar { bottom: 112px; }
 .td-goal > span { flex: 1; min-width: 240px; color: var(--t2); }
 .td-goal b { font-weight: 500; color: var(--t1); }
 @media (max-width: 900px) { .goal-n { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+.send-f { display: grid; gap: 6px; margin-top: 10px; }
+.send-f p { margin: 0; }
+.send-f .promo-l { margin-top: 2px; }
+.send-f .txt { width: 100%; margin-top: 8px; padding: 8px 12px; }
