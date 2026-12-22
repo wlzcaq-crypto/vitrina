@@ -79,3 +79,10 @@ test('2ГИС: сайт за прокладкой info2gis раскрывает�
   const it = { id: '7_x', name: 'Прайм СПА', contact_groups: [{ contacts: [{ type: 'website', value: 'http://info2gis.tilda.ws/proxy18?target=https%3A%2F%2Fprime-spa.ru%2F&back=https%3A%2F%2Fgo.2gis.com' }] }] };
   assert.equal(toDraft(it, { city: 'Санкт-Петербург' }).contacts.website, 'https://prime-spa.ru');
 });
+
+test('город в адресе каталога не выдаёт его за сайт «Любимого города»', () => {
+  assert.equal(hostLikeName('nizhniy-novgorod.oknatrade.ru', 'Любимый город'), false);
+  assert.equal(hostLikeName('salon-krasoty.ru', 'Салон красоты'), false);
+  for (const [h, n] of [['tsatsagroom.ru', 'Цацагрум'], ['krop-barbershop.clients.site', 'Кроп'], ['elunabeauty.ru', 'Элуна'], ['shilkinstudio.tilda.ws', 'Aleksei Shilkin Studio'], ['spa.prime-spa.ru', 'Prime SPA'], ['foot-hand.spb.ru', 'Foot Hand']]) assert.equal(hostLikeName(h, n), true, h);
+  assert.equal(matchPage({ url: 'https://okna-market.ru/', html: '<h1>Оконный агрегатор</h1> +7 843 240-04-20' }, lead), '');
+});
