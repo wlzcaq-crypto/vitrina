@@ -93,10 +93,10 @@ export function chatBlock(l) {
   const ch = placeOf(l), b = busy.get(l.id);
   return `<div class="sect ch"><div class="sect-h"><h3>Переписка</h3>${places.length > 1 ? `<div class="seg">${places.map((p) => `<button data-act="ch-place" data-v="${p}" class="${p === ch ? 'on' : ''}">${NAMES[p]}</button>`).join('')}</div>` : `<span class="muted small">${NAMES[ch]}</span>`}<div class="ch-state small muted grow" id="ch-state" role="status">${stateHtml(l)}</div><button class="ibtn" data-act="ch-sync" aria-label="Обновить переписку" title="Обновить сейчас">${icon('refresh', 14)}</button></div>
 <div class="ch-log" id="ch-log" data-key="${esc(l.id + '|' + ch)}" tabindex="0" role="log" aria-label="Переписка с клиентом">${logHtml(l)}</div>
-<textarea class="txt ch-in" id="ch-text" data-chat="text" data-id="${esc(l.id)}" rows="2" aria-label="Сообщение клиенту" placeholder="Сообщение клиенту" ${b === 'ai' || b === 'send' ? 'readonly' : ''}>${esc(textOf(l))}</textarea>
+${l.blocked ? '' : `<textarea class="txt ch-in" id="ch-text" data-chat="text" data-id="${esc(l.id)}" rows="2" aria-label="Сообщение клиенту" placeholder="Сообщение клиенту" ${b === 'ai' || b === 'send' ? 'readonly' : ''}>${esc(textOf(l))}</textarea>
 <div id="ch-side">${sideHtml(l)}</div>
 <div id="ch-tools">${toolsHtml(l)}</div>
-${hasAi() ? `<div class="ch-hint"><input class="inp" data-chat="hint" data-id="${esc(l.id)}" id="ch-hint" aria-label="Что учесть нейросети" placeholder="Что учесть нейросети, например: сделаем за 5 дней" value="${esc(editOf(l).hint || '')}"><button class="chip" data-act="ch-fix" title="Поправить то, что вы набрали: ошибки и тон, смысл останется">Поправить мой текст</button>${HINTS.map(([n], i) => `<button class="chip" data-act="ch-hint" data-v="${i}">${n}</button>`).join('')}</div>` : ''}</div>`;
+${hasAi() ? `<div class="ch-hint"><input class="inp" data-chat="hint" data-id="${esc(l.id)}" id="ch-hint" aria-label="Что учесть нейросети" placeholder="Что учесть нейросети, например: сделаем за 5 дней" value="${esc(editOf(l).hint || '')}"><button class="chip" data-act="ch-fix" title="Поправить то, что вы набрали: ошибки и тон, смысл останется">Поправить мой текст</button>${HINTS.map(([n], i) => `<button class="chip" data-act="ch-hint" data-v="${i}">${n}</button>`).join('')}</div>` : ''}`}</div>`;
 }
 
 // ───────── обновление на месте: набранный текст и курсор не трогаем ─────────
@@ -112,6 +112,7 @@ function paint(id) {
   log.scrollTop = log.scrollHeight - log.clientHeight - (up < 40 ? 0 : up);
   put($('#ch-state'), stateHtml(l)); put($('#ch-side'), sideHtml(l)); put($('#ch-tools'), toolsHtml(l));
   const ta = $('#ch-text'), b = busy.get(id);
+  if (!ta) return; // чёрный список: переписка видна, поля ввода нет
   ta.readOnly = b === 'ai' || b === 'send';
   if (ta.value !== textOf(l)) { ta.value = textOf(l); fit(ta); }
 }
