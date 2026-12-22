@@ -3,6 +3,7 @@ import { $, esc, icon, api, toast, toastAction, plural } from './util.js';
 import { state, on, upsert } from './state.js';
 import { phoneButtons } from './cards.js';
 import { openDrawer } from './drawer.js';
+import { goalLine, bindGoal } from './goal.js';
 import { buildToday, doneToday, AUTO_OPENS } from './today-rules.js';
 
 const LIMIT = 6;
@@ -29,6 +30,7 @@ export function mountToday(el) {
   root = el;
   root.innerHTML = '<div class="head"><h1>Сегодня</h1><span class="sub" id="td-sub"></span></div><div class="td-page" id="td"></div>';
   root.addEventListener('click', onClick);
+  bindGoal(root, schedule);
   paint();
 }
 
@@ -69,7 +71,7 @@ function paint() {
   $('#td-sub', root).textContent = [dateText(Date.now()), t.urgent ? `${t.urgent} ${plural(t.urgent, 'дело', 'дела', 'дел')}` : '', done ? `сделано ${done}` : ''].filter(Boolean).join(' · ');
   const act = document.activeElement;
   const focus = root.contains(act) && act.dataset.act ? [act.dataset.act, act.closest('[data-id]')?.dataset.id || ''] : null;
-  $('#td', root).innerHTML = (t.urgent ? '' : calm(t, done)) + GROUPS.map((g) => group(g, t[g[0]])).join('') + rules();
+  $('#td', root).innerHTML = goalLine() + (t.urgent ? '' : calm(t, done)) + GROUPS.map((g) => group(g, t[g[0]])).join('') + rules();
   if (focus) {
     const [a, id] = focus;
     const same = id ? root.querySelector(`[data-id="${CSS.escape(id)}"] [data-act="${a}"]`) : root.querySelector(`[data-act="${a}"]`);

@@ -1,11 +1,13 @@
 // Статистика: сколько отправлено, сколько ответили и купили, по нишам и по тону первого сообщения.
 // Считается в браузере из базы: отдельного хранилища нет, всё берётся из статусов, касаний и оплат.
-import { esc } from './util.js';
-import { VARIANT_LABEL } from './pitch.js';
+import { esc, api, toast } from './util.js';
+import { VARIANT_LABEL, ROTATE } from './pitch.js';
 import { state, on } from './state.js';
 import { supportInfo } from './deal-math.js';
 import { setNum } from './fx.js';
-import { ENOUGH, isTouched as touched, isReplied as replied, byChannel, compareVariants, range } from './reply-stats.js';
+import { ENOUGH, isTouched as touched, isReplied as replied, isRefused, byChannel, compareVariants, range } from './reply-stats.js';
+import { goalCard, bindGoal } from './goal.js';
+import { ost, refreshOutreach } from './outreach.js';
 import { bindVideo, isCalc, isRec, videoButton, videoData, videoNote, videoPanel } from './video-stats.js';
 
 let root = null;
@@ -37,6 +39,7 @@ function compute() {
       const g = m.get(k) || { key: k, label: labelFn(k), sent: 0, replied: 0, won: 0, money: 0 };
       g.sent++;
       if (replied(l)) g.replied++;
+      if (isRefused(l)) g.refused = (g.refused || 0) + 1;
       if (won(l)) g.won++;
       m.set(k, g);
     }
@@ -109,11 +112,11 @@ function funnel(d) {
 function table(rows, title, first, real) {
   if (!rows.length) return `<section class="st-card"><h2>${title}</h2><p class="muted small">Появится, когда вы отметите первые отправленные сообщения.</p></section>`;
   const maxRate = Math.max(1, ...rows.map((r) => pct(r.replied, r.sent)));
-  return `<section class="st-card"><h2>${title}</h2><table class="tbl st-tbl"><thead><tr><th>${first}</th><th class="num">Отправлено</th><th class="num">Ответили</th><th class="st-bar-h">Доля ответов</th><th class="num">Сделки</th><th class="num">Деньги</th></tr></thead><tbody>
+  return `<section class="st-card"><h2>${title}</h2><table class="tbl st-tbl"><thead><tr><th>${first}</th><th class="num">Отправлено</th><th class="num">Ответили</th>${real ? '<th class="num">Отказали</th>' : ''}<th class="st-bar-h">Доля ответов</th><th class="num">Сделки</th><th class="num">Деньги</th></tr></thead><tbody>
 ${rows
   .map((r) => {
     const rate = pct(r.replied, r.sent);
-    return `<tr title="${esc(`${r.label}: ответили ${r.replied} из ${r.sent}, сделок ${r.won}`)}"><td>${esc(r.label)}${real ? few(r.sent) : ''}</td><td class="num">${r.sent}</td><td class="num">${r.replied}</td><td><div class="st-bar"><i style="--w:${(rate / maxRate) * 100}%"></i><span class="mono">${rate}%</span></div></td><td class="num">${r.won}</td><td class="num">${r.money ? money(r.money) : '–'}</td></tr>`;
+    return `<tr title="${esc(`${r.label}: ответили ${r.replied} из ${r.sent}, сделок ${r.won}`)}"><td>${esc(r.label)}${real ? few(r.sent) : ''}</td><td class="num">${r.sent}</td><td class="num">${r.replied}</td>${real ? `<td class="num">${r.refused || 0}</td>` : ''}<td><div class="st-bar"><i style="--w:${(rate / maxRate) * 100}%"></i><span class="mono">${rate}%</span></div></td><td class="num">${r.won}</td><td class="num">${r.money ? money(r.money) : '–'}</td></tr>`;
   })
   .join('')}</tbody></table></section>`;
 }
@@ -121,28 +124,36 @@ ${rows
 const few = (n) => (n < ENOUGH ? `<small class="muted st-few">мало данных: ${n} из ${ENOUGH}</small>` : '');
 const rateCell = (r, max) => `<div class="st-bar"><i style="--w:${(pct(r.replied, r.sent) / max) * 100}%"></i><span class="mono">${pct(r.replied, r.sent)}%</span></div>`;
 
+// Включено ли сравнение: видно сразу, включается здесь же
+function rotateState() {
+  if (!ost) return '';
+  return ost.settings.variant === ROTATE
+    ? '<p class="small ok">Включено: следующая авторассылка раздаст разные тексты сама.</p>'
+    : `<p class="row"><button class="btn sm pri" data-rotate>Включить сравнение</button><span class="small muted">Сейчас рассылка шлёт один вид текста: «${esc(VARIANT_LABEL[ost.settings.variant] || 'По карточке')}».</span></p>`;
+}
+
 // Какой текст работает лучше: только сообщения, которые авторассылка раздала по очереди между похожими заведениями
 function compareCard(c) {
   const head = '<h2>Какое сообщение приносит ответы</h2>';
-  if (c.state === 'empty') return `<section class="st-card">${head}<p class="muted small">Запустите авторассылку с текстом «По очереди». Программа раздаст разные тексты поровну между похожими заведениями и посчитает, на какой отвечают чаще.</p></section>`;
-  const best = c.rows.find((r) => r.key === c.best);
+  if (c.state === 'empty') return `<section class="st-card">${head}<p class="muted small">Программа раздаст разные тексты поровну между похожими заведениями и посчитает, на какой отвечают чаще.</p>${rotateState()}</section>`;
+  const best = c.rows.find((r) => r.key === c.best), worst = c.rows.find((r) => r.key === c.worst);
   const say = {
     few: `Выводы делать рано: до ${ENOUGH} отправок на каждый текст осталось ещё ${c.need}. Пока разница может быть случайной.`,
     same: 'Данных достаточно, но явного лидера нет: такая разница может быть случайной.',
     best: `Чаще всего отвечают на «${esc(best?.label || '')}», и на случайность это не похоже.`,
   }[c.state];
   const max = Math.max(1, ...c.rows.map((r) => pct(r.replied, r.sent)));
-  return `<section class="st-card">${head}<p class="sec">${say}</p><table class="tbl st-tbl"><thead><tr><th>Текст</th><th class="num">Отправлено</th><th class="num">Ответили</th><th class="st-bar-h">Доля ответов</th><th class="num" title="В этих границах, скорее всего, лежит настоящая доля ответов">Вероятно от и до</th><th class="num">С интересом</th><th class="num">Сделки</th></tr></thead><tbody>
-${c.rows.map((r) => `<tr><td>${esc(r.label)}${few(r.sent)}</td><td class="num">${r.sent}</td><td class="num">${r.replied}</td><td>${rateCell(r, max)}</td><td class="num">${r.sent ? range(r.replied, r.sent).join('–') + '%' : '–'}</td><td class="num">${r.keen}</td><td class="num">${r.won}</td></tr>`).join('')}</tbody></table>
-<p class="muted small">Ответ засчитывается первому сообщению, даже если пришёл после напоминания. «Ответили» включает отказы и автоответы. «С интересом» это сделки и ответы, где программа распознала интерес. Удалённые карточки не считаются.</p></section>`;
+  return `<section class="st-card">${head}<p class="sec">${say}${worst ? ` На «${esc(worst.label)}» отказывают заметно чаще, чем на остальные.` : ''}</p>${rotateState()}<table class="tbl st-tbl"><thead><tr><th>Текст</th><th class="num">Отправлено</th><th class="num">Ответили</th><th class="num">Отказали</th><th class="st-bar-h">Доля ответов</th><th class="num" title="В этих границах, скорее всего, лежит настоящая доля ответов">Вероятно от и до</th><th class="num">С интересом</th><th class="num">Сделки</th></tr></thead><tbody>
+${c.rows.map((r) => `<tr><td>${esc(r.label)}${few(r.sent)}</td><td class="num">${r.sent}</td><td class="num">${r.replied}</td><td class="num">${r.refused}</td><td>${rateCell(r, max)}</td><td class="num">${r.sent ? range(r.replied, r.sent).join('–') + '%' : '–'}</td><td class="num">${r.keen}</td><td class="num">${r.won}</td></tr>`).join('')}</tbody></table>
+<p class="muted small">Ответ засчитывается первому сообщению, даже если пришёл после напоминания. «Ответили» включает и отказы, автоответы не считаются. «С интересом» это сделки и ответы, где программа распознала интерес. Удалённые карточки не считаются.</p></section>`;
 }
 
 function channelCard(rows) {
   if (!rows.length) return '';
   const max = Math.max(1, ...rows.map((r) => pct(r.replied, r.sent)));
   const unread = rows.filter((r) => r.key && r.unread).map((r) => `${r.label} ${r.unread}`).join(', ');
-  return `<section class="st-card"><h2>По мессенджерам</h2><table class="tbl st-tbl"><thead><tr><th>Мессенджер</th><th class="num">Написали</th><th class="num">Ответили</th><th class="st-bar-h">Доля ответов</th><th class="num">С интересом</th><th class="num">Сделки</th></tr></thead><tbody>
-${rows.map((r) => `<tr><td>${esc(r.label)}${few(r.sent)}</td><td class="num">${r.sent}</td><td class="num">${r.replied}</td><td>${rateCell(r, max)}</td><td class="num">${r.keen}</td><td class="num">${r.won}</td></tr>`).join('')}</tbody></table>
+  return `<section class="st-card"><h2>По мессенджерам</h2><table class="tbl st-tbl"><thead><tr><th>Мессенджер</th><th class="num">Написали</th><th class="num">Ответили</th><th class="num">Отказали</th><th class="st-bar-h">Доля ответов</th><th class="num">С интересом</th><th class="num">Сделки</th></tr></thead><tbody>
+${rows.map((r) => `<tr><td>${esc(r.label)}${few(r.sent)}</td><td class="num">${r.sent}</td><td class="num">${r.replied}</td><td class="num">${r.refused}</td><td>${rateCell(r, max)}</td><td class="num">${r.keen}</td><td class="num">${r.won}</td></tr>`).join('')}</tbody></table>
 ${unread ? `<p class="muted small">Переписку ещё не удалось прочитать: ${esc(unread)}. Там могут быть ответы, которых нет в таблице.</p>` : ''}</section>`;
 }
 
@@ -159,6 +170,7 @@ ${tile('Ответили', '<span data-n="replied"></span>', d.sent ? `${pct(d.r
 ${tile('Сделки', '<span data-n="won"></span>', d.sent ? `${pct(d.won, d.sent)}% от отправленных` : '–')}
 ${tile('Получено', '<span data-money></span>', d.mrr ? `поддержка ${money(d.mrr)} в месяц` : clean ? '&nbsp;' : 'оплаты записываются во вкладке «Сделка»')}
 </div>
+${clean ? '' : goalCard() + compareCard(d.compare)}
 <div class="st-grid ${clean ? 'one' : ''}">
 <section class="st-card st-main"><h2>Воронка</h2>${funnel(d)}${clean ? '' : `<p class="muted small">Здесь показаны заведения, добавленные за период. В сводке и таблицах учитываются первые сообщения и оплаты за период.</p>`}</section>
 ${clean ? '' : `<section class="st-card"><h2>Поддержка</h2>${
@@ -167,7 +179,6 @@ ${clean ? '' : `<section class="st-card"><h2>Поддержка</h2>${
       : `<p class="muted small">${d.mrr ? 'Все абонплаты оплачены.' : 'Абонплату за поддержку можно указать во вкладке «Сделка» у заведения.'}</p>`
   }</section>`}
 </div>
-${clean ? '' : compareCard(d.compare)}
 ${table(d.byKind, 'По нишам', 'Ниша', !clean)}
 ${clean ? '' : channelCard(d.byCh)}
 ${table(d.byTone, clean ? 'По подходу первого сообщения' : 'Все первые сообщения, вместе с отправленными вручную', 'Подход', !clean)}`;
@@ -186,7 +197,12 @@ export function mountStats(el) {
   root = el;
   root.innerHTML = `<div class="head"><h1>Статистика</h1>${videoNote}${videoButton()}<div class="seg" role="group" aria-label="Период" data-period>${[['7', '7 дней'], ['30', '30 дней'], ['all', 'Всё время']].map(([v, n]) => `<button data-p="${v}" class="${period === v ? 'on' : ''}">${n}</button>`).join('')}</div></div><div class="stats-page">${videoPanel}<div class="st-body" data-stats></div></div>`;
   bindVideo(root, render);
+  bindGoal(root, () => !isCalc() && !isRec() && render());
   root.addEventListener('click', (e) => {
+    if (e.target.closest('[data-rotate]')) {
+      api('/api/outreach/settings', { method: 'PUT', body: { variant: ROTATE } }).then(refreshOutreach).then(() => { toast('Сравнение включено'); render(); }).catch((err) => toast(err.message, 'err'));
+      return;
+    }
     const p = e.target.closest('[data-p]');
     if (p) {
       period = p.dataset.p;
@@ -201,5 +217,7 @@ export function mountStats(el) {
   });
   render();
 }
-on('lead', () => root?.isConnected && !isCalc() && !isRec() && render());
-on('leads', () => root?.isConnected && !isCalc() && !isRec() && render());
+// пока человек вписывает цель, фоновое обновление экран не перерисовывает
+const quiet = () => root?.isConnected && !isCalc() && !isRec() && !document.activeElement?.matches('[data-goal]') && render();
+on('lead', quiet);
+on('leads', quiet);
