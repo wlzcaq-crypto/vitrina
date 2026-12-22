@@ -28,6 +28,7 @@ import { auditPlan, auditHtml, auditMessage } from './lib/audit.js';
 import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
 import { leadOps } from './lib/cloud/ops.js';
 import { composeDemo } from './lib/demo-compose.js';
+import { checkPhotos } from './lib/photo-check.js';
 import { createBulkDemo, demoParallel, cleanParallel } from './lib/bulk-demo.js';
 import { createSlots } from './lib/slots.js';
 import { buildPack, packName } from './lib/leadpack.js';
@@ -1133,6 +1134,12 @@ function exportXlsx(leads) {
 // ───────── готовое сообщение для быстрой отправки ─────────
 // Карточка одновременно открывает мессенджер (через /go) и копирует текст в буфер: оба запроса должны получить один текст,
 // поэтому держим его 10 минут и не генерируем ИИ дважды.
+// Текст к демо говорит, есть ли у заведения фото: сначала смотрим, открываются ли они (раз в 12 часов).
+async function withPhotoCheck(lead) {
+  if (!lead.demo?.slug) return lead;
+  const patch = await checkPhotos(lead).catch(() => null);
+  return (patch && store.getLead(lead.id) && store.patchLead(lead.id, patch)) || lead;
+}
 const readyCache = new Map();
 function readyMessage(lead, requestedVariant = '') {
   const s = store.settings();
@@ -1145,8 +1152,8 @@ function readyMessage(lead, requestedVariant = '') {
   const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}|${s.shortMsg ? 's' : ''}`;
   const hit = readyCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
-  const d = msgInfo(lead);
   const p = (async () => {
+    const d = msgInfo(await withPhotoCheck(lead));
     if (variant === 'followup') return { text: followupMessage(d, s, link), variant, link, ai: false };
     const out = await withTimeout(writeMessage(d, s, variant, link), 25000).catch(() => ({ text: templateMessage(d, s, variant, link), ai: false }));
     return { text: out.text, variant, link, ai: !!out.ai };
@@ -2175,7 +2182,7 @@ async function api(req, res, url) {
     }
 
     if (sub === 'queue-draft-preview' && m === 'GET') {
-      const s=store.settings(), d=msgInfo(lead), link=lead.demo?.publishedUrl || '';
+      const s=store.settings(), d=msgInfo(await withPhotoCheck(lead)), link=lead.demo?.publishedUrl || '';
       const q=url.searchParams.get('variant') || '';
       const due=followupDue(lead,s) && (lead.touches || []).length;
       const v=due ? 'followup' : q ? normVariant(q) : lead.lastVariant && lead.lastVariant!=='followup' ? normVariant(lead.lastVariant) : 'demo';
@@ -2220,7 +2227,7 @@ async function api(req, res, url) {
 
     if (sub === 'message' && m === 'POST') {
       const b = await readBody(req);
-      const d = msgInfo(lead);
+      const d = msgInfo(await withPhotoCheck(lead));
       const link = lead.demo?.publishedUrl || '';
       if (b.variant === 'followup') return json(res, 200, { text: followupMessage(d, store.settings(), link), ai: false, due: followupDue(lead, store.settings()) });
       if (b.variant && b.variant !== lead.lastVariant) store.patchLead(id, { lastVariant: String(b.variant).slice(0, 20) });

@@ -264,7 +264,7 @@ button.phone-copy:focus-visible { outline: 2px solid currentColor; outline-offse
 .outreach-bar .grow{min-width:0}
 .outreach-bar .small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* плашка авторассылки не закрывает панель выделения внизу */
-body:has(.selbar) .outreach-bar { bottom: 112px; }
+body:is([data-route=search],[data-route=crm]) .outreach-bar { bottom: 112px; }
 /* ───────── ответ клиенту: переписка и черновик (public/js/reply.js) ───────── */
 .rp-talk { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; line-height: 18px; }
 .rp-talk li { justify-self: start; max-width: 85%; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--good) 12%, transparent); }
