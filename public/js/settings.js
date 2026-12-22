@@ -190,7 +190,7 @@ const publishCard = (s) => `<section class="set-card"><h2>Публикация �
 ${keyField('vercelToken', 'Токен Vercel', s.has.vercelToken, s.masked.vercelToken, 'Вставьте токен')}
 <label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish === true ? 'checked' : ''}><span class="sw"></span>Публиковать демо при нажатии «Сохранить»: ссылка сама попадёт в сообщение</label>
 <label class="tog"><input type="checkbox" id="showRibbon" ${s.showRibbon ? 'checked' : ''}><span class="sw"></span>Плашка «Демо-версия» на новых демо</label>
-<label class="tog"><input type="checkbox" id="wantButton" ${s.wantButton !== false ? 'checked' : ''}><span class="sw"></span>Кнопки «Хочу такой сайт» и «Что ещё можно добавить» на опубликованных демо: цена, срок и заявка вам в бот. Нужен сборщик заявок</label></section>`;
+<label class="tog"><input type="checkbox" id="wantButton" ${s.wantButton !== false ? 'checked' : ''}><span class="sw"></span>Кнопки «Хочу такой сайт», «Редактировать» и «Что ещё можно добавить» на опубликованных демо: заявка и правки клиента приходят вам в бот. Нужен сборщик заявок</label></section>`;
 
 const followupCard = (s) => `<section class="set-card"><h2>Повторные касания</h2>
 <p class="hint">Когда вы отмечаете сообщение отправленным, программа ждёт ответа. Если ответа нет, заведение появится в «Напомнить» с готовым текстом. Третье касание идёт через удвоенный срок.</p>

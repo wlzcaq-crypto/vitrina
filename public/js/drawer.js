@@ -13,6 +13,7 @@ import { mobileBlock } from './sitecheck.js';
 import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDeal } from './order.js';
 import { msgrBlock, srcTag, autoSendButton, drawerAction } from './outreach.js';
 import { replyBlock, replyAction } from './reply.js';
+import { sendBlock, sendAction } from './send-file.js';
 
 let objSel = ''; // выбранное возражение во вкладке «Сообщение»
 
@@ -284,6 +285,7 @@ ${l.demo?.slug ? '' : `<div class="sect"><div class="sect-h"><h3>PDF-аудит<
 ${c.website ? `<div class="sect"><div class="sect-h"><h3>Сайт</h3><span class="grow"></span><button class="btn sm" data-act="analyze" ${busy2 ? 'disabled' : ''}>${icon('refresh', 14)}${s ? 'Проверить заново' : 'Проверить сайт'}</button></div>
 <div class="box">
 <a href="${esc(channelHref('website', c))}" target="_blank" rel="noopener" class="row link">${esc(hostOf(c.website))}${icon('ext', 14)}</a>
+${l.webSearch?.site && hostOf(l.webSearch.site) === hostOf(c.website) ? `<p class="muted small">На картах сайт не указан. Нашёлся в Яндексе, ${l.webSearch.by === 'phone' ? 'на нём телефон' : 'на нём название и адрес'} этого заведения.</p>` : ''}
 ${s ? `<div class="score"><div class="big ${s.status === 'ok' ? 'good' : s.status === 'unknown' ? '' : 'bad'}">${s.status === 'unknown' ? '?' : s.score}</div><div class="muted small">${s.status === 'dead' ? 'Сайт недоступен' : s.status === 'unknown' ? 'Проверить не удалось' : s.status === 'bad' ? 'Плохой сайт: чем больше число, тем хуже' : 'Сайт в порядке'}${s.timeMs ? ` · ответ ${(s.timeMs / 1000).toFixed(1)} с` : ''}</div></div>${issuesList(s.issues)}` : ''}</div></div>` : ''}
 ${c.website ? mobileBlock(l) : ''}
 ${c.website ? vulnsBlock(l) : ''}
@@ -370,6 +372,7 @@ function promoBlock(l) {
 <div class="ps-t"><b>Личное видео для клиента</b><p class="muted small" id="promo-prog" role="status">${rec ? 'Готовлю съёмку…' : src ? `Готово: ${Math.round(info.seconds || 0)} с${mbOf(info) ? ', ' + mbOf(info) : ''}. Посмотрите целиком перед отправкой.` : 'Полминуты про это заведение: что видно на картах, что не так сейчас, новый сайт и как на нём оставляют заявку. Проблему показываю, только если она нашлась.'}</p>
 <div class="promo-o">${check('problem', 'Показать проблему, если она есть')}${check('price', 'Назвать цену в конце')}</div>
 <div class="row"><button class="btn sm" data-act="promo" ${busy3 ? 'disabled' : ''}>${icon(rec ? 'refresh' : 'play', 14)}${rec ? 'Записываю…' : src ? 'Записать заново' : 'Записать видео'}</button>${!rec && src ? `<a class="btn sm" href="${esc(src)}" download="${esc(fileName(l, 'видео'))}">${icon('download', 14)}Скачать</a><button class="btn sm" data-act="promo-text">${icon('copy', 14)}Текст к видео</button><button class="btn sm ghost" data-act="reveal-promo" title="Открыть папку с файлом, чтобы перетащить его в чат">${icon('file', 14)}В папке</button>` : ''}</div>
+${!rec && src ? sendBlock(l, ['promo']) : ''}
 ${!rec && src && info.lines?.length ? `<details class="promo-l small"><summary>Что в ролике</summary><dl>${info.lines.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></details>` : ''}</div></div>`;
 }
 document.addEventListener('change', (e) => { const k = e.target?.dataset?.promo; if (k) promoOpts[k] = e.target.checked; });
@@ -383,7 +386,7 @@ function auditBlock(l) {
     : 'Подробно и текстом: что видно на картах, что не так с сайтом и как исправить, зачем нужен сайт и какой вы собрали. Если сайт хороший, так и будет написано.';
   return `<div class="phone-shot vid audit"><div class="ps-t"><b>PDF-аудит для клиента</b><p class="muted small" role="status">${text}</p>
 <div class="promo-o"><label class="chk small"><input type="checkbox" data-promo="auditPrice" ${promoOpts.auditPrice ? 'checked' : ''} ${busy3 ? 'disabled' : ''}>Назвать цену в конце</label></div>
-<div class="row"><button class="btn sm" data-act="audit" ${busy3 ? 'disabled' : ''}>${icon(rec ? 'refresh' : 'file', 14)}${rec ? 'Собираю…' : src ? 'Собрать заново' : 'Собрать PDF'}</button>${!rec && src ? `<a class="btn sm" href="${esc(src)}" target="_blank" rel="noopener">${icon('eye', 14)}Открыть</a><a class="btn sm" href="${esc(src)}" download="${esc(fileName(l, 'аудит', 'pdf'))}">${icon('download', 14)}Скачать</a>${info.message ? `<button class="btn sm" data-act="audit-text">${icon('copy', 14)}Текст к аудиту</button>` : ''}` : ''}</div></div></div>`;
+<div class="row"><button class="btn sm" data-act="audit" ${busy3 ? 'disabled' : ''}>${icon(rec ? 'refresh' : 'file', 14)}${rec ? 'Собираю…' : src ? 'Собрать заново' : 'Собрать PDF'}</button>${!rec && src ? `<a class="btn sm" href="${esc(src)}" target="_blank" rel="noopener">${icon('eye', 14)}Открыть</a><a class="btn sm" href="${esc(src)}" download="${esc(fileName(l, 'аудит', 'pdf'))}">${icon('download', 14)}Скачать</a>${info.message ? `<button class="btn sm" data-act="audit-text">${icon('copy', 14)}Текст к аудиту</button>` : ''}` : ''}</div>${!rec ? sendBlock(l, ['audit']) : ''}</div></div>`;
 }
 
 // Видео демо: прокрутка сайта на телефоне и на компьютере, 60 кадров в секунду, с остановками на каждом блоке
@@ -399,7 +402,7 @@ function videoBlock(l) {
   const thumb = (src, cls) => (rec ? `<div class="ps-img rec ${cls}"><i></i></div>` : src ? `<video class="ps-img ${cls}" src="${esc(src)}" muted loop autoplay playsinline></video>` : '');
   return `<div class="phone-shot vid"><div class="vids">${thumb(vp, 'v-phone')}${thumb(vd, 'v-desk')}</div>
 <div class="ps-t"><b>Видео сайта: телефон и компьютер</b><p class="muted small" id="vid-prog">${rec ? 'Записываю: сначала телефон, потом компьютер. Сайт листается не спеша и стоит на каждом блоке, пока доиграют анимации. Это несколько минут.' : any ? `Готово: ${done}. 60 fps. Скачайте и отправьте вместе со ссылкой.` : 'Сразу два видео: вертикальное с телефона и широкое с компьютера. Сайт листается не спеша, на каждом блоке пауза, чтобы были видны анимации и услуги.'}</p>
-<div class="row"><button class="btn sm" data-act="video" ${busy3 ? 'disabled' : ''}>${icon(rec ? 'refresh' : 'play', 14)}${rec ? 'Записываю…' : any ? 'Записать заново' : 'Записать видео'}</button>${!rec && vp ? `<a class="btn sm" href="${esc(vp)}" download="${esc(fileName(l, 'демо телефон'))}">${icon('download', 14)}Телефон</a>` : ''}${!rec && vd ? `<a class="btn sm" href="${esc(vd)}" download="${esc(fileName(l, 'демо компьютер'))}">${icon('download', 14)}Компьютер</a>` : ''}${!rec && any ? `<button class="btn sm ghost" data-act="reveal-video" title="Открыть папку с файлами, чтобы перетащить их в чат">${icon('file', 14)}В папке</button>` : ''}</div></div></div>`;
+<div class="row"><button class="btn sm" data-act="video" ${busy3 ? 'disabled' : ''}>${icon(rec ? 'refresh' : 'play', 14)}${rec ? 'Записываю…' : any ? 'Записать заново' : 'Записать видео'}</button>${!rec && vp ? `<a class="btn sm" href="${esc(vp)}" download="${esc(fileName(l, 'демо телефон'))}">${icon('download', 14)}Телефон</a>` : ''}${!rec && vd ? `<a class="btn sm" href="${esc(vd)}" download="${esc(fileName(l, 'демо компьютер'))}">${icon('download', 14)}Компьютер</a>` : ''}${!rec && any ? `<button class="btn sm ghost" data-act="reveal-video" title="Открыть папку с файлами, чтобы перетащить их в чат">${icon('file', 14)}В папке</button>` : ''}</div>${!rec ? sendBlock(l, ['phone', 'desktop']) : ''}</div></div>`;
 }
 
 // Открытия и заявки с опубликованного демо (сборщик в Vercel)
@@ -823,6 +826,7 @@ async function onClick(e) {
         tab = 'overview'; render();
         return;
       }
+      case 'send-promo': case 'send-phone': case 'send-desktop': case 'send-audit': return void (await sendAction(act, l));
       case 'rp-send': case 'rp-draft': case 'rp-done': case 'rp-copy': return void (await replyAction(act, l));
       case 'msgr-check': return void (await drawerAction(act, l));
       case 'auto-send-one': return void (await drawerAction(act, l, { text: curText() }));
