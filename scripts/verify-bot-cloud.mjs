@@ -1,6 +1,7 @@
 // Бот без компьютера: демо, ответ нейросети, счёт и договор, заказ, реквизиты, статистика. Сборщик настоящий и работает
 // из тех файлов, которые программа выложила бы в Vercel; Telegram, Redis, Vercel и нейросеть имитируются здесь же.
 // Настоящий PDF: HUB_MODULES=<папка node_modules с puppeteer-core и @sparticuz/chromium>.
+import { tgBody, tgResult, SCREEN } from './fake-tg.mjs';
 import assert from 'node:assert/strict';
 import { test, after } from 'node:test';
 import http from 'node:http'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import crypto from 'node:crypto';
@@ -36,7 +37,7 @@ const srv = http.createServer(async (req, res) => {
     files.push({ name: f.get('document').name, buf: Buffer.from(await f.get('document').arrayBuffer()) });
     return out({ ok: true, result: { message_id: 1 } });
   }
-  const v = JSON.parse(raw.toString() || '{}');
+  const v = await tgBody(raw, req.headers['content-type']);
   if (p === '/pipeline') { if (v[0]?.[0] === 'BLPOP' && !L('upd').length) await new Promise((r) => setTimeout(r, 300)); return out(run(v).map((result) => ({ result }))); }
   if (p === '/ai/chat/completions') {
     assert.equal(req.headers.authorization, 'Bearer ' + AI_KEY);
@@ -55,11 +56,11 @@ const srv = http.createServer(async (req, res) => {
     return out(host ? { id, readyState: 'READY', target: 'production', aliasAssigned: true, alias: [host], url: 'u-' + host, projectId: 'prj_1' } : {});
   }
   const m = p.split('/').pop(); calls.push({ m, v }); ALL.push(v);
-  if (m === 'sendMessage' || m === 'editMessageText') {
+  if (SCREEN.includes(m)) {
     if (v.text.length > 9000) return out({ ok: false, error_code: 400, description: 'too long' });
     for (const b of (v.reply_markup?.inline_keyboard || []).flat()) assert.ok(b.url || b.copy_text || (b.callback_data && Buffer.byteLength(b.callback_data) <= 64), JSON.stringify(b));
   }
-  out({ ok: true, result: m === 'getMe' ? { username: 'fixture_bot' } : { message_id: calls.length } });
+  out({ ok: true, result: m === 'getMe' ? { username: 'fixture_bot' } : tgResult(m, calls.length) });
 });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 base = 'http://127.0.0.1:' + srv.address().port;
@@ -103,7 +104,7 @@ let uid = 1;
 async function hook(u, id = uid++) {
   calls.length = 0;
   const r = await fetch(base + '/api/tg', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': sig }, body: JSON.stringify({ update_id: id, ...u }) }).then((x) => x.json());
-  return { r, s: calls.filter((c) => ['sendMessage', 'editMessageText'].includes(c.m)).at(-1)?.v, toast: calls.find((c) => c.m === 'answerCallbackQuery' && c.v.text)?.v.text };
+  return { r, s: calls.filter((c) => SCREEN.includes(c.m)).at(-1)?.v, toast: calls.find((c) => c.m === 'answerCallbackQuery' && c.v.text)?.v.text };
 }
 const cb = (data) => ({ callback_query: { id: 'q', data, from: { id: 42 }, message: { message_id: 7, chat } } });
 const tap = (data) => hook(cb(data)), say = (text) => hook({ message: { text, chat, from: { id: 42 } } });
@@ -126,7 +127,7 @@ test('«Проверить»: сборщик выложен вместе с эк
   await off();
 });
 test('Демо: список, вид, готовая ссылка, тексты нейросети; повтор обновления не делает второй раз', async () => {
-  let { s } = await say('/menu'); assert.ok(btn(s, /Сделать демо/)); assert.ok(btn(s, /Заказы/)); assert.ok(btn(s, /реквизиты/));
+  let { s } = await say('/menu'); assert.ok(btn(s, /Сделать демо/)); assert.ok(btn(s, /Заказы/)); s = (await tap('cfg')).s; assert.ok(btn(s, /Реквизиты/));
   s = (await tap('cd')).s; assert.ok(btn(s, /Кофейня/), s.text);
   s = (await tap(btn(s, /Кофейня/).callback_data)).s; assert.match(s.text, /Кофейня &lt;Пар&gt;/); assert.ok(s.reply_markup.inline_keyboard.flat().length >= 6);
   const look = s.reply_markup.inline_keyboard.flat().find((b) => /^cd:aaaa0001:1$/.test(b.callback_data));
@@ -135,7 +136,7 @@ test('Демо: список, вид, готовая ссылка, тексты 
   const host = s.text.match(/https:\/\/(\S+\.vercel\.app)/)[1], html = sites.get(host);
   assert.match(html, /Кофе у парка/); assert.ok(html.includes(base + '/api/e') || html.includes('/api/e')); assert.ok(H('sites').size);
   const n = sites.size; assert.equal((await hook(cb(look.callback_data), id)).r.dup, true); assert.equal(sites.size, n);
-  s = (await tap('l:aaaa0001')).s; assert.ok(s.text.includes(host)); assert.match(s.text, /Статус: <b>Демо/); assert.ok(btn(s, /Сменить вид/));
+  s = (await tap('l:aaaa0001')).s; assert.ok(s.text.includes(host)); assert.match(s.text, /Статус: <b>Демо/); assert.ok(btn((await tap('ld:aaaa0001')).s, /Сменить вид/));
   s = (await tap('bm:aaaa0001')).s; assert.ok(s);
   // другой вид: тексты прежние, нейросеть не спрашиваем
   const q = asked.length; s = (await tap('cd:aaaa0001:2')).s; assert.match(s.text, /Демо готово/); assert.equal(asked.length, q); assert.match(sites.get(host), /Кофе у парка/); assert.notEqual(sites.get(host), html);

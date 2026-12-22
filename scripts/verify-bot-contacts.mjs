@@ -18,7 +18,7 @@ const { contactBlock } = await import('../lib/bot-contacts.js');
 const { snapshot, testUpdate } = await import('../lib/tgbot.js');
 const store = await import('../lib/store.js');
 const { hubFiles } = await import('../lib/hubsrc.js');
-store.updateSettings({ tgToken: 'fixture', tgOwner: '42', tgApi: 'https://fixture.invalid' });
+store.updateSettings({ tgToken: 'fixture', tgOwner: '42', tgKeys: 2, tgApi: 'https://fixture.invalid' });
 
 const chat = { id: 42, type: 'private' };
 const cb = (data) => ({ update_id: 1, callback_query: { id: 'q', data, from: { id: 42 }, message: { message_id: 7, chat } } });
