@@ -6,6 +6,7 @@ import { state, savePrefs, on, patch, upsert, bulkDelete, bulkStatus, hasMesseng
 import { leadCard, leadRow, miniCard, leadSig } from './cards.js';
 import { confirmModal, pickModal } from './modals.js';
 import { openBulkDemo } from './bulkdemo.js';
+import { phoneHas } from './phone-find.js';
 
 const BOOKING_CHIPS = [['online','Без любой онлайн-записи'],['yclients','Без YCLIENTS'],['dikidi','Без DIKIDI'],['maps','Без записи в Картах']];
 const BOOKING_KEYS = BOOKING_CHIPS.map(([k]) => k);
@@ -65,7 +66,7 @@ export function createLeadsView(opts) {
         (!f.kind || l.kind === f.kind) &&
         (!f.status || mode() === 'board' || l.status === f.status) &&
         (!f.minRating || (l.rating || 0) >= f.minRating) &&
-        (!q || `${l.name} ${l.address || ''} ${l.city || ''} ${(l.rubrics || []).join(' ')} ${l.notes || ''}`.toLowerCase().includes(q)),
+        (!q || `${l.name} ${l.address || ''} ${l.city || ''} ${(l.rubrics || []).join(' ')} ${l.notes || ''}`.toLowerCase().includes(q) || phoneHas(q, l.contacts?.phones || [])),
     );
   }
 
@@ -97,7 +98,7 @@ export function createLeadsView(opts) {
     $('[data-fbar]', root).innerHTML = `
 <div class="fb-row">
 ${opts.tools ? opts.tools() : ''}
-<label class="srch">${icon('search', 14)}<input class="inp" data-f="q" placeholder="Название, адрес, заметки" value="${esc(f.q)}" aria-label="Поиск по базе"><span class="kbd" title="Нажмите «/», чтобы перейти к поиску">/</span></label>
+<label class="srch">${icon('search', 14)}<input class="inp" data-f="q" placeholder="Название, телефон, адрес" value="${esc(f.q)}" aria-label="Поиск по базе"><span class="kbd" title="Нажмите «/», чтобы перейти к поиску">/</span></label>
 <div class="chips" data-pres>${PRES.map(([k, name]) => `<button class="chip ${f.pres === k ? 'on' : ''}" data-act="f-pres" data-v="${k}">${name}<span class="cnt" data-cnt="${k}"></span></button>`).join('')}
 <button class="chip ${f.msg ? 'on' : ''}" data-act="f-msg" title="Есть Telegram, WhatsApp, MAX или VK">Есть мессенджер<span class="cnt" data-cnt="msg"></span></button>
 ${opts.name === 'crm' ? `<button class="chip due ${f.due ? 'on' : ''}" data-act="f-due" title="Не ответили на сообщение: пора написать ещё раз">${icon('bell', 12)}Пора напомнить<span class="cnt" data-cnt="due"></span></button>` : ''}</div>
