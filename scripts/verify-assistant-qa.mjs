@@ -46,14 +46,14 @@ test('closed assistant is unreachable by keyboard and Escape works from panel co
 test('settings refresh finishing on another screen does not remount Settings',async()=>{
   const gate=deferred(), state={leads:new Map()}, old={isConnected:true,cloneNode(){return {}},replaceWith(){}};
   let remounts=0;
-  const c=vm.createContext({mountPricelistCard(){},mountOutreachCard(){},mountBotCard(){},mountPayCard(){},mountVoiceCard(){},state,api:()=>gate.promise,emit(){},$:()=>({scrollTop:0}),old,spy(){remounts++}});
+  const c=vm.createContext({mountPricelistCard(){},mountOutreachCard(){},mountBotCard(){},mountPayCard(){},mountVoiceCard(){},mountExpireCard(){},state,api:()=>gate.promise,emit(){},$:()=>({scrollTop:0}),old,spy(){remounts++}});
   vm.runInContext(settings+'\nroot=old;mountSettings=spy;',c);const pending=vm.runInContext('refresh()',c);old.isConnected=false;
   gate.resolve({leads:[],settings:{browser:'auto'}});await pending;assert.equal(remounts,0);assert.equal(state.settings.browser,'auto');
 });
 test('old provider list cannot overwrite a newly selected provider',async()=>{
   const gate=deferred(), root0={},out={isConnected:true},model={value:''},pick={hidden:true},search={value:'',focus(){}};
   const els={'#ai-res':out,'#aiProvider':{value:'openai'},'#aiModel':model,'#aiModelSearch':search,'#aiModelPick':pick,'#aiModelListBox':{}};
-  const c=vm.createContext({mountPricelistCard(){},mountOutreachCard(){},mountBotCard(){},mountPayCard(){},mountVoiceCard(){},state:{settings:{ai:{providers:[]}}},api:()=>gate.promise,$:id=>els[id],root0,render(){},btn:{isConnected:true}});
+  const c=vm.createContext({mountPricelistCard(){},mountOutreachCard(){},mountBotCard(){},mountPayCard(){},mountVoiceCard(){},mountExpireCard(){},state:{settings:{ai:{providers:[]}}},api:()=>gate.promise,$:id=>els[id],root0,render(){},btn:{isConnected:true}});
   vm.runInContext(settings+'\nroot=root0; renderModels=render;',c);const pending=vm.runInContext("aiAction('ai-models',btn)",c);
   out.isConnected=false;els['#ai-res']={isConnected:true};els['#aiProvider'].value='gemini';gate.resolve({ok:true,models:['old-provider-only']});
   await pending;assert.equal(pick.hidden,true);assert.equal(vm.runInContext('aiModels.length',c),0);

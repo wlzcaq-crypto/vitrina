@@ -90,7 +90,7 @@ test('no explicit public demo flag keeps legacy publishers for shared callers',a
   await g.ops.saveDemo(g.local,{},{publish:true});
   assert.equal(g.calls.legacy,1);assert.equal(g.calls.verified,0);
 });
-test('only explicit demo controls opt in, not Telegram nor outreach',()=>{
+test('only explicit demo controls opt in, including bot buttons, not outreach',()=>{
   const guard = "url.searchParams.get('verifyPublic') === '1'";
   assert.ok(source.includes("publish: s.autoPublish === true && b.publish === true, publisher: " + guard));
   assert.ok(source.includes("const publisher = " + guard + " ? publishPublicDemo : publishToVercel"));
@@ -99,7 +99,9 @@ test('only explicit demo controls opt in, not Telegram nor outreach',()=>{
   assert.ok(read('public/js/bulkdemo.js').includes('/api/demo/bulk?verifyPublic=1'));
   assert.ok(read('public/js/builder.js').includes('/demo/publish?verifyPublic=1'));
   assert.ok(read('public/js/builder.js').includes("publish && !silent ? '?verifyPublic=1'"));
-  for (const name of ['lib/tgbot.js','lib/outreach.js','lib/messengers.js','lib/publish.js']) assert.ok(!read(name).includes('verifyPublic'));
+  // в боте проверенную ссылку просят только кнопки «Вернуть демо» и «Сделать демо»
+  assert.equal(read('lib/tgbot.js').split('verifyPublic').length - 1, 3);
+  for (const name of ['lib/outreach.js','lib/messengers.js','lib/publish.js']) assert.ok(!read(name).includes('verifyPublic'));
   assert.match(between('async function makeDemoFor(', '// Ответ заведения'),/await saveDemo\(lead, r.config, \{ publish: !!s.vercelToken \}\)/);
 });
 
