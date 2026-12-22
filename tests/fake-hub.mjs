@@ -7,7 +7,7 @@ const req = createRequire(import.meta.url);
 export const SECRET = 'fixture-secret';
 
 export function fakeHub() {
-  const db = new Map(), sent = [], gh = { releases: null, asked: 0 };
+  const db = new Map(), sent = [], gh = { releases: null, asked: 0, token: '', link: 'https://release-assets.githubusercontent.com/file?sig=1' };
   const H = (k) => (db.has(k) || db.set(k, new Map()), db.get(k));
   const run = ([c, k, ...a]) => {
     if (c === 'GET') return db.get(k) ?? null;
@@ -26,9 +26,16 @@ export function fakeHub() {
     if (c === 'LLEN') return 0;
     throw Error('нет в имитации: ' + c);
   };
+  const env = { HUB_SECRET: SECRET, TG_API: 'http://tg', KV_REST_API_URL: 'http://redis', KV_REST_API_TOKEN: 'x' };
   const files = Object.fromEntries(hubFiles().map((f) => [f.file, f.data])), cache = {};
   const fetch = async (url, o) => {
-    if (url.startsWith('https://api.github.com/')) { gh.asked++; return { ok: !!gh.releases, json: async () => gh.releases }; }
+    if (url.startsWith('https://api.github.com/')) {
+      gh.asked++;
+      if (gh.token && o.headers.authorization !== 'Bearer ' + gh.token) return { ok: false, status: 404, headers: new Headers() };
+      if (url.endsWith('/releases/latest')) return { ok: !!gh.releases, status: gh.releases ? 200 : 404, json: async () => gh.releases[0] };
+      if (/\/assets\/\d+$/.test(url)) return { status: 302, headers: new Headers({ location: gh.link }) };
+    }
+    if (url.startsWith('https://api.github.com/')) { return { ok: !!gh.releases, json: async () => gh.releases }; }
     const b = JSON.parse(o.body);
     if (url.startsWith('http://redis')) return { ok: true, json: async () => b.map((c) => ({ result: run(c) })) };
     sent.push({ m: url.split('/').pop(), ...b });
@@ -37,13 +44,13 @@ export function fakeHub() {
   const load = (file) => {
     if (cache[file]) return cache[file].exports;
     const module = (cache[file] = { exports: {} });
-    vm.runInNewContext(files[file], { module, require: (n) => (n.startsWith('.') ? load(n.startsWith('../lib') ? n.slice(3) : 'api/' + n.slice(2)) : req(n)), process: { env: { HUB_SECRET: SECRET, TG_API: 'http://tg', KV_REST_API_URL: 'http://redis', KV_REST_API_TOKEN: 'x' } }, Buffer, console, fetch, URL, AbortSignal });
+    vm.runInNewContext(files[file], { module, require: (n) => (n.startsWith('.') ? load(n.startsWith('../lib') ? n.slice(3) : file.split('/')[0] + '/' + n.slice(2)) : req(n)), process: { env }, Buffer, console, fetch, URL, AbortSignal });
     return module.exports;
   };
-  const call = async (name, body, { ip = '1.1.1.1', key, headers = {}, method = 'POST' } = {}) => {
-    const res = { setHeader() {}, end(s) { this.data = JSON.parse(s); } };
-    await load(`api/${name}.js`)({ method, url: '/api/' + name, body, headers: { 'x-real-ip': ip, ...(key ? { 'x-hub-key': key } : {}), ...headers } }, res);
-    return { code: res.statusCode, ...res.data };
+  const call = async (name, body, { ip = '1.1.1.1', key, headers = {}, method = 'POST', query = '' } = {}) => {
+    const res = { setHeader(k, v) { (this.h ||= {})[k] = v; }, end(s) { this.data = !s ? {} : s[0] === '<' ? { html: s } : JSON.parse(s); } };
+    await load(`api/${name}.js`)({ method, url: '/api/' + name + query, body, headers: { 'x-real-ip': ip, ...(key ? { 'x-hub-key': key } : {}), ...headers } }, res);
+    return { code: res.statusCode, ...(res.h?.location ? { location: res.h.location } : {}), ...res.data };
   };
-  return { db, H, sent, gh, call };
+  return { db, H, sent, gh, call, setEnv: (x) => Object.assign(env, x) };
 }
