@@ -1,5 +1,6 @@
 // Поиск из бота от кнопки до итога: настоящая программа, Telegram, карты и поиск сайтов в Яндексе подменены (интернет не нужен).
 // Запуск: node --test scripts/verify-bot-search.mjs
+import { tgBody, tgResult, SCREEN } from './fake-tg.mjs';
 import assert from 'node:assert/strict';
 import { test, after } from 'node:test';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import http from 'node:http';
@@ -26,12 +27,12 @@ registerHooks({ load(url, ctx, next) { if (url.endsWith('/lib/findsite.js')) ret
 const DB = path.join(dir, 'db.json');
 const sent = [], queue = []; let uid = 1, mid = 100;
 const tg = http.createServer((req, res) => {
-  let b = ''; req.on('data', (d) => (b += d)); req.on('end', async () => {
-    const m = req.url.split('/').pop().split('?')[0]; let j = {}; try { j = JSON.parse(b || '{}'); } catch {}
+  const b = []; req.on('data', (d) => b.push(d)); req.on('end', async () => {
+    const m = req.url.split('/').pop().split('?')[0]; const j = await tgBody(Buffer.concat(b), req.headers['content-type']).catch(() => ({}));
     let result = true;
     if (m === 'getMe') result = { id: 1, username: 'test_bot' };
     else if (m === 'getUpdates') { for (let i = 0; i < 20 && !queue.length; i++) await new Promise((r) => setTimeout(r, 50)); result = queue.splice(0); }
-    else if (/^(sendMessage|editMessageText)$/.test(m)) { result = { message_id: j.message_id || ++mid }; sent.push({ m, ...j, id: result.message_id }); }
+    else if (SCREEN.includes(m)) { result = tgResult(m, Number(j.message_id) || ++mid); sent.push({ m, ...j, id: result.message_id }); }
     res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ ok: true, result }));
   });
 }).listen(0); await new Promise((r) => tg.once('listening', r));

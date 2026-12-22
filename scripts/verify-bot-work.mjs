@@ -1,5 +1,6 @@
 // Бот без компьютера целиком: настоящий сборщик и настоящая программа, а Telegram и Redis имитируются
 // на этом же компьютере. Компьютер «выключен» → работаем в боте → «включён» → правки должны оказаться в базе.
+import { tgBody, tgResult, SCREEN } from './fake-tg.mjs';
 import assert from 'node:assert/strict';
 import { test, after } from 'node:test';
 import http from 'node:http'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import vm from 'node:vm'; import crypto from 'node:crypto';
@@ -36,15 +37,15 @@ const errors = [];
 const srv = http.createServer(async (req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   if (p.startsWith('/api/')) return load(p.slice(1) + '.js')(req, res);
-  let s = ''; for await (const c of req) s += c;
-  const v = JSON.parse(s || '{}'), out = (j) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(j)); };
+  const a = []; for await (const c of req) a.push(c);
+  const v = await tgBody(Buffer.concat(a), req.headers['content-type']), out = (j) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(j)); };
   if (p === '/pipeline') { if (v[0]?.[0] === 'BLPOP' && !L('upd').length) await new Promise((r) => setTimeout(r, 300)); return out(run(v).map((result) => ({ result }))); }
   const m = p.split('/').pop(); calls.push({ m, v });
-  if (m === 'sendMessage' || m === 'editMessageText') {
+  if (SCREEN.includes(m)) {
     if (v.text.length > 9000) return out({ ok: false, error_code: 400, description: 'too long' });
     for (const b of (v.reply_markup?.inline_keyboard || []).flat()) assert.ok(b.url || b.copy_text || Buffer.byteLength(b.callback_data) <= 64, JSON.stringify(b));
   }
-  out({ ok: true, result: m === 'getMe' ? { username: 'fixture_bot' } : { message_id: calls.length } });
+  out({ ok: true, result: m === 'getMe' ? { username: 'fixture_bot' } : tgResult(m, calls.length) });
 });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 base = 'http://127.0.0.1:' + srv.address().port;
@@ -82,7 +83,7 @@ async function hook(u) {
   calls.length = 0;
   await fetch(base + '/api/tg', { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': sig }, body: JSON.stringify({ update_id: uid++, ...u }) });
   assert.deepEqual(errors, []);
-  return { s: calls.filter((c) => ['sendMessage', 'editMessageText'].includes(c.m)).at(-1)?.v, toast: calls.find((c) => c.m === 'answerCallbackQuery')?.v.text };
+  return { s: calls.filter((c) => SCREEN.includes(c.m)).at(-1)?.v, toast: calls.find((c) => c.m === 'answerCallbackQuery')?.v.text };
 }
 const tap = (data) => hook({ callback_query: { id: 'q', data, from: { id: 42 }, message: { message_id: 7, chat } } });
 const say = (text) => hook({ message: { text, chat, from: { id: 42 } } });
@@ -90,9 +91,10 @@ const btn = (s, re) => (s.reply_markup?.inline_keyboard || []).flat().find((b) =
 
 test('Компьютер выключился: в боте есть всё меню', async () => {
   await on(); await off();
-  const { s } = await say('/menu');
+  assert.ok(btn((await say('/menu')).s, /Сообщения/)); assert.ok(btn((await tap('mb')).s, /Добавить/));
+  const { s } = await tap('mw');
   assert.ok(btn(s, /Писать по очереди · 4$/)); // напомнить + три новых; без контактов не предлагаем
-  assert.ok(btn(s, /Кому писать первым · 2$/)); assert.ok(btn(s, /Сообщения/)); assert.ok(btn(s, /Добавить/));
+  assert.ok(btn(s, /Кому написать первым · 2$/));
 });
 test('Очередь: напоминания первыми, текст в ссылке, дальше, отмена, пропуск, отказ', async () => {
   let { s } = await tap('wq:all'); assert.match(s.text, /Пора напомнить/); assert.match(s.text, /Напоминание/);
@@ -135,7 +137,7 @@ test('Утренний список: кто открывал и кому нап�
 });
 test('Карточка: напоминание, закреп, сумма, удаление, добавление, задания', async () => {
   let r = await tap('rs:aaaa0006:7'); assert.match(r.toast, /Напомню/); assert.match(r.s.text, /Напомнить/);
-  r = await tap('pn:aaaa0006'); assert.ok(btn(r.s, /Открепить/));
+  await tap('pn:aaaa0006'); r = await tap('lm:aaaa0006'); assert.ok(btn(r.s, /Открепить/));
   await tap('sm:aaaa0005'); r = await say('много'); assert.match(r.s.text, /Нужно число/); r = await say('15 000 ₽'); assert.match(r.s.text, /15.000 ₽/);
   await tap('dl:aaaa0008'); r = await tap('DL:aaaa0008'); assert.equal(r.toast, 'Удалено');
   await tap('ad'); r = await say('Кофейня Пятница, 8 999 555-44-33, @pyatnica_cafe, Москва, набрать в среду');
@@ -144,7 +146,7 @@ test('Карточка: напоминание, закреп, сумма, уда
   await tap('tc:' + id); await tap('nt:' + id); r = await say('Перезвонить'); assert.match(r.s.text, /Перезвонить/);
   await tap('ad'); assert.match((await say('Другое имя, +79995554433')).s.text, /уже есть в базе/);
   await tap('mc:' + id); await tap('mc:' + id); assert.equal(L('later').length, 1);
-  r = await tap('ql'); assert.match(r.s.text, /проверку сайта.*Пятница/); await tap('qx'); assert.equal(L('later').length, 0);
+  r = await tap('ql'); assert.match(r.s.text, /Проверку сайта.*Пятница/); await tap('qx'); assert.equal(L('later').length, 0);
 });
 test('Компьютер включился: все правки в базе программы, временем телефона', async () => {
   const touchAt = JSON.parse(H('lc').get('aaaa0001')).lt;

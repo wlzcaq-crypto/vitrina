@@ -115,13 +115,13 @@ test('бот без компьютера: кнопка и список толь�
   const headers = { 'x-telegram-bot-api-secret-token': crypto.createHash('sha256').update(SECRET + ':tg').digest('hex') };
   const press = (h, data) => h.call('tg', { update_id: 1, callback_query: { id: 'q', from: { id: 42 }, data, message: { message_id: 3, chat: { id: 42, type: 'private' } } } }, { headers });
   const h = await rig();
-  await press(h, 'm');
+  await press(h, 'cfg');
   assert.ok(JSON.stringify(h.sent).includes('us:0'));
   h.sent.length = 0;
   await press(h, 'us:0');
   assert.match(h.sent[0].text, /Пользователи Витрины/);
   const other = fakeHub();
   other.H('cfg').set('tgToken', 'fake').set('tgChat', '42');
-  await press(other, 'm');
+  await press(other, 'cfg');
   assert.ok(other.sent.length && !JSON.stringify(other.sent).includes('us:0'));
 });
