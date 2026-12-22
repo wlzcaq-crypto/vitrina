@@ -6,6 +6,7 @@
 //  • плашка внизу экрана, пока идёт автоотправка.
 import { $, esc, icon, api, toast, toastAction, plural } from './util.js';
 import { state, upsert } from './state.js';
+import { rareBlock } from './rare.js';
 import { variantsFor, VARIANT_LABEL, ROTATE } from './pitch.js';
 import { ENOUGH } from './reply-stats.js';
 function draftOptions(selected='') {
@@ -17,6 +18,7 @@ const FIELD = { wa: 'whatsapp', tg: 'telegram', max: 'max', vk: 'vk' };
 const KEY_OF = { whatsapp: 'wa', telegram: 'tg', max: 'max', vk: 'vk' };
 const SRC = { maps: 'указан в картах', site: 'с сайта', manual: 'вписан вручную', phone: 'найден по номеру' };
 
+let heldSeen = 0; // итог рассылки с неотправленными человек уже закрыл
 let stopping = false; // нажали «Остановить», ждём ответа
 const mins = (a, b) => (+a === +b ? `${a} мин` : `${a}–${b} мин`);
 export let ost = null; // последнее состояние с сервера
@@ -111,6 +113,24 @@ export function msgrBlock(l) {
 <p class="muted small">${when ? `Проверено ${when}. ` : ''}${anyLogged ? 'Новые карточки с телефоном проверяются сами, по одной, с паузами.' : 'Чтобы программа искала мессенджеры по номеру, войдите в них один раз: Настройки → «Мессенджеры и автоотправка».'}</p></div>`;
 }
 
+/** Почему программа не отправила сообщение этому заведению (lib/send-check.js) */
+export function sendCheckNote(l) {
+  const c = l.sendCheck;
+  if (!c?.why || (l.touches?.at(-1)?.at || 0) > c.at) return ''; // после этого уже написали
+  const when = new Date(c.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return `<p class="warn small send-check"><b>Программа не отправила сообщение (${when}).</b> ${esc(c.why)}.</p>`;
+}
+async function showHeld() {
+  const { show, close } = await import('./modals.js');
+  const list = ost?.send?.held || [];
+  show(`<h2>Не отправил: ${list.length}</h2><p class="sec m-text">Проверка перед отправкой не прошла, этим заведениям ничего не ушло. Поправьте карточку и запустите рассылку для них снова.</p>
+<div class="m-body">${list.map((x) => `<div class="m-text"><button class="btn sm ghost" data-held="${esc(x.id)}">${esc(x.name || 'Без названия')}</button><p class="small muted">${esc(x.why)}</p></div>`).join('')}</div>
+<div class="row m-actions"><button class="btn" data-close>Закрыть</button></div>`, (r) => r.querySelectorAll('[data-held]').forEach((b) => b.addEventListener('click', async () => {
+    close();
+    (await import('./drawer.js')).openDrawer(b.dataset.held, 'msg');
+  })));
+}
+
 /** Кнопка «Отправить автоматически» для вкладки «Сообщение» */
 export function autoSendButton(l) {
   const logged = ost?.settings?.logged || {};
@@ -143,9 +163,16 @@ export async function drawerAction(act, l, { text } = {}) {
     const { confirmModal } = await import('./modals.js');
     const ok = await confirmModal({ title: `Отправить «${l.name}» автоматически?`, text: 'Программа откроет мессенджер в своём браузере и отправит текст из поля выше, как есть. Касание отметится само.', ok: 'Отправить', danger: false });
     if (!ok) return true;
-    toast('Отправляю…');
+    toast('Проверяю и отправляю…');
+    const send = (skipCheck) => api('/api/outreach/send/one', { body: { id: l.id, text: text || '', skipCheck } });
     try {
-      const r = await api('/api/outreach/send/one', { body: { id: l.id, text: text || '' } });
+      const r = await send(false).catch(async (e) => {
+        if (!e.data?.check) throw e;
+        if (e.data.lead) upsert(e.data.lead);
+        const go = await confirmModal({ title: 'Сообщение не отправлено', text: `${e.message}. Лучше поправить текст или карточку.`, ok: 'Отправить всё равно', danger: true });
+        return go ? send(true) : null;
+      });
+      if (!r) return true;
       apply(r);
       toast(`Отправлено в ${NAMES[r.ch]}`);
     } catch (e) {
@@ -270,7 +297,7 @@ function paintBar() {
   let bar = $('#outreach-bar');
   const s = ost?.send;
   const ch = ost?.check;
-  const show = s && (s.running || s.pausedReason || s.manuallyPaused || s.journalError);
+  const show = s && (s.running || (s.held?.length && heldSeen !== s.endedAt) || s.pausedReason || s.manuallyPaused || s.journalError);
   if (!show) {
     bar?.remove();
     return;
@@ -298,7 +325,9 @@ function paintBar() {
           if (ost.send.stopping) setTimeout(refreshOutreach, 1000);
           paintBar();
         }
+        if (b.dataset.oa === 'held') await showHeld();
         if (b.dataset.oa === 'show') await api('/api/outreach/show', { body: { on: true } });
+        if (b.dataset.oa === 'hide') heldSeen = ost.send.endedAt;
         if (b.dataset.oa === 'hide') apply(await api('/api/outreach/send/stop', { body: {} }));
       } catch (err) {
         toast(err.message, 'err');
@@ -309,8 +338,9 @@ function paintBar() {
   const step = s.step ? esc(s.step) + (left ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '') : '';
   const w = ost.watch || {};
   const extra = [s.demos ? `демо ${s.demos}` : '', w.found ? `ответили ${w.found}` : '', s.later ? `на завтра ${s.later}` : '', s.errors?.length ? `ошибок ${s.errors.length}` : ''].filter(Boolean).join(' · ');
-  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.stopping ? 'Последнее сообщение уже уходит, дождусь его и остановлюсь' : s.journalError ? esc(s.journalError) : s.manuallyPaused ? (s.inFlight ? 'Пауза после текущей карточки' : 'На паузе. Осталось: '+s.left)+(s.uncertain ? ' · Прерванную карточку проверьте вручную; повторно не поставлена.' : '') : s.pausedReason ? esc(s.pausedReason) : step || 'Работаю'}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
+  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.stopping ? 'Последнее сообщение уже уходит, дождусь его и остановлюсь' : s.journalError ? esc(s.journalError) : s.manuallyPaused ? (s.inFlight ? 'Пауза после текущей карточки' : 'На паузе. Осталось: '+s.left)+(s.uncertain ? ' · Прерванную карточку проверьте вручную; повторно не поставлена.' : '') : s.pausedReason ? esc(s.pausedReason) : step || (s.running ? 'Работаю' : 'Закончил')}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
 ${(s.running || s.manuallyPaused) && !s.stopping ? `<button class="btn sm" data-oa="${s.manuallyPaused ? 'resume' : 'pause'}">${s.manuallyPaused ? 'Возобновить' : 'Пауза'}</button>` : ''}
+${s.held?.length ? `<button class="btn sm ghost" data-oa="held" title="Кому и почему не отправил">${icon('info', 14)}Не отправил: ${s.held.length}</button>` : ''}
 <button class="btn sm ghost" data-oa="show" title="Показать окно браузера, в котором идёт отправка">${icon('monitor', 14)}Окно</button>
 <button class="btn sm danger" data-oa="${s.running || s.manuallyPaused ? 'stop' : 'hide'}" ${s.stopping || stopping ? 'disabled' : ''}>${s.stopping || stopping ? 'Останавливаю…' : s.journalError ? 'Сбросить паузу' : s.running || s.manuallyPaused ? 'Остановить' : 'Закрыть'}</button>`;
 }
@@ -362,20 +392,20 @@ ${lg.message && !lg.running ? `<p class="small ${lg.ok ? 'ok' : 'muted'}">${esc(
 <div class="field"><label>Новых сообщений в день в каждый мессенджер: кончился лимит, пишу в следующий</label><div class="row2">${['max', 'tg', 'wa', 'vk'].map((k) => `<div class="field"><label for="oa-pd-${k}" class="small">${NAMES[k]}${c.limited?.[k] ? ' · <span class="warn">сегодня лимит</span>' : ''} · ушло ${c.chLog?.[k] || 0}</label><input class="inp mono" id="oa-pd-${k}" type="number" min="0" max="50" value="${c.perDay?.[k] ?? 0}"></div>`).join('')}</div></div>
 ${Object.keys(c.limited || {}).length ? `<p class="hint">Сегодня мессенджер сам сказал про лимит: ${Object.keys(c.limited).map((k) => NAMES[k]).join(', ')}. Завтра отметка снимется. <button class="btn sm ghost" data-oc="reset-limits">Снять сейчас</button></p>` : ''}
 ${Object.entries(ost.guard || {}).map(([k, g]) => `<p class="hint"><span class="warn">${NAMES[k]}: ${esc(g.why)}.</span> ${g.level === 'pause' ? 'На паузе' : 'Пишу вдвое реже'} до ${new Date(g.until).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}, чтобы аккаунт не заблокировали. <button class="btn sm ghost" data-oc="reset-guard" data-k="${k}" title="Вернуть обычный темп. На ваш риск">Снять</button></p>`).join('')}
-<div class="field"><label for="oa-mode">Куда писать</label><select class="sel" id="oa-mode"><option value="one" ${c.mode !== 'all' ? 'selected' : ''}>В один: приоритетный, а если его нет или там кончился лимит, следующий (советую)</option><option value="all" ${c.mode === 'all' ? 'selected' : ''}>Во все мессенджеры, которые есть у заведения</option></select></div>
+<div class="row2"><div class="field"><label for="oa-from">Писать с, часов</label><input class="inp mono" id="oa-from" type="number" min="0" max="23" value="${c.from}"></div><div class="field"><label for="oa-to">до, часов</label><input class="inp mono" id="oa-to" type="number" min="1" max="24" value="${c.to}"></div></div>
+<label class="tog"><input type="checkbox" data-oc-set="watch" ${c.watch ? 'checked' : ''}><span class="sw"></span>Следить за ответами: открывать переписки с теми, кому писали, и отмечать «Ответили» или «Отказали» (с уведомлением)</label>
+<p class="hint">При каждом запуске программы проверяю всех, кто ещё не ответил. Дальше каждую переписку смотрю не чаще раза в ${c.watchEvery} мин, ${c.watchDays} ${plural(c.watchDays, 'день', 'дня', 'дней')} после последнего сообщения. ${ost.watch?.lastRun ? `Последняя проверка ${new Date(ost.watch.lastRun).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}, ждут ответа ${ost.watch.waiting}.` : ''} <button class="btn sm ghost" data-oc="watch-now" ${ost.watch?.running ? 'disabled' : ''}>${ost.watch?.running ? 'Проверяю…' : 'Проверить ответы сейчас'}</button></p>
+<p class="hint">Сегодня отправлено ${c.sentLog.n} из ${c.daily}, проверено номеров ${c.checkLog.n} из ${c.checkDaily}${ost?.check?.waiting ? `, ждут проверки: ${ost.check.waiting}` : ''}. Порядок: ${esc(order)}${c.mode === 'all' ? ', во все сразу' : ''}. Запуск: выделите заведения в списке и нажмите «Авторассылка». Что-то пошло не так: снимки экрана лежат в папке data\\msgr-debug.</p>
+${rareBlock('outreach', 'куда писать, паузы, перерывы, папки', `<div class="field"><label for="oa-mode">Куда писать</label><select class="sel" id="oa-mode"><option value="one" ${c.mode !== 'all' ? 'selected' : ''}>В один: приоритетный, а если его нет или там кончился лимит, следующий (советую)</option><option value="all" ${c.mode === 'all' ? 'selected' : ''}>Во все мессенджеры, которые есть у заведения</option></select></div>
 <p class="hint">Советую писать в один: одно и то же сообщение сразу в три мессенджера выглядит как рассылка, на него чаще жалуются, и номер быстрее блокируют. В режиме «во все» между мессенджерами пауза 20–60 секунд, а в дневной лимит заведение засчитывается один раз.</p>
 <div class="row2"><div class="field"><label for="oa-gmin">Пауза от, секунд</label><input class="inp mono" id="oa-gmin" type="number" min="10" step="5" value="${c.gapMin}"></div><div class="field"><label for="oa-gmax">до, секунд</label><input class="inp mono" id="oa-gmax" type="number" min="10" step="5" value="${c.gapMax}"></div></div>
 <p class="hint">Сейчас ${dur(c.gapMin)}–${dur(c.gapMax)}, не меньше 10 секунд. Чем короче пауза, тем быстрее мессенджер решит, что это спам: для MAX и WhatsApp советую от 60 секунд.</p>
 <div class="row2"><div class="field"><label for="oa-bevery">Перерыв после стольких сообщений</label><input class="inp mono" id="oa-bevery" type="number" min="0" max="100" value="${c.breakEvery}"></div><div class="field"><label for="oa-bmin">Перерыв от, минут</label><input class="inp mono" id="oa-bmin" type="number" min="0" max="240" value="${c.breakMin}"></div><div class="field"><label for="oa-bmax">до, минут</label><input class="inp mono" id="oa-bmax" type="number" min="0" max="240" value="${c.breakMax}"></div></div>
 <p class="hint">${c.breakEvery ? `Сейчас каждые ${c.breakEvery} сообщ. перерыв ${mins(c.breakMin, c.breakMax)}, он добавляется к обычной паузе.` : 'Сейчас без длинных перерывов, только обычная пауза.'} 0 сообщений выключает перерыв. С перерывами рассылка меньше похожа на спам.</p>
-<div class="row2"><div class="field"><label for="oa-from">Писать с, часов</label><input class="inp mono" id="oa-from" type="number" min="0" max="23" value="${c.from}"></div><div class="field"><label for="oa-to">до, часов</label><input class="inp mono" id="oa-to" type="number" min="1" max="24" value="${c.to}"></div></div>
 <label class="tog"><input type="checkbox" data-oc-set="show" ${c.show ? 'checked' : ''}><span class="sw"></span>Показывать окно браузера во время отправки</label>
-<label class="tog"><input type="checkbox" data-oc-set="watch" ${c.watch ? 'checked' : ''}><span class="sw"></span>Следить за ответами: открывать переписки с теми, кому писали, и отмечать «Ответили» или «Отказали» (с уведомлением)</label>
-<p class="hint">При каждом запуске программы проверяю всех, кто ещё не ответил. Дальше каждую переписку смотрю не чаще раза в ${c.watchEvery} мин, ${c.watchDays} ${plural(c.watchDays, 'день', 'дня', 'дней')} после последнего сообщения. ${ost.watch?.lastRun ? `Последняя проверка ${new Date(ost.watch.lastRun).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}, ждут ответа ${ost.watch.waiting}.` : ''} <button class="btn sm ghost" data-oc="watch-now" ${ost.watch?.running ? 'disabled' : ''}>${ost.watch?.running ? 'Проверяю…' : 'Проверить ответы сейчас'}</button></p>
 ${ost.canPromo ? `<label class="tog"><input type="checkbox" data-oc-set="promo" ${c.promo ? 'checked' : ''}><span class="sw"></span>Вслед за первым сообщением отправлять личный ролик заведения (сниму сам, 2–3 минуты на каждый). Переключается и в окне запуска</label>` : ''}
 <label class="tog"><input type="checkbox" data-oc-set="tgFolder" ${c.tgFolder ? 'checked' : ''}><span class="sw"></span>В Telegram складывать всех, кому написала программа, в папку «Лиды» слева, рядом с другими папками (создам сама)</label>
-<label class="tog"><input type="checkbox" data-oc-set="maxFolder" ${c.maxFolder ? 'checked' : ''}><span class="sw"></span>В MAX складывать всех, кому написала программа, в папку «Лиды» (создам сама)</label>
-<p class="hint">Сегодня отправлено ${c.sentLog.n} из ${c.daily}, проверено номеров ${c.checkLog.n} из ${c.checkDaily}${ost?.check?.waiting ? `, ждут проверки: ${ost.check.waiting}` : ''}. Порядок: ${esc(order)}${c.mode === 'all' ? ', во все сразу' : ''}. Запуск: выделите заведения в списке и нажмите «Авторассылка». Что-то пошло не так: снимки экрана лежат в папке data\\msgr-debug.</p>
+<label class="tog"><input type="checkbox" data-oc-set="maxFolder" ${c.maxFolder ? 'checked' : ''}><span class="sw"></span>В MAX складывать всех, кому написала программа, в папку «Лиды» (создам сама)</label>`)}
 <div><button class="btn" data-oc="save">Сохранить</button></div>`;
 }
 async function onCardClick(e) {

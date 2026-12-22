@@ -25,7 +25,7 @@ export function mountCrm(el, initial = {}) {
   if ('status' in initial) view.filters.status = initial.status || '';
   if ('due' in initial) view.filters.due = !!initial.due;
   root.innerHTML = `<div class="head"><h1>Воронка</h1><span class="sub" id="c-sub"></span>
-<button class="btn" data-act="c-import">${icon('upload')}Импорт</button><button class="btn pri" data-act="c-add">${icon('plus')}Добавить</button></div>
+<a class="btn" href="#/raid" title="Маршрут по заведениям одной улицы и листовки с кодом на их демо">${icon('map')}Рейд по улице</a><button class="btn" data-act="c-import">${icon('upload')}Импорт</button><button class="btn pri" data-act="c-add">${icon('plus')}Добавить</button></div>
 <div class="lv-host" id="c-lv"></div>`;
   root.addEventListener('click', onClick);
   if ((initial.status || initial.due) && state.prefs.crmMode === 'board') state.prefs.crmMode = 'table';

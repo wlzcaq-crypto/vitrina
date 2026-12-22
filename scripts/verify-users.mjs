@@ -15,11 +15,13 @@ const HUB = 'http://127.0.0.1:4393', sleep = (ms) => new Promise((r) => setTimeo
 const until = async (f, what) => { for (let i = 0; i < 150; i++) { if (await f()) return; await sleep(100); } throw Error('не дождались: ' + what); };
 
 const h = fakeHub(), tg = [], updates = [];
+h.H('cfg').set('tgToken', 'fake').set('tgChat', '42');
 let down = false, address = HUB;
 const web = http.createServer(async (req, res) => {
   let s = '';
   for await (const c of req) s += c;
   const body = s ? JSON.parse(s) : {}, out = (code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+  if (req.url === '/service.json' && address === null) return out(500, {});
   if (req.url === '/service.json') return out(200, { users: address });
   if (req.url.startsWith('/bot')) {
     const m = req.url.split('/').pop();
@@ -67,6 +69,7 @@ try {
   await page.click('.tog:has(#terms-data)');
   await shot('согласие');
   await page.click('[data-t=yes]');
+  bob.call('/api/access/check', {}); // две проверки сразу: уведомление всё равно одно
   await until(() => h.H('us').size === 2, 'отметка после согласия');
   const id = [...h.H('us').keys()][1], rec = JSON.parse(h.H('us').get(id));
   assert.deepEqual(Object.keys(rec).sort(), ['a', 'c', 'h', 'ip', 'k', 'l', 'o', 'v'], 'в отметке только обещанное');
@@ -80,8 +83,13 @@ try {
   assert.equal((await bob.call('/api/state')).code, 200);
   down = false;
 
+  assert.equal(h.sent.filter((x) => /Новый пользователь/.test(x.text || '')).length, 1);
+
+  // адрес на GitHub не открылся: спрашиваем по последнему известному
   await act('uB:' + id);
-  assert.equal((await bob.call('/api/access/check', {})).blocked, true);
+  address = null;
+  assert.deepEqual(await bob.call('/api/access/check', {}), { code: 200, ok: true, blocked: true });
+  address = HUB;
   assert.equal((await bob.call('/api/state')).code, 423);
   assert.equal((await bob.call('/api/outreach/send/start', { ids: [], confirm: true })).code, 423);
   await page.reload();
