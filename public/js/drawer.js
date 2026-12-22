@@ -73,6 +73,7 @@ export function openDrawer(leadId, t = 'overview', trigger = document.activeElem
     if (id !== leadId || panel.inert) return;
     $('#dr-scrim').classList.add('on');
     panel.classList.add('on');
+    document.body.classList.add('drawer-on');
     if (opening) focusInside(panel.querySelector('[data-act="close"]'));
   });
   if (tab === 'msg') loadMessage(false);
@@ -90,6 +91,7 @@ export function closeDrawer() {
   id = null;
   $('#dr-scrim')?.classList.remove('on');
   panel.classList.remove('on');
+  document.body.classList.remove('drawer-on');
   $('#app').inert = false;
   panel.inert = true;
   const fallback = () => document.querySelector('[data-act="open-detail"][data-id="'+CSS.escape(oldId)+'"],.mini[data-id="'+CSS.escape(oldId)+'"]');
