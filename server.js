@@ -160,6 +160,7 @@ function publicSettings() {
 
 let videoBusy = false;
 let searching = 0; // сколько поисков идёт прямо сейчас
+const searches = new Set(); // они же с подписью, для экрана «Что запущено» в боте
 // Для текста сообщения: конкуренты рядом с сайтом (из того, что поиск видел на картах)
 const msgInfo = (lead) => {
   const d = withDemoInfo(lead);
@@ -1587,7 +1588,15 @@ async function api(req, res, url) {
   if (p === '/api/search' && m === 'POST') {
     const b = await readBody(req);
     searching++;
-    try { return await runSearch(req, res, b); } finally { searching--; }
+    const list = (x) => (Array.isArray(x) ? x : []).map(String).slice(0, 3).join(', ');
+    const me = { what: [list(b.queries), list(b.cities)].filter(Boolean).join(', ').slice(0, 120), bot: b.fromBot === true };
+    searches.add(me);
+    try { return await runSearch(req, res, b); } finally { searching--; searches.delete(me); }
+  }
+  // что программа делает прямо сейчас (рассылка и мессенджеры: /api/outreach, поиск из бота знает сам бот)
+  if (p === '/api/running' && m === 'GET') {
+    const { mode, name, step, p: done } = videoState;
+    return json(res, 200, { searches: [...searches].filter((x) => !x.bot).map(({ what }) => ({ what })), bulk: bulkDemo.view(), video: videoBusy ? { name, mode, step, p: Math.round(done * 100) } : null });
   }
 
   if (p === '/api/leads' && m === 'POST') {
