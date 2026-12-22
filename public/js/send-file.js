@@ -28,7 +28,7 @@ export function sendBlock(l, kinds) {
   if (!ost?.settings?.logged?.[ch]) return `<p class="muted small">Чтобы отправить клиенту отсюда, войдите в ${name}: Настройки → «Мессенджеры и автоотправка».</p>`;
   const now = busy.has(l.id);
   const one = (k) => {
-    const sent = fileSentAt(l, k), what = ready.length > 1 || kinds.length > 1 ? `: ${FILES[k].tail.replace('сайт на ', '')}` : '';
+    const sent = fileSentAt(l, k), what = { phone: ': телефон', desktop: ': компьютер' }[k] || '';
     const note = sent ? `<p class="small ${sent.unsure ? 'bad' : 'muted'}">${sent.unsure ? `${FILES[k].name}: отправка ${when(sent.at)} не подтвердилась. Проверьте чат в ${NAMES[sent.ch]}.` : `${FILES[k].name}: отправлено ${when(sent.at)} в ${NAMES[sent.ch]}.`}</p>` : '';
     return `<div class="row"><button class="btn sm ${sent ? '' : 'pri'}" data-act="send-${k}" ${now ? 'disabled' : ''} title="Уйдёт в ${name}, в чат, где вы уже писали">${icon('send', 14)}${now ? 'Отправляю…' : `Отправить клиенту${sent ? ' ещё раз' : ''}${what}`}</button></div>${note}`;
   };
