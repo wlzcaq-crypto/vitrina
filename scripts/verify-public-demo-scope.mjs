@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { createBulkDemo } from '../lib/bulk-demo.js';
 import { publicDemoProof, verifiedDemoUrl } from '../lib/public-demo-record.js';
 
 const source = readFileSync(new URL('../server.js',import.meta.url), 'utf8');
@@ -11,8 +12,7 @@ const between = (start,end) => {
   return source.slice(a,b);
 };
 const saveSrc=between('async function saveDemo(', '// ───────── видео демо');
-const bulkSrc=between('async function runBulkDemo(', '// Демо для авторассылки');
-const getFns=new Function('d','"use strict"; const {store,withTimeout,publishToVercel,publishPublicDemo,publicDemoProof,verifiedDemoUrl,withBeacon,wantOffer,renderSite,writeSiteFiles,registerSite,fs,path,bulkDemo,enrichLead,hasAi,ensureConfig,recordVideos,VIDEO_FILES}=d;'+saveSrc+'\n'+bulkSrc+'\nreturn {saveDemo,runBulkDemo};');
+const getFns=new Function('d','"use strict"; const {store,withTimeout,publishToVercel,publishPublicDemo,publicDemoProof,verifiedDemoUrl,withBeacon,wantOffer,renderSite,writeSiteFiles,registerSite,fs,path,}=d;'+saveSrc+'\nreturn {saveDemo};');
 const next={url:'https://vitrina-synthetic-ab12.vercel.app',id:'dpl_Demo1',project:'prj_Demo1'};
 const previous={url:'https://vitrina-previous-ab12.vercel.app',id:'dpl_Demo0',project:'prj_Demo0'};
 const temporary='https://vitrina-synthetic-8a7f-user-project-team.vercel.app';
@@ -22,17 +22,19 @@ function fixture({demo = {}, explicit = true, externalAlias=false, failure=true,
   const calls={legacy:0, verified:0, local:0, register:0, patch:[]};
   const store={SITES_DIR:'synthetic',settings:()=>({vercelToken:'synthetic-token-never-used'}),getLead:()=>local,
     patchLead:(id,p)=>{assert.equal(id,local.id);calls.patch.push(p);return Object.assign(local,p);}};
-  const bulkDemo={opts:{publish:true,verifyPublic:explicit,rebuild},running:true,items:[{id:local.id,state:'wait'}]};
   const publishToVercel=async()=>{calls.legacy++;return {...next,url:legacyUrl};};
   const publishPublicDemo=async()=>{
     calls.verified++;
     if(failure) throw new Error(noAlias);
     return externalAlias ? {...next,url:'https://wrong.example'} : next;
   };
-  const ops=getFns({store, bulkDemo,publishToVercel,publishPublicDemo,publicDemoProof,verifiedDemoUrl,
+  const ops=getFns({store,publishToVercel,publishPublicDemo,publicDemoProof,verifiedDemoUrl,
     withTimeout:input=>input,withBeacon:h=>h,wantOffer:()=>null,renderSite:()=>'Synthetic HTML',writeSiteFiles:()=>{calls.local++;return {slug:'demo1'};},
-    registerSite:async()=>{calls.register++;},fs:{rmSync:()=>{}},path:{join:(...v)=>v.join('/')},
-    enrichLead:()=>{},hasAi:()=>false,ensureConfig:async()=>({config:{title:'Test'}}),recordVideos:()=>{},VIDEO_FILES:{}});
+    registerSite:async()=>{calls.register++;},fs:{rmSync:()=>{}},path:{join:(...v)=>v.join('/')}});
+  const bulk=createBulkDemo({getLead:store.getLead,settings:store.settings,hasAi:()=>false,enrich:()=>{},compose:async()=>({config:{title:'Test'}}),
+    save:ops.saveDemo,publishers:{plain:publishToVercel,checked:publishPublicDemo},verifiedUrl:verifiedDemoUrl,record:()=>{},videoBusy:()=>false,videoModes:[]});
+  const bulkDemo={items:[]};
+  ops.runBulkDemo=async()=>{bulk.add([local],{publish:true,verifyPublic:explicit,rebuild});while(bulk.running)await new Promise(r=>setTimeout(r,1));bulkDemo.items=bulk.view().items;};
   return {ops, local, calls, bulkDemo, publishPublicDemo};
 }
 
@@ -102,7 +104,7 @@ test('only explicit demo controls opt in, including bot buttons, not outreach',(
   // в боте проверенную ссылку просят только кнопки «Вернуть демо» и «Сделать демо»
   assert.equal(read('lib/tgbot.js').split('verifyPublic').length - 1, 3);
   for (const name of ['lib/outreach.js','lib/messengers.js','lib/publish.js']) assert.ok(!read(name).includes('verifyPublic'));
-  assert.match(between('async function makeDemoFor(', '// Ответ заведения'),/await saveDemo\(lead, r.config, \{ publish: !!s.vercelToken \}\)/);
+  assert.match(between('async function makeDemoNow(', '// Ответ заведения'),/await saveDemo\(lead, r.config, \{ publish: !!s.vercelToken \}\)/);
 });
 
 test('a successful legacy replacement at the same alias does not inherit proof', async()=>{
