@@ -18,6 +18,7 @@ const FIELD = { wa: 'whatsapp', tg: 'telegram', max: 'max', vk: 'vk' };
 const KEY_OF = { whatsapp: 'wa', telegram: 'tg', max: 'max', vk: 'vk' };
 const SRC = { maps: 'указан в картах', site: 'с сайта', manual: 'вписан вручную', phone: 'найден по номеру' };
 
+let heldSeen = 0; // итог рассылки с неотправленными человек уже закрыл
 let stopping = false; // нажали «Остановить», ждём ответа
 const mins = (a, b) => (+a === +b ? `${a} мин` : `${a}–${b} мин`);
 export let ost = null; // последнее состояние с сервера
@@ -112,6 +113,24 @@ export function msgrBlock(l) {
 <p class="muted small">${when ? `Проверено ${when}. ` : ''}${anyLogged ? 'Новые карточки с телефоном проверяются сами, по одной, с паузами.' : 'Чтобы программа искала мессенджеры по номеру, войдите в них один раз: Настройки → «Мессенджеры и автоотправка».'}</p></div>`;
 }
 
+/** Почему программа не отправила сообщение этому заведению (lib/send-check.js) */
+export function sendCheckNote(l) {
+  const c = l.sendCheck;
+  if (!c?.why || (l.touches?.at(-1)?.at || 0) > c.at) return ''; // после этого уже написали
+  const when = new Date(c.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return `<p class="warn small send-check"><b>Программа не отправила сообщение (${when}).</b> ${esc(c.why)}.</p>`;
+}
+async function showHeld() {
+  const { show, close } = await import('./modals.js');
+  const list = ost?.send?.held || [];
+  show(`<h2>Не отправил: ${list.length}</h2><p class="sec m-text">Проверка перед отправкой не прошла, этим заведениям ничего не ушло. Поправьте карточку и запустите рассылку для них снова.</p>
+<div class="m-body">${list.map((x) => `<div class="m-text"><button class="btn sm ghost" data-held="${esc(x.id)}">${esc(x.name || 'Без названия')}</button><p class="small muted">${esc(x.why)}</p></div>`).join('')}</div>
+<div class="row m-actions"><button class="btn" data-close>Закрыть</button></div>`, (r) => r.querySelectorAll('[data-held]').forEach((b) => b.addEventListener('click', async () => {
+    close();
+    (await import('./drawer.js')).openDrawer(b.dataset.held, 'msg');
+  })));
+}
+
 /** Кнопка «Отправить автоматически» для вкладки «Сообщение» */
 export function autoSendButton(l) {
   const logged = ost?.settings?.logged || {};
@@ -144,9 +163,16 @@ export async function drawerAction(act, l, { text } = {}) {
     const { confirmModal } = await import('./modals.js');
     const ok = await confirmModal({ title: `Отправить «${l.name}» автоматически?`, text: 'Программа откроет мессенджер в своём браузере и отправит текст из поля выше, как есть. Касание отметится само.', ok: 'Отправить', danger: false });
     if (!ok) return true;
-    toast('Отправляю…');
+    toast('Проверяю и отправляю…');
+    const send = (skipCheck) => api('/api/outreach/send/one', { body: { id: l.id, text: text || '', skipCheck } });
     try {
-      const r = await api('/api/outreach/send/one', { body: { id: l.id, text: text || '' } });
+      const r = await send(false).catch(async (e) => {
+        if (!e.data?.check) throw e;
+        if (e.data.lead) upsert(e.data.lead);
+        const go = await confirmModal({ title: 'Сообщение не отправлено', text: `${e.message}. Лучше поправить текст или карточку.`, ok: 'Отправить всё равно', danger: true });
+        return go ? send(true) : null;
+      });
+      if (!r) return true;
       apply(r);
       toast(`Отправлено в ${NAMES[r.ch]}`);
     } catch (e) {
@@ -268,7 +294,7 @@ function paintBar() {
   let bar = $('#outreach-bar');
   const s = ost?.send;
   const ch = ost?.check;
-  const show = s && (s.running || s.pausedReason || s.manuallyPaused || s.journalError);
+  const show = s && (s.running || (s.held?.length && heldSeen !== s.endedAt) || s.pausedReason || s.manuallyPaused || s.journalError);
   if (!show) {
     bar?.remove();
     return;
@@ -296,7 +322,9 @@ function paintBar() {
           if (ost.send.stopping) setTimeout(refreshOutreach, 1000);
           paintBar();
         }
+        if (b.dataset.oa === 'held') await showHeld();
         if (b.dataset.oa === 'show') await api('/api/outreach/show', { body: { on: true } });
+        if (b.dataset.oa === 'hide') heldSeen = ost.send.endedAt;
         if (b.dataset.oa === 'hide') apply(await api('/api/outreach/send/stop', { body: {} }));
       } catch (err) {
         toast(err.message, 'err');
@@ -307,8 +335,9 @@ function paintBar() {
   const step = s.step ? esc(s.step) + (left ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '') : '';
   const w = ost.watch || {};
   const extra = [s.demos ? `демо ${s.demos}` : '', w.found ? `ответили ${w.found}` : '', s.later ? `на завтра ${s.later}` : '', s.errors?.length ? `ошибок ${s.errors.length}` : ''].filter(Boolean).join(' · ');
-  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.stopping ? 'Последнее сообщение уже уходит, дождусь его и остановлюсь' : s.journalError ? esc(s.journalError) : s.manuallyPaused ? (s.inFlight ? 'Пауза после текущей карточки' : 'На паузе. Осталось: '+s.left)+(s.uncertain ? ' · Прерванную карточку проверьте вручную; повторно не поставлена.' : '') : s.pausedReason ? esc(s.pausedReason) : step || 'Работаю'}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
+  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.stopping ? 'Последнее сообщение уже уходит, дождусь его и остановлюсь' : s.journalError ? esc(s.journalError) : s.manuallyPaused ? (s.inFlight ? 'Пауза после текущей карточки' : 'На паузе. Осталось: '+s.left)+(s.uncertain ? ' · Прерванную карточку проверьте вручную; повторно не поставлена.' : '') : s.pausedReason ? esc(s.pausedReason) : step || (s.running ? 'Работаю' : 'Закончил')}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
 ${(s.running || s.manuallyPaused) && !s.stopping ? `<button class="btn sm" data-oa="${s.manuallyPaused ? 'resume' : 'pause'}">${s.manuallyPaused ? 'Возобновить' : 'Пауза'}</button>` : ''}
+${s.held?.length ? `<button class="btn sm ghost" data-oa="held" title="Кому и почему не отправил">${icon('info', 14)}Не отправил: ${s.held.length}</button>` : ''}
 <button class="btn sm ghost" data-oa="show" title="Показать окно браузера, в котором идёт отправка">${icon('monitor', 14)}Окно</button>
 <button class="btn sm danger" data-oa="${s.running || s.manuallyPaused ? 'stop' : 'hide'}" ${s.stopping || stopping ? 'disabled' : ''}>${s.stopping || stopping ? 'Останавливаю…' : s.journalError ? 'Сбросить паузу' : s.running || s.manuallyPaused ? 'Остановить' : 'Закрыть'}</button>`;
 }
