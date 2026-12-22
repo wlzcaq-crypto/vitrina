@@ -37,7 +37,7 @@ import { buildXlsx } from './lib/xlsx.js';
 import { parseLeadTable } from './lib/import-table.js';
 import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, startHubLoop, refreshHubKeys } from './lib/hub.js';
 import { withBeacon } from './lib/hubsrc.js';
-import { wantOffer } from './lib/want.js';
+import { wantOffer, withWantPreview } from './lib/want.js';
 import { weakPoints } from './lib/weak.js';
 import { pickQuotes } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, needsCheck } from './lib/promo.js';
@@ -2222,6 +2222,12 @@ const server = http.createServer(async (req, res) => {
       // в «песочнице»: их скрипты не получают доступ к программе и её /api/.
       if (/\.html?$/i.test(f)) {
         res.setHeader('content-security-policy', "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-top-navigation-by-user-activation; frame-ancestors 'self'");
+      }
+      // «Открыть» из карточки и конструктора: показываем и кнопки «Хочу такой сайт», которые клиент видит на опубликованном демо
+      if (url.searchParams.has('me') && path.basename(f) === 'index.html' && fs.existsSync(f)) {
+        const slug = path.basename(path.dirname(f)), lead = store.allLeads().find((l) => l.demo?.slug === slug), s = store.settings();
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end(withWantPreview(fs.readFileSync(f, 'utf8'), lead ? wantOffer(lead, s) : null, !!s.hubUrl));
       }
       return serveFile(res, f);
     }
