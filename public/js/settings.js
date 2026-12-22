@@ -9,23 +9,26 @@ import { voiceCardHtml, mountVoiceCard } from './voicepack.js';
 import { payCardHtml, mountPayCard } from './pay-settings.js';
 import { scoutCardHtml, mountScoutCard } from './scout.js';
 import { termsCard, openTerms, revokeData } from './terms.js';
+import { rareBlock, rareFound } from './rare.js';
 
 // Разделы настроек. Новая настройка: добавьте карточку <section class="set-card"> в cards нужного раздела;
 // если карточке нужно что-то загрузить, допишите функцию в mount. Поиск по настройкам найдёт её сам, по тексту.
 // Простое поле, которое сохраняется само при изменении, достаточно вписать в FIELDS.
 // Ссылка сразу на раздел: #/settings?s=<id>.
+// Редкое: карточки в rare (внизу раздела, свёрнуты), внутри карточки rareBlock(). seldom: раздел стоит в конце списка.
+const needDgis = (s) => s.provider === '2gis'; // выбран источник «2ГИС API»: без ключа он не работает
 const SECTIONS = [
   { id: 'me', name: 'Вы и реквизиты', icon: 'user', hint: 'Имя, контакт, цены, данные для договора, куда вам платить', cards: (s) => [meCard(s), bizCard(s), payCardHtml()], mount: [mountPayCard] },
   { id: 'price', name: 'Прайс', icon: 'wallet', hint: 'Картинка с ценами и PDF для клиента', cards: () => [pricelistCardHtml()], mount: [mountPricelistCard] },
-  { id: 'search', name: 'Поиск заведений', icon: 'search', hint: 'Откуда брать заведения и кого не показывать', cards: (s) => [sourceCard(s), scoutCardHtml(), dgisCard(s), browserCard(s), blacklistCard(s)], mount: [loadBlacklist, mountScoutCard] },
+  { id: 'search', name: 'Поиск заведений', icon: 'search', hint: 'Откуда брать заведения и кого не показывать', cards: (s) => [sourceCard(s), scoutCardHtml(), ...(needDgis(s) ? [dgisCard(s)] : []), blacklistCard(s)], rare: (s) => (needDgis(s) ? ['браузер для отчётов', browserCard(s)] : ['ключ 2ГИС API, браузер для отчётов', dgisCard(s), browserCard(s)]), mount: [loadBlacklist, mountScoutCard] },
   { id: 'messages', name: 'Сообщения', icon: 'pen', hint: 'Как писать и когда напоминать о себе', cards: (s) => [writingCard(s), followupCard(s)] },
   { id: 'outreach', name: 'Мессенджеры и рассылка', icon: 'send', hint: 'Вход в мессенджеры, лимиты, паузы, ответы', cards: () => [outreachCardHtml()], mount: [mountOutreachCard] },
   { id: 'sites', name: 'Демо-сайты', icon: 'globe', hint: 'Публикация демо в интернете и автоудаление', cards: (s) => [publishCard(s), expireCardHtml(s)], mount: [mountExpireCard] },
   { id: 'bot', name: 'Telegram и заявки', icon: 'bell', hint: 'Бот-пульт, уведомления и заявки с демо', cards: (s) => [botCardHtml(), hubCard(s)], mount: [(el) => mountBotCard(el, state.settings)] },
-  { id: 'ai', name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов, голосовой ввод', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`, voiceCardHtml()], mount: [mountVoiceCard] },
-  { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', cards: (s) => [backupCard(s), dataCard(s)], mount: [loadBackups] },
-  { id: 'app', name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows, условия пользования', cards: () => [autostartCard(), termsCard()], mount: [loadAutostart] },
-  { id: 'show', name: 'Discord и TikTok', icon: 'play', hint: 'Статус в Discord и цифры для видео', cards: (s) => [discordCard(s), tiktokCard(s)], mount: [loadDiscord] },
+  { id: 'ai', seldom: true, name: 'Нейросеть', icon: 'star', hint: 'Кто пишет сообщения и тексты сайтов, голосовой ввод', cards: (s) => [`<section class="set-card" id="ai-card">${aiCard(s, s.aiProvider || 'deepseek')}</section>`, voiceCardHtml()], mount: [mountVoiceCard] },
+  { id: 'data', name: 'База и копии', icon: 'shield', hint: 'Excel, резервные копии, очистка', seldom: true, cards: (s) => [backupCard(s)], rare: (s) => ['добавить вручную, импорт, удалить всё', dataCard(s)], mount: [loadBackups] },
+  { id: 'app', seldom: true, name: 'Программа', icon: 'monitor', hint: 'Запуск вместе с Windows, условия пользования', cards: () => [autostartCard(), termsCard()], mount: [loadAutostart] },
+  { id: 'show', seldom: true, name: 'Discord и TikTok', icon: 'play', hint: 'Статус в Discord и цифры для видео', cards: (s) => [discordCard(s), tiktokCard(s)], mount: [loadDiscord] },
 ];
 
 // Поля, которые сохраняются сразу при изменении
@@ -43,7 +46,7 @@ export function mountSettings(el, wanted = '') {
   root.innerHTML = `<div class="head"><h1>Настройки</h1><span class="sub set-saved" id="set-saved" role="status"></span></div>
 <div class="set-wrap"><nav class="set-nav" aria-label="Разделы настроек">
 <div class="srch">${icon('search', 16)}<input class="inp" id="set-q" type="search" autocomplete="off" placeholder="Найти настройку" aria-label="Найти настройку"></div>
-<div class="set-tabs">${SECTIONS.map((x) => `<button type="button" class="nav-i" data-act="section" data-v="${x.id}" title="${x.hint}">${icon(x.icon, 18)}<span>${x.name}</span></button>`).join('')}</div></nav>
+<div class="set-tabs">${SECTIONS.map((x, i) => `${x.seldom && !SECTIONS[i - 1].seldom ? '<p class="set-seldom">Нужно реже</p>' : ''}<button type="button" class="nav-i" data-act="section" data-v="${x.id}" title="${x.hint}">${icon(x.icon, 18)}<span>${x.name}</span></button>`).join('')}</div></nav>
 <div class="settings"><p class="muted set-none" id="set-none" hidden></p>${SECTIONS.map((x) => `<div class="set-sec" data-sec="${x.id}" hidden><div class="set-sec-h"><h2>${x.name}</h2><p>${x.hint}</p></div><div class="set-grid"></div></div>`).join('')}</div></div>`;
   root.addEventListener('click', onClick);
   root.addEventListener('input', onInput);
@@ -59,7 +62,8 @@ async function renderSection(id, force = false) {
   p.dataset.stamp = String(stamp);
   delete p.dataset.dirty;
   const grid = $('.set-grid', p);
-  grid.innerHTML = def.cards(state.settings).join('');
+  const [hint, ...rare] = def.rare?.(state.settings) || [];
+  grid.innerHTML = def.cards(state.settings).join('') + (rare.length ? rareBlock('sec-' + id, hint, rare.join('')) : '');
   await Promise.all((def.mount || []).map((f) => f(grid)));
 }
 
@@ -95,6 +99,12 @@ function applySearch() {
       shown++;
       if (words.length) $$('.field, .tog, .msgr-svc', card).forEach((x) => !$('.field', x) && x.classList.toggle('hit', has(textOf(x))));
     }
+    for (const d of $$('.set-rare', p)) {
+      const cards = $$('.set-card', d); // пусто: блок внутри карточки
+      const found = words.length > 0 && !whole && (cards.length ? cards.some((c) => !c.hidden) : has(textOf($('.set-rare-b', d))));
+      d.hidden = words.length > 0 && !whole && cards.length > 0 && !found;
+      rareFound(d, found);
+    }
     p.hidden = words.length ? !shown : def.id !== section;
     found += shown;
   }
@@ -109,6 +119,13 @@ function applySearch() {
   none.textContent = 'Ничего не нашлось. Попробуйте одно слово, например «лимит», «токен» или «ИНН».';
 }
 
+/** Найденная настройка может стоять внизу длинной карточки: прокрутить к ней. */
+function showHit() {
+  const box = $('.settings', root);
+  const hit = $$('.hit', box).find((x) => x.offsetParent);
+  if (hit && hit.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom) hit.scrollIntoView({ block: 'center' });
+}
+
 async function onInput(e) {
   const t = e.target;
   if (t.id === 'set-q') {
@@ -118,7 +135,9 @@ async function onInput(e) {
     if (!t.value.trim()) return void renderSection(section);
     // часть карточек загружается с сервера: ищем и по ним, когда придут
     await Promise.all(SECTIONS.map((x) => renderSection(x.id)));
-    if (view === root && view.isConnected) applySearch();
+    if (view !== root || !view.isConnected) return;
+    applySearch();
+    showHit();
     return;
   }
   if (t.id === 'aiModelSearch') return renderModels();
@@ -230,7 +249,7 @@ const discordCard = (s) => `<section class="set-card"><h2>Discord: «Играе�
 <label class="tog"><input type="checkbox" id="discordStats" ${s.discordStats !== false ? 'checked' : ''}><span class="sw"></span>Показывать цифры: сколько заведений в воронке, демо, ответов и сделок (без названий)</label></section>`;
 
 const tiktokCard = (s) => `<section class="set-card"><h2>Режим для TikTok</h2>
-<p class="hint">В «Статистике» появится кнопка «TikTok». В этом режиме вы сами вписываете цифры: заведения, сообщения, ответы, сделки, деньги, ниши, и страница красиво показывает их для записи видео, с «набегающими» числами и кадром без лишних кнопок. Настоящая база не меняется, Discord и Telegram продолжают показывать настоящие цифры.</p>
+<p class="hint">В «Статистике» появится кнопка «TikTok». Она готовит чистый кадр для видео: без меню и лишних кнопок, с «набегающими» числами. Можно показать настоящую статистику или пример: вписываете сумму и цену сайта, остальное считается по формуле. Пример в кадре подписан, настоящая база не меняется.</p>
 <label class="tog"><input type="checkbox" id="tiktokMode" ${s.tiktokMode ? 'checked' : ''}><span class="sw"></span>Показывать кнопку «TikTok» в статистике</label></section>`;
 
 const autostartCard = () => `<section class="set-card"><h2>Запуск вместе с Windows</h2>

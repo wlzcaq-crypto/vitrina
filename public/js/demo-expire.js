@@ -66,6 +66,7 @@ export function mountExpireCard(root) {
 export function expireLine(l) {
   const d = l.demo || {}, x = l.demoExpire;
   const row = (text, act, label) => `<div class="row" style="justify-content:space-between"><span class="muted small">${text}</span>${act ? `<button class="btn sm" data-act="${act}">${label}</button>` : ''}</div>`;
+  if (!x && !d.keep && d.publishedUrl && l.flyer?.until > Date.now()) return row(`Напечатана листовка: демо не снимется до ${when(l.flyer.until)}`);
   if (x) return row(`Снимется с Vercel ${when(x.at)}: ${WHY[x.why]}`, 'demo-keep', 'Оставить');
   if (d.publishedUrl && d.keep) return row('Автоудаление для этого демо выключено', 'demo-unkeep', 'Включить');
   if (!d.publishedUrl && d.takenDown) return row(`Снято с Vercel ${when(d.takenDown.at)}: ${WHY[d.takenDown.why]}. Чтобы вернуть, опубликуйте заново.`);

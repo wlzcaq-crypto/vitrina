@@ -11,7 +11,7 @@ import { vulnsOf, vulnsText } from './vulns.js';
 import { variantsFor, normVariant, VARIANT_LABEL } from './pitch.js';
 import { mobileBlock } from './sitecheck.js';
 import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDeal } from './order.js';
-import { msgrBlock, srcTag, autoSendButton, drawerAction } from './outreach.js';
+import { msgrBlock, srcTag, autoSendButton, sendCheckNote, drawerAction } from './outreach.js';
 import { replyBlock, replyAction } from './reply.js';
 import { sendBlock, sendAction } from './send-file.js';
 
@@ -30,6 +30,7 @@ export async function openBuilder(leadId) {
 import { confirmModal } from './modals.js';
 import { occasionOf } from './scout-rules.js';
 import { occasionLine } from './scout.js';
+import { flyerOut } from './raid-rules.js';
 
 let tabAnim = false;
 let id = null, tab = 'overview', variant = 'demo', msg = {}, busy2 = false;
@@ -77,6 +78,7 @@ export function openDrawer(leadId, t = 'overview', trigger = document.activeElem
     if (id !== leadId || panel.inert) return;
     $('#dr-scrim').classList.add('on');
     panel.classList.add('on');
+    document.body.classList.add('drawer-on');
     if (opening) focusInside(panel.querySelector('[data-act="close"]'));
   });
   if (tab === 'msg') loadMessage(false);
@@ -94,6 +96,7 @@ export function closeDrawer() {
   id = null;
   $('#dr-scrim')?.classList.remove('on');
   panel.classList.remove('on');
+  document.body.classList.remove('drawer-on');
   $('#app').inert = false;
   panel.inert = true;
   const fallback = () => document.querySelector('[data-act="open-detail"][data-id="'+CSS.escape(oldId)+'"],.mini[data-id="'+CSS.escape(oldId)+'"]');
@@ -468,7 +471,7 @@ ${tg ? `<button class="btn" data-act="open-tg"><i class="dot" style="background:
 ${c.max ? `<button class="btn" data-act="open-max"><i class="dot" style="background:var(--max)"></i>MAX</button>` : ''}
 ${c.vk ? `<button class="btn" data-act="open-vk"><i class="dot" style="background:var(--vk)"></i>VK</button>` : ''}
 ${autoSendButton(l)}
-</div>${!wa && !tg && !c.max && !c.vk ? `<p class="sec" style="font-size:13px;line-height:20px">Мессенджеров нет. ${c.phones?.length ? `${phoneButtons(c)}` : 'Добавьте контакты на соседней вкладке.'}</p>` : `<p class="muted" style="font-size:12px;line-height:16px">Отправляйте сами, по несколько штук в день. Массовая рассылка холодным контактам блокируется мессенджерами и нарушает закон о рекламе.</p>`}</div>
+</div>${sendCheckNote(l)}${!wa && !tg && !c.max && !c.vk ? `<p class="sec" style="font-size:13px;line-height:20px">Мессенджеров нет. ${c.phones?.length ? `${phoneButtons(c)}` : 'Добавьте контакты на соседней вкладке.'}</p>` : `<p class="muted" style="font-size:12px;line-height:16px">Отправляйте сами, по несколько штук в день. Массовая рассылка холодным контактам блокируется мессенджерами и нарушает закон о рекламе.</p>`}</div>
 ${objectionsBlock(l)}`;
 }
 
@@ -582,7 +585,7 @@ async function onClick(e) {
       case 'demo': return openBuilder(id);
       case 'enrich': return enrichLead(id);
       case 'del':
-        if (!(await confirmModal({ title: `Удалить «${l.name}»?`, text: l.demo?.publishedUrl ? 'Заведение пропадёт из базы вместе с демо-сайтом: файлы на компьютере удалятся, ссылка на Vercel перестанет открываться. Отменить это нельзя.' : l.demo?.slug ? 'Заведение пропадёт из базы вместе с демо-сайтом. Отменить это нельзя.' : 'Заведение пропадёт из базы. Отменить это нельзя.' }))) return;
+        if (!(await confirmModal({ title: `Удалить «${l.name}»?`, text: l.demo?.publishedUrl ? 'Заведение пропадёт из базы вместе с демо-сайтом: файлы на компьютере удалятся, ссылка на Vercel перестанет открываться.' + (flyerOut(l) ? ' Код на напечатанной листовке тоже.' : '') + ' Отменить это нельзя.' : l.demo?.slug ? 'Заведение пропадёт из базы вместе с демо-сайтом. Отменить это нельзя.' : 'Заведение пропадёт из базы. Отменить это нельзя.' }))) return;
         const del = await api(`/api/leads/${id}`, { method: 'DELETE' });
         if (del.unpublished) toast('Удалено. Демо снимается с Vercel');
         remove(id);

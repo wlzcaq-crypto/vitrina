@@ -6,7 +6,7 @@ import { esc } from './util.js';
 import { state } from './state.js';
 
 let loading = null;
-function loadLeaflet() {
+export function loadLeaflet() {
   if (window.L) return Promise.resolve(window.L);
   if (loading) return loading;
   loading = new Promise((resolve, reject) => {
@@ -74,6 +74,23 @@ function watchBasemap(host, map, tiles) {
   map.on('moveend zoomend resize', refresh);
 }
 
+/** Пустая карта с подложкой: для точек заведений и для рейда (raid.js) */
+export function baseMap(L, host) {
+  host.innerHTML = '';
+  const map = L.map(host, { zoomControl: true, attributionControl: true, preferCanvas: true, worldCopyJump: true }).setView([55.75, 37.62], 10);
+  const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    // OpenStreetMap просит Referer, а у страниц Витрины политика same-origin
+    referrerPolicy: 'strict-origin-when-cross-origin',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+  });
+  watchBasemap(host, map, tiles);
+  tiles.addTo(map);
+  // карта появляется в контейнере, который только что получил размер
+  setTimeout(() => map.invalidateSize(), 60);
+  return map;
+}
+
 const views = new WeakMap(); // контейнер -> { map, layer, sig }
 
 /** Нарисовать лиды на карте внутри host. onOpen(id) открывает карточку. */
@@ -82,20 +99,9 @@ export async function renderMap(host, leads, { onOpen } = {}) {
   if (!host?.isConnected) return { shown: 0, without: 0 };
   let v = views.get(host);
   if (!v) {
-    host.innerHTML = '';
-    const map = L.map(host, { zoomControl: true, attributionControl: true, preferCanvas: true, worldCopyJump: true }).setView([55.75, 37.62], 10);
-    const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      // OpenStreetMap просит Referer, а у страниц Витрины политика same-origin
-      referrerPolicy: 'strict-origin-when-cross-origin',
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
-    });
-    watchBasemap(host, map, tiles);
-    tiles.addTo(map);
+    const map = baseMap(L, host);
     v = { map, layer: L.layerGroup().addTo(map), sig: '' };
     views.set(host, v);
-    // карта появляется в контейнере, который только что получил размер
-    setTimeout(() => map.invalidateSize(), 60);
   }
   const pts = leads.filter((l) => l.point && Number.isFinite(l.point.lat) && Number.isFinite(l.point.lon));
   v.layer.clearLayers();
