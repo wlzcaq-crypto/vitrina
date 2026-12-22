@@ -19,6 +19,7 @@ import { renderSite } from './lib/sitegen/render.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
 import { followupMessage, followupDue } from './lib/followup.js';
 import { createExpire, expireAt } from './lib/demo-expire.js';
+import { createRaid, flyerLink, RAID_MAX } from './lib/raid.js';
 import { dutyPatch } from './lib/duty.js';
 import { callScript } from './lib/callscript.js';
 import { normVariant } from './public/js/pitch.js';
@@ -1418,6 +1419,20 @@ async function makeAudit(id, { price = false } = {}) {
   return store.patchLead(id, { auditAt: Date.now(), auditInfo: { state: plan.site.state, title: plan.title, pages, size: buf.length, message: auditMessage(plan, pages) } });
 }
 
+// ───────── рейд по улице: листовки с кодом на демо и маршрутный лист (lib/raid.js, lib/flyers.js) ─────────
+const raid = createRaid({
+  store,
+  fonts: priceFonts,
+  link: (demo) => flyerLink(demo, store.settings().vercelToken),
+  shot: async (slug) => (await printer()).screenshotJpeg(selfUrl(`/demo/${slug}/?clean`), { width: 390, height: 780, scale: 2, mobile: true }),
+  pdf: async (html, name) => {
+    const file = path.join(DOCS_DIR(), name);
+    fs.writeFileSync(file + '.html', html);
+    fs.writeFileSync(file + '.pdf', await (await printer()).pdf(selfUrl(`/demo/_docs/${name}.html`)));
+    return `/demo/_docs/${name}.pdf`;
+  },
+});
+
 // ───────── «Демо всем»: по несколько сразу, в фоне (lib/bulk-demo.js) ─────────
 const demoSlots = createSlots(2); // общий предел для «Демо всем» и авторассылки
 const setDemoSlots = () => (demoSlots.limit = demoParallel(store.settings().demoParallel));
@@ -1792,6 +1807,29 @@ async function api(req, res, url) {
     const removed = store.removeMany(ids);
     removed.forEach(removeLeadFiles);
     return json(res, 200, { deleted: removed.length, ids: removed.map((l) => l.id), unpublished: removed.filter((l) => l.demo?.publishedUrl).length });
+  }
+
+  // Рейд по улице: собрать листовки, ход сборки, отметка «отдал»
+  if (p === '/api/raid/flyers' && m === 'GET') {
+    const st = raid.view();
+    return json(res, 200, { ...st, leads: (st.result?.ids || []).map((id) => store.getLead(id)).filter(Boolean).map(withDemoInfo) });
+  }
+  if (p === '/api/raid/flyers' && m === 'POST') {
+    const b = await readBody(req);
+    const ids = [...new Set(Array.isArray(b.ids) ? b.ids.map(String) : [])].filter((id) => store.getLead(id));
+    if (!ids.length) return json(res, 400, { error: 'Не выбрано ни одного заведения' });
+    if (ids.length > RAID_MAX) return json(res, 400, { error: `За один раз не больше ${RAID_MAX} заведений` });
+    try {
+      return json(res, 200, raid.start(ids, { color: b.color !== false, per: Number(b.per) === 4 ? 4 : 2, title: String(b.title || 'Маршрут').slice(0, 120) }));
+    } catch (e) {
+      return json(res, 409, { error: e.message });
+    }
+  }
+  if (p === '/api/raid/given' && m === 'POST') {
+    const b = await readBody(req);
+    const l = store.getLead(String(b.id || ''));
+    if (!l?.flyer) return json(res, 400, { error: 'Листовка этому заведению ещё не напечатана' });
+    return json(res, 200, withDemoInfo(store.patchLead(l.id, { flyer: { ...l.flyer, given: b.on === false ? 0 : Date.now() } })));
   }
 
   // «Демо всем»: запуск, ход, отмена
