@@ -50,13 +50,13 @@ const WHY = {
   update: 'Витрина обновилась. Условия прежние, подтвердите согласие ещё раз.',
 };
 
-function openDialog(md, privacy, reason) {
+function openDialog(md, privacy, reason, title = 'Условия пользования') {
   $('#terms')?.remove();
   const d = document.createElement('dialog');
   d.id = 'terms';
   d.className = 'modal terms';
   d.setAttribute('aria-labelledby', 'terms-h');
-  d.innerHTML = `<div class="terms-h"><h2 id="terms-h">Условия пользования</h2>${reason ? `<p class="sec">${WHY[reason]}</p>` : ''}</div>
+  d.innerHTML = `<div class="terms-h"><h2 id="terms-h">${title}</h2>${reason ? `<p class="sec">${WHY[reason]}</p>` : ''}</div>
 <div class="terms-t" tabindex="0" role="region" aria-label="Текст условий">${md ? termsHtml(md) : `<p>Текст не загрузился. Он есть на GitHub: <a href="${PAGE}" target="_blank" rel="noopener">открыть условия</a>.</p>`}</div>
 ${reason
     ? `<label class="tog"><input type="checkbox" id="terms-ok"><span class="sw"></span>Я прочитал(а) условия и согласен(на) с ними</label>
@@ -107,6 +107,11 @@ export async function openTerms() {
   if (!$('#terms')) openDialog(md, '', '');
 }
 
+export async function openPrivacy() {
+  const md = await loadText('/privacy.md');
+  if (!$('#terms')) openDialog(md, '', '', 'Какие сведения видит автор');
+}
+
 /** Отозвать согласие на сведения об установке: запись у автора удаляется, окно условий спросит заново */
 export async function revokeData() {
   await api('/api/access/forget', { method: 'POST' });
@@ -125,6 +130,6 @@ export function termsCard() {
   return `<section class="set-card"><h2>Условия пользования</h2>
 <p class="sec">${a?.at ? `Вы согласились ${new Date(a.at).toLocaleDateString('ru-RU')}, версия программы ${esc(a.app)}.` : 'Согласие ещё не дано.'}</p>
 <div class="row"><button class="btn" data-act="terms">Открыть условия</button></div>
-${a?.data ? `<p class="hint">Автор программы видит название этого компьютера, IP-адрес, примерный город и версию. <a href="${PRIVACY}" target="_blank" rel="noopener">Подробнее</a></p>
-<div class="row"><button class="btn ghost" data-act="revoke-data">Отозвать согласие</button></div>` : ''}</section>`;
+${a?.data ? `<p class="hint">Автор программы видит название этого компьютера, IP-адрес, примерный город, версию и ключ доступа.</p>
+<div class="row"><button class="btn" data-act="privacy">Что именно видно</button><button class="btn ghost" data-act="revoke-data">Отозвать согласие</button></div>` : ''}</section>`;
 }
