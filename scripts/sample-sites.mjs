@@ -22,10 +22,11 @@ const PHOTOS = {
   generic: ['1497366216548-37526070297c', '1556761175-5973dc0f32e7', '1600948836101-f9ffda59d250', '1512690459411-b9245aed614b', '1580273916550-e323be2ae537'],
   relief: ['1497366216548-37526070297c', '1556761175-5973dc0f32e7', '1600948836101-f9ffda59d250', '1512690459411-b9245aed614b', '1580273916550-e323be2ae537'],
 };
-PHOTOS.showroom = PHOTOS.relief;
+for (const k of ['showroom', 'ceiling', 'furniture', 'repair', 'windows']) PHOTOS[k] = PHOTOS.relief;
 const NAMES = {
   barber: 'Борода и Ножницы', nails: 'Лак и Линия', beauty: 'Студия Верба', cafe: 'Кафе Огород', bakery: 'Хлебный Двор',
   fitness: 'Железный Двор', yoga: 'Асана', auto: 'Гараж 24', generic: 'Мастерская Точка', relief: 'Дом и Мебель', showroom: 'Дом и Мебель',
+  ceiling: 'Небо Дома', furniture: 'Кухни Лада', repair: 'Магия Ремонта', windows: 'Топ Окна',
 };
 // 20 позиций прайса на нишу: [категория, название, цена, описание]
 const GOODS = {
