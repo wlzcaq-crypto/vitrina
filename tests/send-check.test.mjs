@@ -88,6 +88,8 @@ test('чужой сайт в тексте: перепроверяем до от�
   assert.equal((await run(async () => lead({ ...web, webSearch: { ...web.webSearch, rule: 2 } }))).ok, true, 'свой');
   assert.equal((await run(nope, 'Сделал для вас демо-сайт')).ok, true, 'о сайте речи нет');
   assert.equal((await run(nope, T, await gone())).kind, 'site', 'старый текст про уже убранный сайт');
+  const doubt = (h) => run(nope, 'Заметил, что у вас нет сайта.', lead({ webSearch: { at: Date.now(), wrong: [h] } }));
+  assert.equal((await doubt('jannadart.tilda.ws')).kind, 'unknown'); assert.equal((await doubt('a.clients.site')).ok, true);
 });
 
 // ── рассылка целиком ──

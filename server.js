@@ -2697,7 +2697,7 @@ export const ready = new Promise((resolve, reject) => {
   startUpdateLoop(); // проверка новой версии на GitHub каждую минуту
   // карточки «без сайта», которые поиском ещё не проверены: тихо, без окон; капча останавливает до завтра
   if (SEARCH_WEB) {
-    setTimeout(() => confirmSites().catch((e) => console.error('Проверка найденных сайтов:', e.message)), 60e3).unref();
+    setTimeout(() => confirmSites().catch((e) => console.error('Проверка найденных сайтов:', e.message)), process.env.VITRINA_SITESEARCH === '1' ? 500 : 60e3).unref();
     let last = 0;
     const tick = () => {
       if (ws.running || searching || isBlocked() || Date.now() - last < (ws.blocked || ws.stop ? 20 : 0.5) * 3600e3) return;

@@ -136,3 +136,10 @@ test('перепроверка не выбрасывает свои сайты, 
   assert.equal(await check('Жемчужина', 'SPA-процедуры', 'https://homegem.ru', 'Жемчужина Жилья'), 'wrong');
   assert.equal(await check('Staf tattoo', 'Тату-услуги', 'https://obuchenietattoo.tilda.ws', 'Тату Школа'), 'wrong');
 });
+
+test('страница с его телефоном, но про другое: не сайт, но запоминаем', async () => {
+  const r = await pickSite(['https://homegem.ru/'], barber, { fetchPage: async (url) => ({ url, html: `<title>Жильё</title>${tel1}` }) });
+  assert.deepEqual([r.site, r.doubt], ['', 'homegem.ru']);
+  assert.deepEqual(sitePatch(barber, r).webSearch.wrong, ['homegem.ru']);
+  assert.equal(verdict('Gentlemen&#x27;s Lab', ''), 'phone');
+});
