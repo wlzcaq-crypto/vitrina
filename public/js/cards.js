@@ -21,9 +21,10 @@ export function siteBadge(l, { reasons = 2 } = {}) {
   if (p === 'unknown') text = 'Сайт: неизвестно';
   if (p === 'site_bad' && l.site?.issues?.length && reasons) extra = l.site.issues.slice(0, reasons).map((i) => i.t).join(', ');
   if ((p === 'site_dead' || p === 'site_unchecked') && l.site?.issues?.length && reasons) extra = l.site.issues[0].t;
+  const made = l.contacts?.website && l.site?.made ? `<em class="bk" data-tip="Сайт собран на ${esc(l.site.made)}. Часто это готовый шаблон: можно предложить свой дизайн">на ${esc(l.site.made)}</em>` : '';
   const bk = l.booking ? `<em class="bk" data-tip="${esc(l.booking.via && l.booking.via !== 'yandex' && l.booking.via !== 'other' ? 'Онлайн-запись через ' + l.booking.via : 'Онлайн-запись на картах')}">запись онлайн</em>` : '';
   const ch = l.chain || (l.branchCount || 1) >= 3 ? `<em class="bk" data-tip="${esc((l.branchCount || 1) >= 3 ? 'Сеть: ' + ((l.branchCount || 0) > 3 ? l.branchCount + ' филиалов' : 'несколько филиалов') : 'Сеть')}">сеть</em>` : '';
-  return `<div class="site ${cls}"><i class="dot"></i><span>${esc(text)}</span>${bk}${ch}${extra ? `<small>${esc(extra)}</small>` : ''}</div>`;
+  return `<div class="site ${cls}"><i class="dot"></i><span>${esc(text)}</span>${made}${bk}${ch}${extra ? `<small>${esc(extra)}</small>` : ''}</div>`;
 }
 
 // Сборщик в Vercel: открыли демо, оставили заявку, нажали «позвонить»

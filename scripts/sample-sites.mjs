@@ -7,9 +7,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildConfig } from '../lib/sitegen/content.js';
 import { renderSite } from '../lib/sitegen/render.js';
-import { WORK_NICHE } from '../lib/sitegen/work-niches.js';
+import { WORK_NICHE as WN } from '../lib/sitegen/work-niches.js';
+import { PLACE_NICHE } from '../lib/sitegen/place-niches.js';
 import { TEMPLATES, CALM, templateFor } from '../lib/sitegen/themes.js';
 
+const WORK_NICHE = { ...WN, ...PLACE_NICHE };
 const U = (id) => `https://images.unsplash.com/photo-${id}?w=1600&q=75&auto=format&fit=crop`;
 const PHOTOS = {
   barber: ['1503951914875-452162b0f3f1', '1585747860715-2ba37e788b70', '1599351431202-1e0f0137899a', '1621605815971-fbc98d665033', '1517433670267-08bbd4be890f'],
@@ -29,6 +31,8 @@ const NAMES = {
   fitness: 'Железный Двор', yoga: 'Асана', auto: 'Гараж 24', generic: 'Мастерская Точка', relief: 'Дом и Мебель', showroom: 'Дом и Мебель',
   ceiling: 'Небо Дома', furniture: 'Кухни Лада', repair: 'Магия Ремонта', windows: 'Топ Окна',
   master: 'Мастер Рядом', clean: 'Чистый Четверг', floor: 'Паркет и Дом', garden: 'Зелёный Двор', flowers: 'Мята и Пион', pets: 'Шерсть Дыбом', photo: 'Студия Свет', sauna: 'Русская Баня',
+  dental: 'Белый Кит', vet: 'Добрый Доктор', gaming: 'Пятый Уровень', cowork: 'Рабочая Среда', hotel: 'Отель Волга', law: 'Право и Дело',
+  realty: 'Свой Адрес', edu: 'Пятёрка', expert: 'Школа Анны Беловой', kidsclub: 'Капитошка', shop: 'Полезные Вещи',
 };
 // 20 позиций прайса на нишу: [категория, название, цена, описание]
 const GOODS = {

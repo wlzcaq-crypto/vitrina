@@ -2,12 +2,13 @@
 // Без DOM и сети: один и тот же текст показывают окно программы и сервер.
 // Клиенту не пишем, что просмотры видны. О правках говорить можно: панель «Редактировать» сама предупреждает, что автор их увидит.
 import { hotOf } from './today-rules.js';
+import { withName } from './owner.js';
 
 const HELLO = 'Здравствуйте!';
 
 export function hotText(l, s = {}, h = hotOf(l)) {
   const n = (l.touches || []).length, about = /[«»"]/.test(l.name) ? '' : ` для «${l.name}»`; // «Студия «Лён»» выглядит ошибкой, без имени тоже понятно
-  const out = (short, ...full) => (s.shortMsg ? `${HELLO} ${short}` : [HELLO, ...full].join('\n\n'));
+  const out = (short, ...full) => withName(s.shortMsg ? `${HELLO} ${short}` : [HELLO, ...full].join('\n\n'), l);
   if (h?.edited)
     return out(`Увидел ваши правки в демо-сайте${about}. Учту их в вашем сайте. Обсудим, что ещё на нём нужно?`,
       `Увидел ваши правки в демо-сайте${about}. Учту их, когда буду делать ваш сайт.`, 'Обсудим, что ещё на нём нужно?');

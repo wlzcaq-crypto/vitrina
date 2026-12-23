@@ -133,3 +133,14 @@
   .builder .b-body{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 50vh}
   .builder .b-side{border-right:0;border-bottom:1px solid var(--line,rgba(237,237,237,.08))}
 }
+
+/* логотип и цвет */
+.builder .b-logo{display:grid;place-items:center;min-height:84px;padding:14px;border-radius:8px;border:1px solid var(--line,rgba(237,237,237,.08))}
+.builder .b-logo img,.builder .b-logo i{display:block;height:44px;max-width:100%;object-fit:contain}
+.builder .b-logo i{background:currentColor;-webkit-mask:center/contain no-repeat;mask:center/contain no-repeat}
+.builder .b-check{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:18px;cursor:pointer}
+.builder .b-check input{margin:2px 0 0;flex:none}
+.builder .b-dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:7px;border:1px solid rgba(255,255,255,.3)}
+.builder label.btn.off{opacity:.45;pointer-events:none}
+.builder button.b-photo{padding:0;cursor:pointer}
+.builder button.b-photo:has(img.err){display:none}

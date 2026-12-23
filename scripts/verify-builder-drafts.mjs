@@ -5,6 +5,9 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import * as themes from '../lib/sitegen/themes.js';
 import { sectionOrder } from '../lib/sitegen/defaults.js';
+import { placeThumbs, PLACE_THUMB_NAMES } from '../lib/sitegen/place-theme.js';
+import * as logo from '../lib/sitegen/logo.js';
+import { cleanLogo, readLogo } from '../lib/sitegen/logo-pixels.js';
 import { applyChanges, describeChange } from '../lib/sitegen/words.js';
 import { renderSite, normalizeConfig } from '../lib/sitegen/render.js';
 
@@ -17,7 +20,7 @@ function harness(mock){
   const dom=new Map(), get=key=>{if(!dom.has(key))dom.set(key,element());return dom.get(key);};
   const root=get('#builder-root'); root.firstElementChild=element();
   const msgs=[]; const state={leads:new Map(['A','B'].map(id=>[id,{id,name:id,source:'manual'}])), settings:{has:{ai:true,vercelToken:true},autoPublish:false}};
-  const ctx=vm.createContext({...themes,applyChanges,describeChange,renderSite,normalizeConfig,sectionOrder,api:mock,structuredClone,confirm:()=>true,
+  const ctx=vm.createContext({...themes,...logo,placeThumbs,PLACE_THUMB_NAMES,cleanLogo,readLogo,applyChanges,describeChange,renderSite,normalizeConfig,sectionOrder,api:mock,structuredClone,confirm:()=>true,
     document:{addEventListener(){},querySelector(){},getElementById(){}},window:{addEventListener(){}},ResizeObserver:class {observe(){}disconnect(){}},
     $:get,$$:()=>[],esc:s=>String(s??''),icon:()=>'',debounce:()=>()=>{},copyText(){},verifiedDemoUrl:()=>'',toast:s=>msgs.push(s),
     state,upsert(){},invalidateMessage(){},openDrawer(){},location:{origin:'http://local.invalid'}});
