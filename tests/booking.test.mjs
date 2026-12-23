@@ -61,7 +61,7 @@ test('настоящий сайт: заявка, занятость, доста�
   const port = 20000 + (process.pid % 20000), at = `http://localhost:${port}/zayavka.php`;
   const srv = spawn('php', ['-d', `sendmail_path=cat >> ${mail}`, '-S', `localhost:${port}`, '-t', site], { stdio: 'ignore', env: { ...process.env, https_proxy: '', HTTPS_PROXY: '' } });
   t.after(() => { srv.kill(); tg.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  for (let i = 0; i < 50; i++) { try { await fetch(at + '?busy=1'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  for (let i = 0; i < 150; i++) { try { await fetch(at + '?busy=1'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
   fs.copyFileSync(crt, path.join(site, 'zayavka-data', 'ca.pem'));
 
   let jar = '';
@@ -75,6 +75,9 @@ test('настоящий сайт: заявка, занятость, доста�
   const lead = async (f) => { const r = await fetch(at, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Пётр <b>', phone: '+7 (912) 000-11-22', svc: 'Стрижка', agree: 1, text: 'Услуга: Стрижка\nТелефон: +7 (912) 000-11-22', ...f }) }); return [r.status, await r.json()]; };
   const day = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
   const busy = async () => (await (await fetch(at + '?busy=1')).json());
+
+  // ответ приходит раньше, чем сервер закончил рассылку: перед правкой файла ждём, пока он освободится
+  const idle = () => page('?soglasie');
 
   // вход
   assert.match((await page('', { csrf: 'нет', code, pass: 'длинный-пароль' })).html, /устарела/);
@@ -126,10 +129,11 @@ test('настоящий сайт: заявка, занятость, доста�
   await busy();
   assert.match((await page()).html, /Не всем дошло/);
   down = false;
+  await idle();
   const base = path.join(site, 'zayavka-data', 'baza.php'), raw = fs.readFileSync(base, 'utf8');
   assert.ok(raw.startsWith('<?php exit; ?>\n') && !raw.slice(15).includes('<'));
   fs.writeFileSync(base, raw.replace(/"last":\d+/g, '"last":1'));
-  await busy(); await busy();
+  await busy(); await busy(); await idle();
   assert.equal(sent.filter((x) => x[1].startsWith('Заявка')).length, 3);
   assert.equal((fs.readFileSync(mail, 'utf8').match(/^To:/gm) || []).length, 3);
 

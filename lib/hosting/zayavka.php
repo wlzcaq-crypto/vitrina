@@ -126,13 +126,17 @@ function leadText(array $d, array $l, bool $short): string {
     $t .= $short ? trim(($l['when'] ? 'Когда: ' . $l['when'] : '') . "\nИмя и телефон по ссылке ниже") : $l['text'];
     return $t . ($d['url'] ? "\n\nПринять или отклонить: " . leadUrl($d, $l) : '');
 }
+function isDue(array $l, int $now): bool { return $l['at'] >= $now - 86400 && $l['try'] < 6 && $l['last'] <= $now - 60 * (2 ** $l['try'] - 1); }
 /** Отправляет то, что ещё не дошло. Не вышло: повторит при следующих заходах на сайт, до 6 раз за сутки. */
 function flushQueue(): void {
     $now = time(); $work = [];
+    // обычный заход на сайт: отправлять нечего, файл не трогаем
+    $d = db(); $all = array_keys(targets($d));
+    if (!array_filter($d['leads'], fn($l) => isDue($l, $now) && array_diff($all, $l['done']))) return;
     $snap = db(function (array &$d) use ($now, &$work) {
         $all = array_keys(targets($d));
         foreach ($d['leads'] as &$l) {
-            if ($l['at'] < $now - 86400 || $l['try'] >= 6 || $l['last'] > $now - 60 * (2 ** $l['try'] - 1)) continue;
+            if (!isDue($l, $now)) continue;
             $left = array_values(array_diff($all, $l['done']));
             if (!$left) continue;
             $l['try']++; $l['last'] = $now;
