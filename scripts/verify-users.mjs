@@ -91,7 +91,7 @@ try {
   let line = '', found = 0;
   const search = fetch(bob.base + '/api/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cities: ['Казань'], queries: ['барбершоп', 'салон красоты', 'кофейня'], provider: 'demo', siteFilter: 'all', limit: 500, checkSites: false }) }).then(async (r) => { for await (const c of r.body) { line += Buffer.from(c).toString(); found = line.split('"type":"lead"').length - 1; } });
   await until(() => found > 2, 'первые находки');
-  await act('uB:' + id);
+  await act('uB:' + id + ':7');
   await bob.call('/api/access/check', {});
   await search;
   assert.match(line, /"aborted":true/, 'поиск остановлен');
@@ -107,6 +107,7 @@ try {
   assert.equal((await bob.call('/api/outreach/send/start', { ids: [], confirm: true })).code, 423);
   await page.reload();
   await page.getByText('Доступ к Витрине закрыт').waitFor();
+  await page.getByText('Потом Витрина откроется сама').waitFor();
   await shot('доступ-закрыт');
   await page.click('#appeal .acc');
   await page.getByText('Напишите сообщение').waitFor();
@@ -129,6 +130,16 @@ try {
   down = false;
   console.log('PASS доступ закрыт: экран, рассылка недоступна, база цела');
 
+  // срок вышел, связи с сервером нет: открывается всё равно
+  await bob.stop();
+  const inst = path.join(bob.dir, 'install.json'), was = fs.readFileSync(inst, 'utf8');
+  fs.writeFileSync(inst, JSON.stringify({ ...JSON.parse(was), until: Date.now() - 1 }));
+  down = true;
+  bob = await start(4395, null, bob.dir);
+  assert.equal((await bob.call('/api/access')).blocked, false, 'срок бана вышел');
+  down = false;
+  await bob.call('/api/access/check', {});
+  assert.equal((await bob.call('/api/access')).blocked, true, 'сервер подтвердил: срок ещё идёт');
   await act('uU:' + id);
   await page.reload();
   await page.click('#lock-check');

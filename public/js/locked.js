@@ -12,7 +12,7 @@ export async function showLocked() {
   if (a.why === 'key') return showNeedKey(a);
   document.querySelectorAll('dialog[open]').forEach((d) => d.remove());
   $('#app').innerHTML = `<div class="empty lock"><h2>Доступ к Витрине закрыт</h2>
-<p>Автор программы закрыл доступ для этого компьютера. Поиск, рассылка и бот остановлены. Ваша база на месте: если доступ вернут, всё будет как было.</p>
+<p>Автор программы закрыл доступ для этого компьютера${a.until ? ` до ${new Date(a.until).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}. Потом Витрина откроется сама` : ''}. Поиск, рассылка и бот остановлены. Ваша база на месте: если доступ вернут, всё будет как было.</p>
 <form class="field" id="appeal"><label for="appeal-t">Считаете, что это ошибка? Напишите автору</label>
 <textarea class="txt" id="appeal-t" rows="5" maxlength="1000" placeholder="Кто вы и почему доступ нужно вернуть"></textarea>
 <p class="small muted">Сообщение придёт автору в Telegram вместе с названием этого компьютера и городом. Чтобы вам ответили, оставьте контакт.</p>
