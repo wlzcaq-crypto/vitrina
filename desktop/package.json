@@ -1,7 +1,7 @@
 {
   "name": "vitrina-desktop",
   "private": true,
-  "version": "0.5.8",
+  "version": "0.5.9",
   "description": "Оболочка Tauri для Витрины: окно WebView2 и встроенный сервер",
   "scripts": {
     "tauri": "tauri",
