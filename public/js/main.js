@@ -12,7 +12,7 @@ import { initScout } from './scout.js';
 import { initBulkDemo } from './bulkdemo.js';
 import { initUpdate } from './update.js';
 import { initTerms } from './terms.js';
-import { showLocked } from './locked.js';
+import { showLocked, watchLock } from './locked.js';
 import { initAssistant } from './assistant.js';
 import { initOutreach } from './outreach.js';
 import { showRecovered } from './backups.js';
@@ -113,6 +113,7 @@ function route() {
   initSend();
   initUpdate();
   initHubPoll();
+  watchLock();
   initScout();
   initAssistant();
   initBulkDemo();

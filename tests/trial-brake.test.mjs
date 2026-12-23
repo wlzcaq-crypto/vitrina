@@ -121,6 +121,7 @@ test('Стоп-кран во время подготовки: этому зав�
   await until(async () => !(await st()).inFlight); const s = await st();
   assert.equal(sent.length, 0); assert.equal(s.left, 2); assert.equal(s.errors.length, 0);
   assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.VITRINA_DATA_DIR, 'outreach-paused-v1.json'))).uncertain, null);
+  setup({ trial: false }); // отказы заодно включили осторожный темп: здесь проверяем не его
   await call('/send/resume', { confirm: true }); await ended(); assert.equal(sent.length, 2);
 });
 

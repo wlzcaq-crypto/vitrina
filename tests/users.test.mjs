@@ -55,6 +55,27 @@ test('скачивания: сумма по системам, раз в час, 
   assert.equal(h.gh.asked, n);
 });
 
+test('сообщение от закрытого: в бот, в карточку, до 5 в сутки, пропадает при возврате', async () => {
+  const h = await rig();
+  await ping(h, BOB, '1.1.1.1'); await ping(h, EVE, '2.2.2.2');
+  const write = (i, ip, appeal) => h.call('u', { i, appeal }, { ip });
+  assert.equal((await write(BOB, '1.1.1.1', 'пустите')).reason, 'open', 'доступ открыт: писать не о чем');
+  await act(h, 'uB:' + BOB + ':ip');
+  const n = h.sent.length;
+  assert.equal((await write(BOB, '1.1.1.1', '  Это <b>Боб</b>  ')).appeal, true);
+  assert.equal(h.sent.length, n + 1);
+  assert.match(h.sent[n].text, /PC-b, Казань, RU\n\nЭто <b>Боб<\/b>$/);
+  assert.deepEqual(h.sent[n].reply_markup.inline_keyboard[0].map((b) => b.callback_data), ['uc:' + BOB, 'uU:' + BOB]);
+  assert.match((await act(h, 'uc:' + BOB)).text, /Написал[\s\S]*Это &lt;b&gt;Боб/);
+  assert.equal((await write(EVE, '1.1.1.1', 'и я')).appeal, true, 'закрыт по IP: тоже может написать');
+  assert.equal((await write(BOB, '1.1.1.1', '   ')).reason, 'empty');
+  for (let i = 0; i < 4; i++) await write(BOB, '1.1.1.1', 'ещё');
+  assert.equal((await write(BOB, '1.1.1.1', 'шестое')).reason, 'many');
+  await act(h, 'uU:' + BOB);
+  await act(h, 'uB:' + BOB);
+  assert.doesNotMatch((await act(h, 'uc:' + BOB)).text, /Написал/);
+});
+
 test('закрыть и вернуть: только компьютер', async () => {
   const h = await rig();
   await ping(h, BOB, '1.1.1.1'); await ping(h, EVE, '1.1.1.1');
@@ -64,6 +85,23 @@ test('закрыть и вернуть: только компьютер', async 
   assert.equal((await ping(h, EVE, '1.1.1.1')).blocked, false);
   assert.equal((await act(h, 'uU:' + BOB)).toast, 'Доступ открыт');
   assert.equal((await ping(h, BOB, '1.1.1.1')).blocked, false);
+});
+
+test('бан на срок: дата видна, сам снимается, насовсем без даты', async () => {
+  const h = await rig(), day = 864e5;
+  await ping(h, BOB, '1.1.1.1');
+  assert.deepEqual((await act(h, 'uq:' + BOB)).kb.flat().map((b) => b.callback_data).filter((x) => x.startsWith('uB')).map((x) => x.slice(28)), ['1', '1:ip', '7', '7:ip', '30', '30:ip', '0', '0:ip']);
+  assert.match((await act(h, 'uB:' + BOB + ':7:ip')).text, /откроется сам/);
+  const r = await ping(h, BOB, '1.1.1.1');
+  assert.ok(r.blocked && Math.abs(r.until - Date.now() - 7 * day) < 5000);
+  assert.ok(Math.abs(JSON.parse(h.H('ubi').get('1.1.1.1')).until - Date.now() - 7 * day) < 5000);
+  // срок вышел
+  h.H('ub').set(BOB, JSON.stringify({ at: 1, until: Date.now() - 1 })); h.H('ubi').clear();
+  assert.equal((await ping(h, BOB, '1.1.1.1')).blocked, false);
+  assert.doesNotMatch((await act(h, 'uc:' + BOB)).text, /Доступ закрыт/);
+  assert.equal(h.H('ub').size, 0);
+  assert.match((await act(h, 'uB:' + BOB + ':0')).text, /насовсем/);
+  assert.equal((await ping(h, BOB, '1.1.1.1')).until, 0);
 });
 
 test('закрыть с IP: новая установка тоже закрыта, срок 30 дней, возврат снимает всё', async () => {

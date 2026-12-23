@@ -23,8 +23,8 @@ const card=snapshot(manual,cfg,now,true);
 const hash=crypto.createHash('sha256').update(secret+':tg').digest('hex');
 const res=(j,status=200)=>({ok:status===200,status,json:async()=>j});
 const readText = s => s.match(/<code>([\s\S]*?)<\/code>/)?.[1]?.replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&');
-test('Ready pack: all six relevant variants and fifteen reply texts, no private fields or notes',()=>{
- const p=card.lc.dr;assert.equal(Object.keys(p).length,21);for(const k of Object.keys(DRAFT_LABELS)) assert.ok(p[k]);
+test('Ready pack: all six relevant variants and seventeen reply texts, no private fields or notes',()=>{
+ const p=card.lc.dr;assert.equal(Object.keys(p).length,23);for(const k of Object.keys(DRAFT_LABELS)) assert.ok(p[k]);
  assert.equal(p.mix,saved);assert.equal(card.lc.du,addr);assert.equal(card.li.pi,1);
  assert.ok(!JSON.stringify(p).includes('DO_NOT_COPY')); assert.ok(!JSON.stringify(p).includes('SECRET_MARKER_NEVER'));});
 test('No bluff: legacy URL proof and unavailable variants; no draft data sent to older hub',()=>{

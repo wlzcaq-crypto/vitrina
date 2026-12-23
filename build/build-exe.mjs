@@ -67,6 +67,8 @@ function walk(dir) {
 }
 const assets = {};
 for (const dir of ['public', 'lib/sitegen']) for (const f of walk(path.join(ROOT, dir))) assets[rel(f)] = f;
+// приём заявок для настоящего сайта (lib/hosting.js)
+assets['lib/hosting/zayavka.php'] = path.join(ROOT, 'lib', 'hosting', 'zayavka.php');
 // модули бота, которые программа выкладывает в ваш Vercel (lib/hub.js)
 for (const f of sources((x) => fs.readFileSync(path.join(ROOT, x), 'utf8')).keys()) assets[f] = path.join(ROOT, f);
 console.log(`Встроенных файлов: ${Object.keys(assets).length}`);

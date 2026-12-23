@@ -60,9 +60,9 @@ function stateHtml(l) {
   const st = c?.state || 'load';
   const text = {
     load: `Читаю переписку в ${n}…`, ok: 'Обновляется сама', wait: 'Обновляется сама', pause: 'Обновление на паузе',
-    busy: 'Программа сейчас пишет другим, обновлю сразу после', none: `Чат в ${n} не нашёлся`, error: `Не получилось прочитать ${n}${c?.note ? `: ${c.note}` : ''}`,
+    busy: 'Программа сейчас пишет другим, обновлю сразу после', none: `Чат в ${n} не нашёлся`, channel: 'Это канал заведения, а не личный Telegram', error: `Не получилось прочитать ${n}${c?.note ? `: ${c.note}` : ''}`,
   }[st];
-  return `<i class="ch-dot ${st === 'ok' || st === 'wait' ? 'on' : st === 'error' || st === 'none' ? 'bad' : ''}"></i><span>${esc(text)}</span>`;
+  return `<i class="ch-dot ${st === 'ok' || st === 'wait' ? 'on' : st === 'error' || st === 'none' || st === 'channel' ? 'bad' : ''}"></i><span>${esc(text)}</span>`;
 }
 // подсказки под полем: ошибка черновика, на что посмотреть, вариант нейросети, который ещё не в поле
 function sideHtml(l) {
@@ -176,7 +176,7 @@ async function watch(key) {
     let r;
     try { r = await api('/api/outreach/chat/sync', { body: { id, ch } }); } catch (e) { r = null; const c = chats.get(key); chats.set(key, { ...c, state: 'error', note: e.message }); paint(id); }
     if (r) take(id, r);
-    await nap(!r || ['error', 'none', 'login'].includes(r.state) ? 30000 : EVERY);
+    await nap(!r || ['error', 'none', 'login', 'channel'].includes(r.state) ? 30000 : EVERY);
   }
   if (loop === my) loop = null;
 }

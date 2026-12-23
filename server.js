@@ -36,6 +36,7 @@ import { checkPhotos } from './lib/photo-check.js';
 import { createBulkDemo, demoParallel, cleanParallel } from './lib/bulk-demo.js';
 import { createSlots } from './lib/slots.js';
 import { buildPack, packName } from './lib/leadpack.js';
+import { buildHosting, hostName } from './lib/hosting.js';
 import { newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
 import { createScout, cleanScout } from './lib/scout.js';
@@ -52,14 +53,14 @@ import { wantOffer, withWantPreview } from './lib/want.js';
 import { applyEdit } from './lib/edit.js';
 import { planWords } from './lib/sitewords.js';
 import { weakPoints } from './lib/weak.js';
-import { pickQuotes } from './lib/sitegen/quotes.js';
+import { pickQuotes, rateStaff } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
 import { createSiteFinder, needsSiteSearch, needsSiteRecheck, recheckFound, recheckPatch, sitePatch, isFreePage } from './lib/findsite.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending, sendingNow, sendBusy } from './lib/outreach.js';
 import { check as checkUpdate, updateApi, startUpdateLoop, REPO as UPDATE_REPO, install as installUpdate, status as updStatus } from './lib/updater.js';
-import { accessInfo, check as checkAccess, forget as forgetInstall, isBlocked, setKey, startUsage } from './lib/usage.js';
+import { accessInfo, appeal, check as checkAccess, forget as forgetInstall, isBlocked, requestAccess, setKey, startUsage } from './lib/usage.js';
 import { updateHold } from './lib/update-hold.js';
 import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
@@ -572,6 +573,8 @@ function applyDetails(lead, d) {
   if (Array.isArray(d.reviewTexts) && d.reviewTexts.length) {
     patch.weak = weakPoints(d.reviewTexts);
     patch.quotes = pickQuotes(d.reviewTexts, patch.staff || lead.staff || []);
+    const staff = patch.staff || lead.staff || [];
+    if (staff.length) patch.staff = rateStaff(staff, d.reviewTexts);
     patch.reviewsReadAt = Date.now();
     patch.reviewsRead = d.reviewTexts.length;
   }
@@ -765,7 +768,7 @@ function checkNewLead(draft) {
 
 // ───────── поиск (поток NDJSON) ─────────
 
-async function runSearch(req, res, body) {
+async function runSearch(req, res, body, me = {}) {
   const s = store.settings();
   const cities = (body.cities || []).map((c) => String(c).trim()).filter(Boolean);
   const queries = (body.queries || []).map((q) => String(q).trim()).filter(Boolean);
@@ -798,6 +801,7 @@ async function runSearch(req, res, body) {
   const ctl = new AbortController();
   const signal = ctl.signal;
   res.on('close', () => ctl.abort());
+  me.stop = () => ctl.abort();
 
   if (!find && (!cities.length || !queries.length)) {
     send({ type: 'error', message: 'Выберите город и хотя бы один запрос' });
@@ -1648,6 +1652,24 @@ async function api(req, res, url) {
     if (process.env.VITRINA_NO_UPDATES !== '1') checkUpdate().catch(() => {});
     return json(res, 200, accessInfo());
   }
+  if (p === '/api/access/request' && m === 'POST') {
+    try {
+      await requestAccess((await readBody(req)).text);
+      return json(res, 200, accessInfo());
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+  // закрыли доступ: написать автору в бот. Другое отсюда не отправить
+  if (p === '/api/access/appeal' && m === 'POST') {
+    if (!isBlocked()) return json(res, 400, { error: 'Доступ уже открыт. Нажмите «Проверить снова».' });
+    try {
+      await appeal((await readBody(req)).text);
+      return json(res, 200, { ok: true });
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
   if (p === '/api/access/forget' && m === 'POST') {
     try {
       await forgetInstall();
@@ -1707,8 +1729,9 @@ async function api(req, res, url) {
     const b = await readBody(req);
     const terms = { edition: String(b.edition || '').replace(/\D/g, '').slice(0, 6), app: VERSION, at: Date.now(), data: b.data === true };
     store.updateSettings({ terms });
-    checkAccess().catch(() => {});
-    return json(res, 200, terms);
+    // первый запуск: сразу узнаём, нужен ли ключ. Нет связи: долго не держим
+    await Promise.race([checkAccess().catch(() => {}), sleep(6000)]);
+    return json(res, 200, { ...terms, locked: isBlocked() });
   }
 
   if (p === '/api/settings' && m === 'PUT') {
@@ -1916,7 +1939,7 @@ async function api(req, res, url) {
     const list = (x) => (Array.isArray(x) ? x : []).map(String).slice(0, 3).join(', ');
     const me = { what: [list(b.queries), list(b.cities)].filter(Boolean).join(', ').slice(0, 120), bot: b.fromBot === true };
     searches.add(me);
-    try { return await runSearch(req, res, b); } finally { searching--; searches.delete(me); }
+    try { return await runSearch(req, res, b, me); } finally { searching--; searches.delete(me); }
   }
   // что программа делает прямо сейчас (рассылка и мессенджеры: /api/outreach, поиск из бота знает сам бот)
   if (p === '/api/running' && m === 'GET') {
@@ -2328,6 +2351,25 @@ async function api(req, res, url) {
       res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="site-${id}.zip"; filename*=UTF-8''${encodeURIComponent(path.basename(path.dirname(f)).replace(/ \([^)]*\)$/, '') + '.zip').replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`, 'content-length': fs.statSync(f).size, 'cache-control': 'no-store' });
       return fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
     }
+    // Сайт для обычного хостинга: страница, приём заявок и занятость, см. lib/hosting.js
+    if (sub === 'hosting' && !parts[4] && m === 'POST') {
+      if (!lead.demo?.config) return json(res, 400, { error: 'Сначала соберите сайт в конструкторе' });
+      if (packing.has('h' + id)) return json(res, 409, { error: 'Сайт уже собирается' });
+      packing.add('h' + id);
+      try {
+        const out = await buildHosting({ lead, config: (await ensureConfig(lead)).config, dir: orderDir(ORDERS_DIR, lead), code: lead.hosting?.code || '' });
+        const cur = store.patchLead(id, { hosting: { at: Date.now(), code: out.code } });
+        return json(res, 200, { ...out, lead: withDemoInfo(cur) });
+      } finally {
+        packing.delete('h' + id);
+      }
+    }
+    if (sub === 'hosting' && parts[4] === 'file' && m === 'GET') {
+      const f = path.join(orderDir(ORDERS_DIR, lead), `${hostName}.zip`);
+      if (!fs.existsSync(f)) return json(res, 404, { error: 'Сначала соберите сайт' });
+      res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="hosting-${id}.zip"; filename*=UTF-8''${encodeURIComponent(hostName + '.zip')}` });
+      return fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
+    }
     // Папка с файлами заказа в проводнике
     if (sub === 'order' && parts[4] === 'reveal' && m === 'POST') {
       const dir = orderDir(ORDERS_DIR, lead);
@@ -2536,7 +2578,8 @@ async function api(req, res, url) {
       }
       if (act === 'html' && m === 'GET') {
         if (!lead.demo?.config) return json(res, 404, { error: 'Демо ещё не создано' });
-        const html = renderSite(lead.demo.config);
+        // плашку «демо» убрали, значит файл берут для настоящего сайта: форма ждёт рядом zayavka.php
+        const html = renderSite({ ...lead.demo.config, ...(lead.demo.config.meta?.ribbon === false ? { live: 'zayavka.php' } : {}) });
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'content-disposition': `attachment; filename="${lead.demo.slug || 'site'}.html"`,
@@ -2709,7 +2752,8 @@ export const ready = new Promise((resolve, reject) => {
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
   // отметка для автора и закрытие доступа: рассылка встаёт на паузу, бот отключается, база не меняется
   startUsage((blocked) => {
-    if (blocked) { pauseSending(); bulkDemo.stop(); }
+    // найденное уже в базе: поиск останавливаем и сразу пишем базу на диск, чтобы ничего не пропало
+    if (blocked) { pauseSending(); bulkDemo.stop(); for (const x of searches) x.stop?.(); store.flushNow(); }
     Promise.resolve(blocked && stopBot()).catch(() => {}).then(() => restartBot()).catch(() => {});
   });
   demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)

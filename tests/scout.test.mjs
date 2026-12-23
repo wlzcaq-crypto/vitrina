@@ -77,7 +77,7 @@ test('жалоба сохраняется, приходит один раз, с�
   assert.equal(w.sent.length, 1, 'тот же отзыв второй раз не повод');
   const real = Date.now();
   const text = templateMessage({ ...l, badReview: { ...l.badReview, date: real - DAY, at: real } }, {}, 'mix', '');
-  assert.match(text, /в свежем отзыве на картах человек пишет, что не смог до вас дозвониться/);
+  assert.match(text, /В свежем отзыве человек пишет, что не смог до вас дозвониться/);
   assert.equal(text.includes('—'), false);
 });
 test('ночью молчим, утром присылаем; уже написали: не присылаем', async () => {

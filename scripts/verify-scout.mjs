@@ -100,7 +100,7 @@ try {
   await pg.waitForSelector('.td-g.occasion .td-row');
   assert.equal(await pg.locator('.td-g.occasion .td-row').count(), 3); await shot('today');
   await pg.locator('.td-row', { hasText: 'Локон' }).locator('[data-act="td-go"]').click();
-  await pg.waitForFunction(() => [...document.querySelectorAll('#drawer textarea')].some((x) => /в свежем отзыве/.test(x.value)), null, { timeout: 15000 }); await shot('message');
+  await pg.waitForFunction(() => [...document.querySelectorAll('#drawer textarea')].some((x) => /в свежем отзыве/i.test(x.value)), null, { timeout: 15000 }); await shot('message');
   await pg.goto(U + '/#/settings?s=search'); await pg.reload();
   await pg.waitForSelector('#sc-on'); await pg.locator('#scout-card').scrollIntoViewIfNeeded(); await shot('settings');
   await pg.fill('#sc-city', 'Сам'); await pg.press('#sc-city', 'Enter');

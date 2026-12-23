@@ -49,6 +49,10 @@ test('отключить и включить; закрытый компьюте�
   await act(h, 'uB:' + BOB);
   assert.equal((await ping(h, EVE, key)).key, 'off');
   assert.equal((await up(h, BOB, key)).reason, 'blocked');
+  h.H('ub').set(BOB, JSON.stringify({ at: 1, until: Date.now() - 1 }));
+  assert.notEqual((await up(h, BOB, key)).reason, 'blocked', 'срок бана вышел: обновления приходят');
+  h.H('ub').set(BOB, JSON.stringify({ at: 1, until: Date.now() + 9e5 }));
+  assert.equal((await up(h, BOB, key)).reason, 'blocked');
 });
 
 test('режим: по умолчанию выключен, автору ключ не нужен, видно, кого заденет', async () => {
@@ -56,12 +60,12 @@ test('режим: по умолчанию выключен, автору клю�
   assert.equal((await ping(h, BOB)).need, '');
   assert.match((await act(h, 'uk:m')).text, /Без ключа за неделю заходили: <b>1<\/b> \(PC-b\)/);
   await act(h, 'uk:M:all');
-  assert.equal((await ping(h, BOB)).need, 'all');
+  assert.equal((await ping(h, EVE)).need, 'all', 'пришла уже после включения');
   assert.equal((await ping(h, ME)).key, 'ok');
   await act(h, 'uk:M:мусор');
-  assert.equal((await ping(h, BOB)).need, 'all');
+  assert.equal((await ping(h, EVE)).need, 'all');
   await act(h, 'uk:M:no');
-  assert.equal((await ping(h, BOB)).need, '');
+  assert.equal((await ping(h, EVE)).need, '');
   assert.equal((await h.call('u', { do: 'uk:n' })).code, 401, 'без ключа сборщика ключи не создать');
 });
 
@@ -110,4 +114,52 @@ test('отзыв согласия освобождает место, новый 
   assert.equal((await ping(h, EVE, a.key)).key, 'ok');
   await ping(h, EVE, b.key);
   assert.equal((await ping(h, BOB, a.key)).key, 'ok');
+});
+
+const want = (h, i, t) => h.call('u', { i, want: t, h: 'PC-' + i[0] }, { ip: '1.1.1.9' });
+
+test('вход по запросу: одобрили, отказали, доступ держится и после обновления', async () => {
+  const h = await rig();
+  await act(h, 'uk:M:all');
+  assert.deepEqual([(await ping(h, BOB, '', { q: 1 })).need, (await ping(h, BOB, '', { q: 1 })).ask], ['all', '']);
+  assert.equal((await want(h, BOB, '  ')).reason, 'empty');
+  assert.equal((await want(h, BOB, 'Боб <друг>')).want, true);
+  const m = h.sent.at(-1);
+  assert.match(m.text, /Просит доступ[\s\S]*Боб <друг>/);
+  assert.deepEqual(m.reply_markup.inline_keyboard[0].map((b) => b.callback_data), ['uk:y:' + BOB, 'uk:x:' + BOB]);
+  assert.equal((await ping(h, BOB, '', { q: 1 })).ask, 'wait');
+  assert.ok(buttons(await act(h, 'us:0')).includes('uk:q:0'));
+  assert.match((await act(h, 'uc:' + BOB)).text, /Просит доступ[\s\S]*Боб &lt;друг&gt;/);
+  await act(h, 'uk:x:' + BOB);
+  assert.equal((await ping(h, BOB, '', { q: 1 })).ask, 'no');
+  assert.ok(!buttons(await act(h, 'us:0')).includes('uk:q:0'), 'отказ из очереди уходит');
+  assert.equal((await act(h, 'uk:y:' + BOB)).toast, 'Одобрено');
+  const r = await ping(h, BOB, '', { q: 1 });
+  assert.equal(r.key, 'ok');
+  assert.match(r.k, /^VT-/);
+  assert.equal((await ping(h, BOB, r.k, { q: 1, v: '0.9.0' })).key, 'ok');
+  assert.equal((await ping(h, EVE, r.k, { q: 1 })).key, 'full', 'чужому компьютеру выданный ключ не подходит');
+  assert.equal((await act(h, 'uk:y:' + BOB)).toast, 'На этот запрос уже ответили');
+});
+
+test('вход по запросу: кто уже пользуется, остаётся; забаненному и лишним запросам отказ', async () => {
+  const h = await rig(), DAN = id('d');
+  await ping(h, BOB); await ping(h, EVE);
+  await act(h, 'uB:' + EVE);
+  assert.match((await act(h, 'uk:M:all')).toast, /уже пользуется: 1$/);
+  assert.equal((await ping(h, BOB, '', { q: 1 })).key, 'ok');
+  assert.equal((await ping(h, BOB)).need, '', 'версия без запросов: ключ от неё не требуем');
+  assert.equal((await ping(h, EVE, '', { q: 1 })).key, '');
+  assert.equal((await want(h, EVE, 'пустите')).reason, 'blocked');
+  assert.equal((await ping(h, ME)).key, 'ok');
+  await ping(h, DAN);
+  for (let i = 0; i < 5; i++) assert.equal((await want(h, DAN, 'я')).want, true);
+  assert.equal((await want(h, DAN, 'я')).reason, 'many');
+  // отключили выданный ключ: доступ закрыт, новое одобрение возвращает
+  const { k } = await ping(h, BOB, '', { q: 1 }), kid = buttons(await act(h, 'uc:' + BOB)).find((b) => b.startsWith('uk:c:')).slice(5);
+  await act(h, 'uk:off:' + kid);
+  assert.equal((await ping(h, BOB, k, { q: 1 })).key, 'off');
+  await want(h, BOB, 'верните'); await act(h, 'uk:y:' + BOB);
+  const again = await ping(h, BOB, k, { q: 1 });
+  assert.ok(again.key === 'ok' && again.k && again.k !== k);
 });

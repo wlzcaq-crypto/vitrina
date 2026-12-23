@@ -60,7 +60,7 @@ test('в списке только те, кто открывал сам и не 
 });
 test('«Написать» кладёт текст в поле, без кнопки ничего не уходит', async () => {
   await page.click('.td-row[data-id=hot1] [data-act=td-go]'); await page.waitForSelector('#drawer.on #ch-text');
-  assert.match(await page.inputValue('#ch-text'), /Это снова я, насчёт сайта\. Демо/);
+  assert.match(await page.inputValue('#ch-text'), /Это снова я, насчёт сайта\. То, что я присылал/);
   await page.waitForFunction(() => document.querySelector('#msg-text')?.value.includes('насчёт сайта'));
   assert.match(await page.innerText('#drawer'), /Сейчас у них \d\d:\d\d/);
   assert.deepEqual(sent(), []); await shot('карточка');

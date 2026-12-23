@@ -15,6 +15,7 @@ const vk = (out, t) => `<div class="ConvoStack ${out ? 'ConvoStack--out' : ''}">
 const wa = (cls, t, icon = '') => `<div class="${cls}"><div class="copyable-text"><span class="selectable-text"><span>${t}</span></span></div><span>12:00</span>${icon && `<span data-icon="${icon}">i</span>`}</div>`;
 // WhatsApp с 22.12.2026: классов message-in / message-out нет
 const wn = (side, t, { aria = [], tail = '' } = {}) => `<div role="row"><div data-testid="conv-msg-X" style="display:flex;justify-content:${side === 'R' ? 'flex-end' : 'flex-start'}"><div data-testid="msg-container" style="width:200px">${tail && `<span data-icon="${tail}">i</span>`}${aria.map((a) => `<span aria-label="${a}"></span>`).join('')}<div class="copyable-text"><span data-testid="selectable-text" class="selectable-text"><span>${t}</span></span></div><span>12:00</span></div></div></div>`;
+const mx = (out, t, icon = '', attr = '') => `<div class="messageWrapper svelte-x"><div data-bubbles-variant="${out ? 'outgoing' : 'incoming'}"><span data-message-markup ${attr}>${t}</span><span class="meta">12:00 ${icon}</span></div></div>`;
 const pages = {
   wanew: '<div id="main" style="width:800px"><div role="row"><div data-testid="conv-msg-0"><div data-testid="system_message">Сообщения защищены</div></div></div>' + wn('R', 'Сделал сайт', { aria: ['Вы:', ' Прочитано '], tail: 'tail-out' }) + wn('L', 'Спасибо', { aria: ['Салон Красоты:'], tail: 'tail-in' }) + wn('L', 'не нужен') + wn('R', 'Понял', { aria: [' Отправлено '] }) + '</div>',
   waodd: '<div id="main"><div role="row"><div data-testid="что-то-новое">Текст</div></div></div>',
@@ -26,6 +27,12 @@ const pages = {
   tgreject: tg(b('is-out is-sent', 'Проверка доставки')) + `<script>setTimeout(()=>{document.querySelector('.is-out').className='bubble is-out is-error'},900)</script>`,
   vkpage: '<h1>Сообщество</h1><button>Подписаться</button><p>5,0 · 3 отзыва</p><div style="position:fixed;bottom:0;right:0;width:400px" contenteditable="true">x</div>',
   vktalk: '<div class="ConvoHistory">' + vk(0, 'Какие окна вас интересуют?') + vk(1, 'Здравствуйте! Сделал сайт') + vk(0, 'Добро пожаловать!<br>Мы скоро ответим Вам') + '</div>',
+  maxsent: `<main>${mx(0, 'Привет') + mx(1, 'Проверка доставки')}</main>`, maxtalk: `<main>${mx(0, 'Привет') + mx(1, 'Старое')}</main>`, maxword: `<main>${mx(1, 'ошибка отправки', '', 'title="не доставлено"')}</main>`,
+  maxlost: `<main>${mx(0, 'Привет') + mx(1, 'Проверка доставки', '<i class="status status--error" aria-label="Не отправлено"></i>')}</main>`,
+  maxlate: `<main>${mx(1, 'Проверка доставки', '<i id="s"></i>')}</main><script>setTimeout(()=>{document.getElementById('s').setAttribute('aria-label','Сообщение не отправлено')},200)</script>`,
+  maxside: `<aside>Проверка доставки</aside><main>${mx(1, 'Старое')}</main>`,
+  vksent: '<div class="ConvoHistory">' + vk(1, 'Проверка доставки') + '</div>', vklost: '<div class="ConvoHistory">' + vk(1, 'Проверка доставки').replace('ConvoHistory__messageBlock', 'ConvoHistory__messageBlock ConvoMessage--failed') + '</div>',
+  wasent: '<div id="main">' + wa('message-out', 'Проверка доставки', 'msg-check') + '</div>',
   watalk: '<div id="main">' + wa('message-out', 'Сделал сайт', 'msg-dblcheck') + wa('message-in', 'Не надо') + wa('message-out', 'Понял', 'msg-check') + '</div>',
 };
 const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.end('<!doctype html><meta charset="utf-8">' + (pages[q.url.slice(1)] || '')); }).listen(0, '127.0.0.1');
@@ -47,6 +54,25 @@ const sent = async (n) => m.__test.ensureSent(await open(n), 'tg', T).then((v) =
 assert.equal(await sent('tgsent'), true); assert.equal(await sent('tglost'), 'undelivered'); assert.equal(await sent('tgslow'), true, 'дождались часиков');
 assert.equal(await sent('tgreject'), 'undelivered', 'отказ пришёл чуть позже');
 console.log('PASS доставка: дошло, отказ, часики');
+// MAX, WhatsApp, VK: сразу не видно, открываем чат заново. Нашлось, помечено ошибкой, чат без него, страница не читается
+{
+  const real = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...a) => real(fn, ms > 300 && ms < 6000 ? ms / 12 : ms, ...a);
+  const clock = Date.now.bind(Date), t0 = clock(); Date.now = () => t0 + (clock() - t0) * 12;
+  const check = async (key, first, then) => { await open(first); return m.__test.ensureSent(page, key, T, then && (async () => { await open(then); return 'chat'; })).then((v) => v, (e) => e.code); };
+  assert.deepEqual((await read('maxlost')).items.map((x) => x.state), ['ok', 'lost']);
+  assert.deepEqual((await read('maxword')).items.map((x) => x.state), ['ok'], 'слово «ошибка» в самом тексте ни при чём');
+  assert.equal(await check('max', 'maxsent'), true); assert.equal(await check('max', 'maxlost'), 'undelivered');
+  assert.equal(await check('max', 'maxlate'), 'undelivered', 'MAX сначала показал, потом отказал');
+  assert.equal(await check('max', 'maxtalk', 'maxtalk'), 'undelivered', 'чат читается, сообщения в нём нет');
+  assert.equal(await check('max', 'maxtalk', 'maxsent'), true, 'нашлось, когда открыли заново');
+  assert.equal(await check('max', 'waodd', 'waodd'), 'unsure'); assert.equal(await check('max', 'maxtalk'), 'unsure');
+  assert.equal(await check('max', 'maxtalk', 'maxside'), 'unsure', 'текст на странице есть, пузыря нет');
+  assert.equal(await check('vk', 'vkpage', 'vksent'), true, 'VK: проверяем в самой переписке'); assert.equal(await check('vk', 'vkpage', 'vklost'), 'undelivered');
+  assert.equal(await check('vk', 'vkpage', 'vktalk'), 'undelivered'); assert.equal(await check('vk', 'vkpage'), 'unsure');
+  assert.equal(await check('wa', 'wasent'), true); assert.equal(await check('wa', 'watalk', 'watalk'), 'undelivered');
+  globalThis.setTimeout = real; Date.now = clock;
+  console.log('PASS доставка в MAX, WhatsApp и VK');
+}
 // чтение в нескольких вкладках: одновременно, но не во время отправки; лишняя вкладка закрывается
 {
   const { serial, shared } = m.__test, log = []; let now = 0, most = 0, sending = false;

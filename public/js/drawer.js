@@ -14,6 +14,7 @@ import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDea
 import { msgrBlock, srcTag, autoSendButton, sendCheckNote, drawerAction } from './outreach.js';
 import { chatBlock, chatShown, chatAction } from './chat.js';
 import { sendBlock, sendAction } from './send-file.js';
+import { tgIsChannel, tgPerson } from './client-file.js';
 import { hotOf } from './today-rules.js';
 import { bestTimes, timeLine } from './best-time.js';
 
@@ -306,6 +307,7 @@ ${photos.length ? `<div class="photos">${photos.slice(0, 8).map((u) => `<a href=
 ${goods.length ? `<ul class="goods">${goods.slice(0, 8).map((g) => `<li><span>${esc(g.name)}</span><span class="mono">${esc(g.price || '')}</span></li>`).join('')}${goods.length > 8 ? `<li class="muted">и ещё ${goods.length - 8}</li>` : ''}</ul>` : `<p class="muted small">Демо-сайт покажет реальные услуги и цены, если подтянуть их с карт.</p>`}</div>
 
 ${packBlock(l)}
+${hostBlock(l)}
 
 <div class="sect"><h3>О заведении</h3><dl class="kv">
 ${l.address ? `<dt>Адрес</dt><dd>${esc(l.address)}</dd>` : ''}
@@ -319,6 +321,15 @@ ${(l.features || []).length ? `<dt>Особенности</dt><dd>${esc(l.featur
 <div class="sect"><h3>Доводы для сообщения</h3>${occasionLine(l)}${insightsBlock(l)}</div>
 <div class="sect"><h3>Демо-сайт</h3>${demoBlock(l)}</div>
 <div class="sect"><h3>Заметки</h3><textarea class="txt" id="dr-notes" placeholder="О чём договорились, когда написать снова">${esc(l.notes || '')}</textarea></div>`;
+}
+
+// Готовая страница и приём заявок для обычного хостинга, когда сайт купили
+function hostBlock(l) {
+  if (!l.demo?.config && !l.demo?.slug) return '';
+  const on = packing.has('h' + l.id), h = l.hosting;
+  return `<div class="sect"><h3>Сайт для хостинга</h3><div class="box"><p class="sec small">Когда сайт купили: страница из конструктора и приём заявок одним архивом. Заявки приходят владельцу в MAX, Telegram, ВКонтакте или на почту, занятое время закрывается само. Нужен обычный хостинг с PHP, шаги внутри архива.</p>
+<div class="row"><button class="btn" data-act="hosting" ${on ? 'disabled' : ''}>${icon(on ? 'refresh' : 'download', 14)}${on ? 'Собираю…' : h?.at ? 'Собрать заново' : 'Собрать сайт'}</button>${h?.at && !on ? '<button class="btn ghost" data-act="ord-folder">Открыть папку</button>' : ''}</div>
+${h?.at && !on ? `<p class="muted small">Собрано ${fmtDate(h.at)}. Код первого входа: ${esc(h.code)}. <a class="link" href="/api/leads/${l.id}/hosting/file" download>Скачать архив</a></p>` : ''}</div></div>`;
 }
 
 // Всё о заведении одним архивом: для настоящего сайта, который делается отдельно от демо
@@ -446,6 +457,10 @@ function hubInfo(l) {
   return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${visit}${editsBlock(l)}${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
 }
 
+// куда ведёт кнопка Telegram: к человеку, а если знаем только канал, то в канал
+const tgLink = (l, text) => `https://t.me/${(tgPerson(l) || l.contacts.telegram).replace(/^@/, '').replace(/^.*t\.me\//, '')}?text=${encodeURIComponent(text)}`;
+const onlyChannel = (l) => tgIsChannel(l) && !tgPerson(l);
+
 function contacts(l) {
   const c = l.contacts || {};
   const row = (k, lab, ph, val) => `<div class="field"><label for="c-${k}">${lab}</label><input class="inp" id="c-${k}" value="${esc(val || '')}" placeholder="${ph}"></div>`;
@@ -454,6 +469,7 @@ function contacts(l) {
 ${row('phones', 'Телефоны', '+7 900 123-45-67, через запятую', (c.phones || []).map(fmtPhone).join(', '))}
 ${row('website', 'Сайт', 'если есть, например example.ru', c.website)}
 <div class="row2">${row('telegram', 'Telegram', '@имя', c.telegram)}${row('whatsapp', 'WhatsApp', 'номер', c.whatsapp)}</div>
+${tgIsChannel(l) ? `<p class="muted small">В Telegram указан канал заведения, а не личный аккаунт. ${tgPerson(l) ? 'Программа пишет на аккаунт, найденный по номеру телефона.' : 'Программа туда не пишет. Найдёте ник владельца, впишите его вместо канала.'}</p>` : ''}
 <div class="row2">${row('vk', 'VK', 'ссылка', c.vk)}${row('max', 'MAX', 'ссылка', c.max)}</div>
 <div class="row2">${row('instagram', 'Instagram', 'ссылка', c.instagram)}${row('email', 'Почта', 'адрес', c.email)}</div>
 ${verificationFields('c', l)}
@@ -482,7 +498,7 @@ ${(variant === 'demo' || variant === 'mix') && !hasLink && !l.demo?.slug ? '<div
 <button class="btn" data-act="copy-msg">${icon('copy')}Копировать</button>
 <button class="btn pri" data-act="touch" title="Записать, что сообщение отправлено: программа напомнит написать ещё раз, если не ответят">${icon('check')}${(l.touches || []).length ? 'Отправил напоминание' : 'Отправил'}</button>
 ${wa ? `<button class="btn" data-act="open-wa"><i class="dot" style="background:var(--wa)"></i>WhatsApp</button>` : ''}
-${tg ? `<button class="btn" data-act="open-tg"><i class="dot" style="background:var(--tg)"></i>Telegram</button>` : ''}
+${tg ? `<button class="btn" data-act="open-tg"${onlyChannel(l) ? ' title="Это канал заведения, а не личный аккаунт: программа сюда не пишет. Ник владельца часто есть в описании канала"' : ''}><i class="dot" style="background:var(--tg)"></i>${onlyChannel(l) ? 'Telegram-канал' : 'Telegram'}</button>` : ''}
 ${c.max ? `<button class="btn" data-act="open-max"><i class="dot" style="background:var(--max)"></i>MAX</button>` : ''}
 ${c.vk ? `<button class="btn" data-act="open-vk"><i class="dot" style="background:var(--vk)"></i>VK</button>` : ''}
 ${autoSendButton(l)}
@@ -514,7 +530,9 @@ const CH_NAMES = { tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' };
 const replyBox = (cls, head, r) => `<div class="tc-reply ${cls}"><b>${head}${r.ch ? ` · ${CH_NAMES[r.ch] || ''}` : ''}</b> <span class="muted">${fmtDate(r.at)}</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.text)}</div></div>`;
 function touchesBlock(l) {
   const t = l.touches || [];
-  const lost = l.lost ? `<p class="small warn">Сообщение в ${CH_NAMES[l.lost.ch] || 'мессенджер'} ${fmtDate(l.lost.at)} не нашлось в чате: он пуст. Скорее всего, оно не дошло, реже собеседник стёр переписку. Отметку «Отправлено» снял, можно написать снова.</p>` : '';
+  const u = l.unsure && !t.some((x) => x.at > l.unsure.at) ? l.unsure : null;
+  const lost = u ? `<p class="small warn">Отправил в ${CH_NAMES[u.ch]} ${fmtDate(u.at)}, но в чате сообщения не вижу. Не засчитал и второй раз не пишу, пока не выясню. Скоро посмотрю чат ещё раз. Если уже видите, что сообщение там есть, нажмите «Отправлено».</p><button class="btn sm" data-act="unsure-no">В чате его нет</button>`
+    : l.lost?.why === 'refused' ? `<p class="small warn">Сообщение в ${CH_NAMES[l.lost.ch] || 'мессенджер'} ${fmtDate(l.lost.at)} не дошло: мессенджер его не принял. Не засчитал.${t.some((x) => Math.abs(x.at - l.lost.at) < 6e5) ? ' Написал в другой мессенджер.' : ' Можно написать снова.'}</p>` : l.lost ? `<p class="small warn">Сообщение в ${CH_NAMES[l.lost.ch] || 'мессенджер'} ${fmtDate(l.lost.at)} не нашлось в чате: он пуст. Скорее всего, оно не дошло, реже собеседник стёр переписку. Отметку «Отправлено» снял, можно написать снова.</p>` : '';
   if (!t.length) return lost ? `<div class="sect"><div class="touches late">${lost}</div></div>` : '';
   const due = l.followupAt;
   const late = due && due <= Date.now();
@@ -668,6 +686,22 @@ async function onClick(e) {
           await api(`/api/leads/${lid}/order/reveal`, { body: {} });
         } finally {
           if (packing.delete(lid) && id === lid) render();
+        }
+        return;
+      }
+      case 'hosting': {
+        const lid = id, k = 'h' + lid;
+        if (packing.has(k)) return;
+        packing.add(k); render();
+        try {
+          const out = await api(`/api/leads/${lid}/hosting`, { body: {} });
+          packing.delete(k);
+          upsert(out.lead);
+          toast('Сайт собран. Откройте в архиве «Как поставить»');
+          if (out.lost) toast(`Не скачалось фото: ${out.lost}. На сайте они останутся ссылками на карты`, 'err');
+          await api(`/api/leads/${lid}/order/reveal`, { body: {} });
+        } finally {
+          if (packing.delete(k) && id === lid) render();
         }
         return;
       }
@@ -828,9 +862,9 @@ async function onClick(e) {
       case 'obj': objSel = objSel === v ? '' : v; return rerenderObj(l);
       case 'obj-copy': return copyText($('#obj-text')?.value || '');
       case 'obj-wa': window.open(`https://wa.me/${l.contacts.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent($('#obj-text')?.value || '')}`, '_blank'); return;
-      case 'obj-tg': { const t = $('#obj-text')?.value || ''; await copyText(t, { quiet: true }); window.open(`https://t.me/${l.contacts.telegram.replace(/^@/, '').replace(/^.*t\.me\//, '')}?text=${encodeURIComponent(t)}`, '_blank'); toast('Текст скопирован, вставьте в чат'); return; }
+      case 'obj-tg': { const t = $('#obj-text')?.value || ''; await copyText(t, { quiet: true }); window.open(tgLink(l, t), '_blank'); toast('Текст скопирован, вставьте в чат'); return; }
       case 'open-wa': window.open(`https://wa.me/${l.contacts.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(curText())}`, '_blank'); return;
-      case 'open-tg': await copyText(curText(), { quiet: true }); window.open(`https://t.me/${l.contacts.telegram.replace(/^@/, '').replace(/^.*t\.me\//, '')}?text=${encodeURIComponent(curText())}`, '_blank'); toast('Текст скопирован, вставьте в чат'); return;
+      case 'open-tg': await copyText(curText(), { quiet: true }); window.open(tgLink(l, curText()), '_blank'); toast('Текст скопирован, вставьте в чат'); return;
       case 'open-max': await copyText(curText()); window.open(/^https?:/i.test(l.contacts.max) ? l.contacts.max : 'https://max.ru/' + l.contacts.max, '_blank'); return;
       case 'open-vk': await copyText(curText()); window.open(/^https?:/i.test(l.contacts.vk) ? l.contacts.vk : 'https://vk.com/' + l.contacts.vk, '_blank'); return;
       case 'save-contacts': {
@@ -849,6 +883,7 @@ async function onClick(e) {
         return;
       }
       case 'send-promo': case 'send-phone': case 'send-desktop': case 'send-audit': return void (await sendAction(act, l));
+      case 'unsure-no': return void (await drawerAction(act, l));
       case 'msgr-check': return void (await drawerAction(act, l));
       case 'auto-send-one': return void (await drawerAction(act, l, { text: curText() }));
       default:
