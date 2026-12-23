@@ -530,7 +530,9 @@ const CH_NAMES = { tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' };
 const replyBox = (cls, head, r) => `<div class="tc-reply ${cls}"><b>${head}${r.ch ? ` · ${CH_NAMES[r.ch] || ''}` : ''}</b> <span class="muted">${fmtDate(r.at)}</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.text)}</div></div>`;
 function touchesBlock(l) {
   const t = l.touches || [];
-  const lost = l.lost ? `<p class="small warn">Сообщение в ${CH_NAMES[l.lost.ch] || 'мессенджер'} ${fmtDate(l.lost.at)} не нашлось в чате: он пуст. Скорее всего, оно не дошло, реже собеседник стёр переписку. Отметку «Отправлено» снял, можно написать снова.</p>` : '';
+  const u = l.unsure && !t.some((x) => x.at > l.unsure.at) ? l.unsure : null;
+  const lost = u ? `<p class="small warn">Отправил в ${CH_NAMES[u.ch]} ${fmtDate(u.at)}, но в чате сообщения не вижу. Не засчитал и второй раз не пишу, пока не выясню. Скоро посмотрю чат ещё раз. Если уже видите, что сообщение там есть, нажмите «Отправлено».</p><button class="btn sm" data-act="unsure-no">В чате его нет</button>`
+    : l.lost?.why === 'refused' ? `<p class="small warn">Сообщение в ${CH_NAMES[l.lost.ch] || 'мессенджер'} ${fmtDate(l.lost.at)} не дошло: мессенджер его не принял. Не засчитал.${t.some((x) => Math.abs(x.at - l.lost.at) < 6e5) ? ' Написал в другой мессенджер.' : ' Можно написать снова.'}</p>` : l.lost ? `<p class="small warn">Сообщение в ${CH_NAMES[l.lost.ch] || 'мессенджер'} ${fmtDate(l.lost.at)} не нашлось в чате: он пуст. Скорее всего, оно не дошло, реже собеседник стёр переписку. Отметку «Отправлено» снял, можно написать снова.</p>` : '';
   if (!t.length) return lost ? `<div class="sect"><div class="touches late">${lost}</div></div>` : '';
   const due = l.followupAt;
   const late = due && due <= Date.now();
@@ -881,6 +883,7 @@ async function onClick(e) {
         return;
       }
       case 'send-promo': case 'send-phone': case 'send-desktop': case 'send-audit': return void (await sendAction(act, l));
+      case 'unsure-no': return void (await drawerAction(act, l));
       case 'msgr-check': return void (await drawerAction(act, l));
       case 'auto-send-one': return void (await drawerAction(act, l, { text: curText() }));
       default:

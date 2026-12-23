@@ -18,6 +18,8 @@ let db = { leads: Object.fromEntries([...rows(18, 'max'), ...rows(9, 'wa'), lead
   settings: { outreach: { daily: 100, perDay: { max: 50, tg: 50, wa: 50, vk: 50 }, gapMin: 10, gapMax: 60, order: ['max', 'tg', 'wa', 'vk'], logged: { max: now, wa: now, tg: now }, guard: { max: { at: now - 3 * H, kind: 'login', why: 'слетел вход', pauseUntil: 0, slowUntil: now + 69 * H } } } } };
 if (process.env.DB) { const d = JSON.parse(fs.readFileSync(process.env.DB, 'utf8')); db = { leads: d.leads, settings: { outreach: d.settings.outreach } }; }
 Object.assign(db.settings, { discordRpc: false, outreach: { ...db.settings.outreach, autoCheck: false, rotateSet: true, watch: false } });
+const tried = (i, x) => lead(i, 'tg', { status: 'demo', touches: [], ...x });
+if (!process.env.DB) Object.assign(db.leads, Object.fromEntries([tried(90, { unsure: { at: now - 6e5, ch: 'tg', text: 'Здравствуйте', auto: true } }), tried(91, { lost: { at: now - 6e5, ch: 'tg', why: 'refused', touches: [{ at: now - 6e5, ch: 'tg', auto: true }] } })].map((x) => Array.isArray(x) ? x : [x.id, x])));
 fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify(db));
 const PORT = 21000 + (process.pid % 20000), URL_ = 'http://127.0.0.1:' + PORT;
 const pc = spawn(process.execPath, ['--import', pathToFileURL(path.join(dir, 'pre.mjs')).href, 'server.js'], { cwd: path.join(import.meta.dirname, '..'), env: { ...process.env, PORT: String(PORT), VITRINA_DATA_DIR: dir, NO_OPEN: '1', VITRINA_OFFLINE: '1', VITRINA_NO_TERMS: '1', VITRINA_NO_UPDATES: '1' } });
@@ -44,6 +46,11 @@ try {
   d = await api(''); assert.equal(d.settings.perDay.max, 15); assert.equal(d.settings.gapMin, 120);
   await page.click('[data-hl=max] [data-oc=reset-guard]'); await page.waitForSelector('[data-hl=max] .hl-s.slow');
   assert.equal(of(await api(''), 'max').limit, 3); await shot('разрешили');
+  // карточка: не видно, дошло ли, и «не дошло»
+  if (!process.env.DB) {
+    await page.evaluate(async () => { const m = await import('/js/drawer.js'); m.openDrawer('htg90', 'msg'); }); await page.waitForSelector('[data-act=unsure-no]'); await shot('не видно в чате');
+    await page.click('[data-act=unsure-no]'); await page.waitForSelector('[data-act=unsure-no]', { state: 'detached' }); await page.getByText(/не дошло: мессенджер его не принял/).first().waitFor(); await shot('не дошло');
+  }
   assert.deepEqual(bad, []);
   console.log('PASS здоровье аккаунтов: MAX остановлен, видно почему, бережные настройки, разгон с трёх');
 } finally { await br?.close(); pc.kill(); await wait(300); fs.rmSync(dir, { recursive: true, force: true }); }

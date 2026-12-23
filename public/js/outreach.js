@@ -190,6 +190,15 @@ export function autoSendButton(l) {
 
 /** Обработчик кнопок блока в карточке. Возвращает true, если кнопка наша. */
 export async function drawerAction(act, l, { text } = {}) {
+  if (act === 'unsure-no') {
+    try {
+      apply(await api('/api/outreach/unsure', { body: { id: l.id } }));
+      toast('Записал: не дошло. Можно написать снова');
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+    return true;
+  }
   if (act === 'msgr-check') {
     checking.add(l.id);
     upsert({ ...l });
