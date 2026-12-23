@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanLogo } from '../lib/sitegen/logo-pixels.js';
 import { applyBrand, brandColor, brandTheme, cleanLogoConfig, logoMode, brandHtml } from '../lib/sitegen/logo.js';
+import { resolveTheme } from '../lib/sitegen/themes.js';
 import { buildConfig } from '../lib/sitegen/content.js';
 import { renderSite } from '../lib/sitegen/render.js';
 import { siteBrand } from '../lib/logo.js';
@@ -82,4 +83,19 @@ test('с сайта берём первого кандидата, который
   assert.equal(r.logo, null); assert.equal(r.why, 'photo');
   r = await siteBrand('https://myata.test', 'Мята', { page: tab(scan([])), load });
   assert.equal(r.logo, null); assert.equal(r.why, 'none');
+});
+
+test('плохо видный логотип: фон подбирается под него', () => {
+  const kinds = ['repair', 'windows', 'furniture', 'dental', 'barber'];
+  const real = [
+    [['#17161C', 0.69], ['#F9F9F9', 0.19], ['#B6B6B8', 0.04]], // тёмные буквы со светлой каймой
+    [['#DAB166', 0.59], ['#FFFFFF', 0.24], ['#3C5561', 0.17]], // золото с белой подписью, сделан для тёмного сайта
+    [['#E97426', 0.52], ['#000000', 0.23], ['#FBF9F9', 0.08], ['#EE9679', 0.07]],
+  ];
+  for (const kind of kinds) for (const colors of real) {
+    const l = logo('#000000', { mono: false, colors: colors.map(([hex, share]) => ({ hex, share })) });
+    const cfg = applyBrand(buildConfig({ ...lead, kind }, {}), { logo: l, color: brandColor(l) });
+    const { bg } = resolveTheme(cfg.theme, cfg.kind).pal;
+    assert.equal(logoMode(l, bg), 'img', `${kind} ${colors[0][0]} на ${bg}`);
+  }
 });
