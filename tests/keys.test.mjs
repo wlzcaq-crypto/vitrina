@@ -49,6 +49,10 @@ test('отключить и включить; закрытый компьюте�
   await act(h, 'uB:' + BOB);
   assert.equal((await ping(h, EVE, key)).key, 'off');
   assert.equal((await up(h, BOB, key)).reason, 'blocked');
+  h.H('ub').set(BOB, JSON.stringify({ at: 1, until: Date.now() - 1 }));
+  assert.notEqual((await up(h, BOB, key)).reason, 'blocked', 'срок бана вышел: обновления приходят');
+  h.H('ub').set(BOB, JSON.stringify({ at: 1, until: Date.now() + 9e5 }));
+  assert.equal((await up(h, BOB, key)).reason, 'blocked');
 });
 
 test('режим: по умолчанию выключен, автору ключ не нужен, видно, кого заденет', async () => {
