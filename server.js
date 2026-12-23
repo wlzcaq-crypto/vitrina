@@ -35,6 +35,7 @@ import { checkPhotos } from './lib/photo-check.js';
 import { createBulkDemo, demoParallel, cleanParallel } from './lib/bulk-demo.js';
 import { createSlots } from './lib/slots.js';
 import { buildPack, packName } from './lib/leadpack.js';
+import { buildHosting, hostName } from './lib/hosting.js';
 import { newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
 import { createScout, cleanScout } from './lib/scout.js';
@@ -51,7 +52,7 @@ import { wantOffer, withWantPreview } from './lib/want.js';
 import { applyEdit } from './lib/edit.js';
 import { planWords } from './lib/sitewords.js';
 import { weakPoints } from './lib/weak.js';
-import { pickQuotes } from './lib/sitegen/quotes.js';
+import { pickQuotes, rateStaff } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
@@ -541,6 +542,8 @@ function applyDetails(lead, d) {
   if (Array.isArray(d.reviewTexts) && d.reviewTexts.length) {
     patch.weak = weakPoints(d.reviewTexts);
     patch.quotes = pickQuotes(d.reviewTexts, patch.staff || lead.staff || []);
+    const staff = patch.staff || lead.staff || [];
+    if (staff.length) patch.staff = rateStaff(staff, d.reviewTexts);
     patch.reviewsReadAt = Date.now();
     patch.reviewsRead = d.reviewTexts.length;
   }
@@ -2293,6 +2296,25 @@ async function api(req, res, url) {
       res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="site-${id}.zip"; filename*=UTF-8''${encodeURIComponent(path.basename(path.dirname(f)).replace(/ \([^)]*\)$/, '') + '.zip').replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`, 'content-length': fs.statSync(f).size, 'cache-control': 'no-store' });
       return fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
     }
+    // Сайт для обычного хостинга: страница, приём заявок и занятость, см. lib/hosting.js
+    if (sub === 'hosting' && !parts[4] && m === 'POST') {
+      if (!lead.demo?.config) return json(res, 400, { error: 'Сначала соберите сайт в конструкторе' });
+      if (packing.has('h' + id)) return json(res, 409, { error: 'Сайт уже собирается' });
+      packing.add('h' + id);
+      try {
+        const out = await buildHosting({ lead, config: (await ensureConfig(lead)).config, dir: orderDir(ORDERS_DIR, lead), code: lead.hosting?.code || '' });
+        const cur = store.patchLead(id, { hosting: { at: Date.now(), code: out.code } });
+        return json(res, 200, { ...out, lead: withDemoInfo(cur) });
+      } finally {
+        packing.delete('h' + id);
+      }
+    }
+    if (sub === 'hosting' && parts[4] === 'file' && m === 'GET') {
+      const f = path.join(orderDir(ORDERS_DIR, lead), `${hostName}.zip`);
+      if (!fs.existsSync(f)) return json(res, 404, { error: 'Сначала соберите сайт' });
+      res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="hosting-${id}.zip"; filename*=UTF-8''${encodeURIComponent(hostName + '.zip')}` });
+      return fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
+    }
     // Папка с файлами заказа в проводнике
     if (sub === 'order' && parts[4] === 'reveal' && m === 'POST') {
       const dir = orderDir(ORDERS_DIR, lead);
@@ -2501,7 +2523,8 @@ async function api(req, res, url) {
       }
       if (act === 'html' && m === 'GET') {
         if (!lead.demo?.config) return json(res, 404, { error: 'Демо ещё не создано' });
-        const html = renderSite(lead.demo.config);
+        // плашку «демо» убрали, значит файл берут для настоящего сайта: форма ждёт рядом zayavka.php
+        const html = renderSite({ ...lead.demo.config, ...(lead.demo.config.meta?.ribbon === false ? { live: 'zayavka.php' } : {}) });
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'content-disposition': `attachment; filename="${lead.demo.slug || 'site'}.html"`,

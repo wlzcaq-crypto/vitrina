@@ -306,6 +306,7 @@ ${photos.length ? `<div class="photos">${photos.slice(0, 8).map((u) => `<a href=
 ${goods.length ? `<ul class="goods">${goods.slice(0, 8).map((g) => `<li><span>${esc(g.name)}</span><span class="mono">${esc(g.price || '')}</span></li>`).join('')}${goods.length > 8 ? `<li class="muted">и ещё ${goods.length - 8}</li>` : ''}</ul>` : `<p class="muted small">Демо-сайт покажет реальные услуги и цены, если подтянуть их с карт.</p>`}</div>
 
 ${packBlock(l)}
+${hostBlock(l)}
 
 <div class="sect"><h3>О заведении</h3><dl class="kv">
 ${l.address ? `<dt>Адрес</dt><dd>${esc(l.address)}</dd>` : ''}
@@ -319,6 +320,15 @@ ${(l.features || []).length ? `<dt>Особенности</dt><dd>${esc(l.featur
 <div class="sect"><h3>Доводы для сообщения</h3>${occasionLine(l)}${insightsBlock(l)}</div>
 <div class="sect"><h3>Демо-сайт</h3>${demoBlock(l)}</div>
 <div class="sect"><h3>Заметки</h3><textarea class="txt" id="dr-notes" placeholder="О чём договорились, когда написать снова">${esc(l.notes || '')}</textarea></div>`;
+}
+
+// Готовая страница и приём заявок для обычного хостинга, когда сайт купили
+function hostBlock(l) {
+  if (!l.demo?.config && !l.demo?.slug) return '';
+  const on = packing.has('h' + l.id), h = l.hosting;
+  return `<div class="sect"><h3>Сайт для хостинга</h3><div class="box"><p class="sec small">Когда сайт купили: страница из конструктора и приём заявок одним архивом. Заявки приходят владельцу в MAX, Telegram, ВКонтакте или на почту, занятое время закрывается само. Нужен обычный хостинг с PHP, шаги внутри архива.</p>
+<div class="row"><button class="btn" data-act="hosting" ${on ? 'disabled' : ''}>${icon(on ? 'refresh' : 'download', 14)}${on ? 'Собираю…' : h?.at ? 'Собрать заново' : 'Собрать сайт'}</button>${h?.at && !on ? '<button class="btn ghost" data-act="ord-folder">Открыть папку</button>' : ''}</div>
+${h?.at && !on ? `<p class="muted small">Собрано ${fmtDate(h.at)}. Код первого входа: ${esc(h.code)}. <a class="link" href="/api/leads/${l.id}/hosting/file" download>Скачать архив</a></p>` : ''}</div></div>`;
 }
 
 // Всё о заведении одним архивом: для настоящего сайта, который делается отдельно от демо
@@ -668,6 +678,22 @@ async function onClick(e) {
           await api(`/api/leads/${lid}/order/reveal`, { body: {} });
         } finally {
           if (packing.delete(lid) && id === lid) render();
+        }
+        return;
+      }
+      case 'hosting': {
+        const lid = id, k = 'h' + lid;
+        if (packing.has(k)) return;
+        packing.add(k); render();
+        try {
+          const out = await api(`/api/leads/${lid}/hosting`, { body: {} });
+          packing.delete(k);
+          upsert(out.lead);
+          toast('Сайт собран. Откройте в архиве «Как поставить»');
+          if (out.lost) toast(`Не скачалось фото: ${out.lost}. На сайте они останутся ссылками на карты`, 'err');
+          await api(`/api/leads/${lid}/order/reveal`, { body: {} });
+        } finally {
+          if (packing.delete(k) && id === lid) render();
         }
         return;
       }
