@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickSite, matchPage, streetOf, hostLikeName, needsSiteSearch, sitePatch, queriesFor } from '../lib/findsite.js';
+import { pickSite, matchPage, streetOf, hostLikeName, needsSiteSearch, needsSiteRecheck, recheckFound, recheckPatch, sitePatch, queriesFor } from '../lib/findsite.js';
 import { bookingFromButtons, toDraft } from '../lib/providers/dgisweb.js';
 import { fillBooking, isNotSite } from '../lib/analyze.js';
 
@@ -85,4 +85,61 @@ test('город в адресе каталога не выдаёт его за 
   assert.equal(hostLikeName('salon-krasoty.ru', 'Салон красоты'), false);
   for (const [h, n] of [['tsatsagroom.ru', 'Цацагрум'], ['krop-barbershop.clients.site', 'Кроп'], ['elunabeauty.ru', 'Элуна'], ['shilkinstudio.tilda.ws', 'Aleksei Shilkin Studio'], ['spa.prime-spa.ru', 'Prime SPA'], ['foot-hand.spb.ru', 'Foot Hand']]) assert.equal(hostLikeName(h, n), true, h);
   assert.equal(matchPage({ url: 'https://okna-market.ru/', html: '<h1>Оконный агрегатор</h1> +7 843 240-04-20' }, lead), '');
+});
+
+// ── чужой сайт с тем же телефоном ──
+const barber = { source: '2gis-web', name: 'Gentlemen’s Lab', city: 'Санкт-Петербург', rubrics: ['Барбершопы'], address: 'Варшавская улица, 23а', contacts: { phones: ['79990000001', '79990000002'], other: [] } };
+const canteen = { url: 'https://tipanova3.clients.site/', html: '<title>Столовая на Типанова,3</title><h1>Столовая на Типанова,3</h1> Столовая, Кафе <a data-goal-link="tel:+79990000001">+7 999 000 00 01</a> Санкт-Петербург, улица Типанова, 3' };
+const tel1 = '+7 999 000-00-01';
+const verdict = (title, body, l = barber, url = 'https://x-page.clients.site/') => matchPage({ url, html: `<title>${title}</title>${tel1} ${body}` }, l);
+
+test('общий телефон не делает столовую сайтом барбершопа', async () => {
+  assert.equal(matchPage(canteen, barber), '');
+  const r = await pickSite([canteen.url], barber, { fetchPage: async () => canteen });
+  assert.equal(r.site, '');
+  assert.equal(verdict('Столовая', 'Варшавская улица, 23'), '', 'даже в том же доме');
+  assert.equal(verdict('Барбершоп Магнум', 'Лиговский проспект, 50'), '', 'другая точка того же хозяина');
+});
+
+test('свой сайт с телефоном по-прежнему находится', () => {
+  assert.equal(verdict('Gentlemen’s Lab', 'Лиговский проспект, 50'), 'phone', 'по названию');
+  assert.equal(verdict('Мужские стрижки', 'Варшавская ул., 23А'), 'phone', 'по адресу');
+  assert.equal(verdict('Мужские стрижки в Петербурге', 'Ждём вас'), 'phone', 'то же занятие, адреса на странице нет');
+  assert.equal(verdict('Главная', 'Ждём вас'), '', 'ничего, кроме телефона');
+  assert.equal(verdict('Gentlemen’s Lab, стрижки и кофейня', ''), 'phone', 'два занятия, одно наше');
+});
+
+test('перепроверка: чужой убирается и ищется заново, свой остаётся, закрытый ждёт', async () => {
+  const l = { ...barber, contacts: { ...barber.contacts, website: 'https://tipanova3.clients.site' }, contactSrc: { website: 'site', max: 'phone' }, webSearch: { at: Date.now(), site: 'https://tipanova3.clients.site', by: 'phone' } };
+  assert.equal(needsSiteRecheck(l), true);
+  assert.equal(needsSiteRecheck({ ...l, contacts: { website: 'https://svoy.ru' } }), false, 'сайт вписал человек');
+  assert.equal(await recheckFound(l, { fetchPage: async () => canteen }), 'wrong');
+  assert.equal(await recheckFound(l, { fetchPage: async () => null }), 'unknown');
+  assert.equal(recheckPatch(l, 'unknown'), null);
+  const p = recheckPatch(l, 'wrong'), after = { ...l, ...p };
+  assert.ok(!after.contacts.website); assert.deepEqual(after.contacts.phones.length, 2); assert.deepEqual(after.contactSrc, { max: 'phone' });
+  assert.deepEqual(after.webSearch.wrong, ['tipanova3.clients.site']); assert.equal(needsSiteSearch(after), true);
+  const good = { ...l, ...recheckPatch(l, 'ok') };
+  assert.equal(needsSiteRecheck(good), false); assert.ok(good.contacts.website);
+  assert.equal(needsSiteRecheck({ ...l, ...sitePatch(after, { site: 'https://a.ru', by: 'phone' }) }), false);
+});
+
+test('сайт, который стёр человек, поиск больше не предлагает', async () => {
+  const l = { ...lead, webSearch: { banned: ['tsatsagroom.ru'] } };
+  assert.equal((await pickSite(['https://tsatsagroom.ru/'], l, { fetchPage: pages({ 'https://tsatsagroom.ru/': '+7 843 240-04-20' }) })).site, '');
+});
+
+test('перепроверка не выбрасывает свои сайты, где телефон только внутри', async () => {
+  const check = (name, rubric, site, title) => recheckFound({ ...barber, name, rubrics: [rubric], webSearch: { site } }, { fetchPage: async (url) => ({ url, html: `<title>${title}</title>` }) });
+  assert.equal(await check('Greta', 'Мебель на заказ', 'https://greta-kitchen.ru', 'Greta - кухни и корпусная мебель'), 'ok');
+  assert.equal(await check('Bbeauty', 'Оформление бровей и ресниц', 'https://bbeautyspb.tilda.ws', 'Студия красоты BBeauty'), 'ok');
+  assert.equal(await check('Жемчужина', 'SPA-процедуры', 'https://homegem.ru', 'Жемчужина Жилья'), 'wrong');
+  assert.equal(await check('Staf tattoo', 'Тату-услуги', 'https://obuchenietattoo.tilda.ws', 'Тату Школа'), 'wrong');
+});
+
+test('страница с его телефоном, но про другое: не сайт, но запоминаем', async () => {
+  const r = await pickSite(['https://homegem.ru/'], barber, { fetchPage: async (url) => ({ url, html: `<title>Жильё</title>${tel1}` }) });
+  assert.deepEqual([r.site, r.doubt], ['', 'homegem.ru']);
+  assert.deepEqual(sitePatch(barber, r).webSearch.wrong, ['homegem.ru']);
+  assert.equal(verdict('Gentlemen&#x27;s Lab', ''), 'phone');
 });

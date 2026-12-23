@@ -295,7 +295,7 @@ ${l.demo?.slug ? '' : `<div class="sect"><div class="sect-h"><h3>PDF-аудит<
 ${c.website ? `<div class="sect"><div class="sect-h"><h3>Сайт</h3><span class="grow"></span><button class="btn sm" data-act="analyze" ${busy2 ? 'disabled' : ''}>${icon('refresh', 14)}${s ? 'Проверить заново' : 'Проверить сайт'}</button></div>
 <div class="box">
 <a href="${esc(channelHref('website', c))}" target="_blank" rel="noopener" class="row link">${esc(hostOf(c.website))}${icon('ext', 14)}</a>
-${l.webSearch?.site && hostOf(l.webSearch.site) === hostOf(c.website) ? `<p class="muted small">На картах сайт не указан. Нашёлся в Яндексе, ${l.webSearch.by === 'phone' ? 'на нём телефон' : 'на нём название и адрес'} этого заведения.</p>` : ''}
+${l.webSearch?.site && hostOf(l.webSearch.site) === hostOf(c.website) ? `<p class="muted small">На картах сайт не указан. Нашёлся в Яндексе, ${l.webSearch.by === 'phone' ? 'на нём телефон этого заведения' : 'на нём название и адрес этого заведения'}. Если сайт чужой, сотрите его на вкладке «Контакты».</p>` : ''}
 ${s ? `<div class="score"><div class="big ${s.status === 'ok' ? 'good' : s.status === 'unknown' ? '' : 'bad'}">${s.status === 'unknown' ? '?' : s.score}</div><div class="muted small">${s.status === 'dead' ? 'Сайт недоступен' : s.status === 'unknown' ? 'Проверить не удалось' : s.status === 'bad' ? 'Плохой сайт: чем больше число, тем хуже' : 'Сайт в порядке'}${s.timeMs ? ` · ответ ${(s.timeMs / 1000).toFixed(1)} с` : ''}</div></div>${issuesList(s.issues)}` : ''}</div></div>` : ''}
 ${c.website ? mobileBlock(l) : ''}
 ${c.website ? vulnsBlock(l) : ''}
