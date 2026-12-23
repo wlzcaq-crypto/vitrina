@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { exec, execFile, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import * as store from './lib/store.js';
@@ -1752,6 +1753,7 @@ async function api(req, res, url) {
     if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
     if ('demoExpireDays' in patch) patch.demoExpireDays = Math.min(60, Math.max(1, Math.round(Number(patch.demoExpireDays)) || 3));
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
+    if ('demoTour' in patch) patch.demoTour = patch.demoTour !== false;
     if ('demoParallel' in patch) patch.demoParallel = cleanParallel(patch.demoParallel);
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
     if ('brandOk' in patch) patch.brandOk = patch.brandOk === true;
@@ -2597,6 +2599,23 @@ function serveApp(res, rel) {
   return f ? serveFile(res, f) : json(res, 403, {});
 }
 
+// Окно программы: выполняются только её собственные скрипты. Если в названии заведения или в ответе клиента
+// окажется код, браузер его не запустит, даже когда где-то забыли esc(). Одноразовая метка нужна предпросмотру
+// в конструкторе: рамка srcdoc живёт по правилам этой же страницы (public/js/builder.js).
+const uiCsp = (nonce) => [
+  "default-src 'self'", `script-src 'self' 'nonce-${nonce}'`, "script-src-attr 'none'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https: http:", "media-src 'self' data: blob:", "connect-src 'self'", "frame-src 'self'",
+  "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'",
+].join('; ');
+function servePage(res) {
+  let html = '';
+  try { html = String((IS_EXE && readEmbedded('public/index.html')) || fs.readFileSync(path.join(PUBLIC, 'index.html'))); } catch { return serveApp(res, 'public/index.html'); }
+  const nonce = randomBytes(16).toString('hex');
+  res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'content-security-policy': uiCsp(nonce) });
+  res.end(html.replace('<head>', `<head>\n<meta name="page-nonce" content="${nonce}">`));
+}
+
 function serveFile(res, file) {
   fs.readFile(file, (err, buf) => {
     if (err) {
@@ -2686,7 +2705,7 @@ const server = http.createServer(async (req, res) => {
       if (!f) return json(res, 403, {});
       // Демо-сайты и документы собраны из чужих данных (названия, отзывы с карт). Открываем их
       // в «песочнице»: их скрипты не получают доступ к программе и её /api/.
-      if (/\.html?$/i.test(f)) {
+      if (/\.(html?|svg|xml)$/i.test(f)) {
         res.setHeader('content-security-policy', "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-top-navigation-by-user-activation; frame-ancestors 'self'");
       }
       // «Открыть» из карточки и конструктора: показываем и кнопки «Хочу такой сайт», которые клиент видит на опубликованном демо
@@ -2701,6 +2720,7 @@ const server = http.createServer(async (req, res) => {
     let rel = path.posix.normalize(decodeURIComponent(url.pathname));
     if (rel === '/') rel = '/index.html';
     if (rel.includes('..')) return json(res, 403, {});
+    if (rel === '/index.html') return servePage(res);
     return serveApp(res, 'public' + rel);
   } catch (e) {
     if (!res.headersSent) json(res, 500, { error: e.message });

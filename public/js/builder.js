@@ -152,6 +152,8 @@ const schedulePreview = () => { B.stale = true; laterPreview(); };
 // Предпросмотр живёт в песочнице без доступа к программе (в сайте чужие тексты с карт),
 // поэтому прокрутку он сообщает сам через postMessage, а мы возвращаем её после перерисовки.
 let previewY = 0;
+// фото не открылось: прячем битую картинку в списке (ошибка загрузки не всплывает, поэтому ловим на погружении)
+document.addEventListener('error', (e) => e.target.matches?.('.b-photo img') && e.target.classList.add('err'), true);
 window.addEventListener('message', (e) => {
   const fr = document.getElementById('b-frame');
   if (fr && e.source === fr.contentWindow && typeof e.data?.vScroll === 'number') previewY = e.data.vScroll;
@@ -162,6 +164,8 @@ const scrollKeeper = (y, to) => `<script>(function(){var y=${Math.max(0, Math.ro
   // Якоря прокручиваем сами, формы не отправляем (сайт сам открывает мессенджер в новом окне).
   `addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href')||'';if(/^(tel:|mailto:|sms:)/i.test(h))return;if(/^https?:/i.test(h)&&a.target==='_blank')return;e.preventDefault();if(h.charAt(0)==='#'){var id=h.slice(1),el=id&&document.getElementById(id);if(el)el.scrollIntoView({behavior:'smooth'});else scrollTo({top:0,behavior:'smooth'})}else if(/^https?:/i.test(h))window.open(h,'_blank','noopener')});` +
   `addEventListener('submit',function(e){e.preventDefault()})})()</` + `script>`;
+// обработчики onerror у картинок сайта в рамке не работают, делаем то же самое сами: запасная картинка или пустое место
+const IMG_GUARD = `<script>addEventListener('error',function(e){var i=e.target;if(!i||i.tagName!=='IMG'||!i.hasAttribute('onerror'))return;var a=i.getAttribute('data-alt');if(a){i.removeAttribute('data-alt');i.src=a}else i.remove()},true)</` + `script>`;
 function preview(replay = false, to = null) {
   const fr = $('#b-frame');
   if (!fr) return;
@@ -170,7 +174,10 @@ function preview(replay = false, to = null) {
   if (replay || !B.renders || to === '') previewY = 0;
   const html = renderSite({ ...(B.words.plan?.show ? B.words.plan.next : B.cfg), _preview: still });
   const keep = scrollKeeper(previewY, to);
-  fr.srcdoc = /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, keep + '</body>') : html + keep;
+  const page = (/<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, () => keep + '</body>') : html + keep).replace(/<head[^>]*>/i, (m) => m + IMG_GUARD);
+  // рамка живёт по правилам окна программы: скрипты самого сайта помечаем одноразовой меткой страницы (server.js, uiCsp)
+  const nonce = document.querySelector('meta[name=page-nonce]')?.content;
+  fr.srcdoc = nonce ? page.replace(/<script(?=[\s>])/gi, '<script nonce=' + nonce) : page;
   B.renders++;
 }
 
@@ -291,7 +298,14 @@ ${l ? `<div class="b-logo" style="background:${T.pal.bg};color:${T.pal.ink}">${m
 <p class="b-hint">${mode ? `${l.from ? `Взят с ${esc(l.from)}. ` : ''}Фон убран. Посмотрите, тот ли это логотип${mode === 'ink' ? '. На этом фоне его родной цвет не виден, поэтому он показан цветом текста' : ''}.` : 'На этом фоне логотип не читается, поэтому в шапке стоит название. Выберите другую палитру, и он появится.'}</p>` : `<p class="b-hint">${b.note ? esc(b.note) + '. В шапке останется название.' : `Сейчас в шапке название текстом.${site ? '' : ' Своего сайта у заведения нет, но логотип можно выбрать файлом.'}`}</p>`}
 <label class="b-check"><input type="checkbox" id="b-brand-ok"${ok ? ' checked' : ''}><span>У меня есть право использовать логотип и фото заведения. Новые демо будут брать логотип с его сайта сами.</span></label>
 <div class="row">${site ? `<button class="btn sm" data-act="brand-site"${B.brandBusy || !ok ? ' disabled' : ''}>${B.brandBusy ? 'Смотрю сайт…' : 'Взять с сайта'}</button>` : ''}<label class="btn sm${ok ? '' : ' off'}">Выбрать файл<input type="file" id="b-logo-file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden${ok ? '' : ' disabled'}></label>${l ? `<button class="btn sm ghost" data-act="brand-off">Убрать</button>` : ''}${color && t.accent !== color ? `<button class="btn sm ghost" data-act="brand-color" data-v="${color}"><i class="b-dot" style="background:${color}"></i>Взять цвет логотипа</button>` : ''}</div>
-${b.photos?.length ? `<p class="b-hint">Фото с сайта. Нажмите, чтобы добавить.</p><div class="b-photos">${b.photos.filter((u) => !(B.cfg.photos || []).includes(u)).slice(0, 9).map((u) => `<button class="b-photo" data-act="brand-photo" data-v="${esc(u)}" aria-label="Добавить фото"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.remove()"></button>`).join('')}</div>` : ''}</div>`;
+${b.photos?.length ? `<p class="b-hint">Фото с сайта. Нажмите, чтобы добавить.</p><div class="b-photos">${b.photos.filter((u) => !(B.cfg.photos || []).includes(u)).slice(0, 9).map((u) => `<button class="b-photo" data-act="brand-photo" data-v="${esc(u)}" aria-label="Добавить фото"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>`).join('')}</div>` : ''}</div>`;
+}
+async function brandAllow(on) {
+  try {
+    const out = await api('/api/settings', { method: 'PUT', body: { brandOk: on } });
+    state.settings = { ...state.settings, ...out, brandOk: on };
+  } catch (e) { toast(e.message, 'err'); }
+  if (B) drawPane();
 }
 async function brandFromSite() {
   const b = B;
@@ -324,7 +338,7 @@ function photosBlock() {
   const hero = B.cfg.theme.heroImage || ph[0] || '';
   return `<p class="b-hint">Первое фото идёт на первый экран, второе в блок «О нас», остальные в галерею. Без фото шаблон рисует иллюстрацию.</p>
 <div class="b-photos">${ph
-    .map((u, i) => `<div class="b-photo${u === hero ? ' hero' : ''}"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.classList.add('err')"><div class="b-photo-a"><button class="ibtn" data-act="ph-hero" data-i="${i}" title="На первый экран">${icon('star', 14)}</button>${moveBtns('photos', i, ph.length)}${delBtn('photos', i)}</div>${u === hero ? '<span class="b-photo-t">Первый экран</span>' : ''}</div>`)
+    .map((u, i) => `<div class="b-photo${u === hero ? ' hero' : ''}"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"><div class="b-photo-a"><button class="ibtn" data-act="ph-hero" data-i="${i}" title="На первый экран">${icon('star', 14)}</button>${moveBtns('photos', i, ph.length)}${delBtn('photos', i)}</div>${u === hero ? '<span class="b-photo-t">Первый экран</span>' : ''}</div>`)
     .join('')}</div>
 <div class="row b-add-ph"><input class="inp" id="ph-new" placeholder="https://… ссылка на фото"><button class="btn sm" data-act="ph-add">${icon('plus', 14)}Добавить</button></div>`;
 }
@@ -519,6 +533,14 @@ function onInput(e) {
     return touch();
   }
   if (t.id === 'ph-new') return;
+  if (t.id === 'b-brand-ok') {
+    if (e.type === 'change') brandAllow(t.checked);
+    return;
+  }
+  if (t.id === 'b-logo-file') {
+    if (e.type === 'change') { brandFromFile(t.files[0]); t.value = ''; }
+    return;
+  }
   if (t.dataset.actInput === 'svc-text') {
     B.cfg.services = parseServicesText(t.value);
     return touch();
