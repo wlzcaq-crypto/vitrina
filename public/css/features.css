@@ -258,6 +258,10 @@ button.phone-copy:focus-visible { outline: 2px solid currentColor; outline-offse
 .outreach-bar>.ic{color:var(--accent)}
 .outreach-bar .grow{min-width:0}
 .outreach-bar .small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trial-text+.hint{margin:10px 0 12px}
+/* открыто окно: плашка его не перекрывает */
+#modal-root:not(:empty)~.outreach-bar{visibility:hidden}
+.trial-text{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;padding:12px 14px;border:1px solid var(--line-2);border-radius:12px;background:color-mix(in srgb,var(--t3) 10%,transparent)}
 /* плашка авторассылки не закрывает панель выделения внизу */
 body:is([data-route=search],[data-route=crm]) .outreach-bar { bottom: 112px; }
 /* ───────── переписка с клиентом (public/js/chat.js) ───────── */

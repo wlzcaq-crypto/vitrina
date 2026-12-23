@@ -51,6 +51,45 @@ function announce(list) {
     } catch {}
   }
 }
+// Проба готова или сработал стоп-кран: сказать один раз
+let trialHere = false; // рассылку запустили в этом окне: пробу откроем сами, если человек ничем не занят
+let saidStop = '';
+function announceStop(s) {
+  const key = s?.trial ? 't' + s.trial.key : s?.brake ? 'b' + s.brake.at : '';
+  if (!key || key === saidStop) return;
+  saidStop = key;
+  const head = s.trial ? 'Проверьте первое сообщение рассылки' : 'Рассылка на паузе', body = s.trial ? `Для «${s.trial.name}». Заведениям пока ничего не ушло` : s.brake.why;
+  if (s.trial && trialHere && !$('#modal-root')?.innerHTML && !document.querySelector('.drawer.on')) showTrial();
+  else if (s.brake) toast(`${head}. ${body}`, 'err');
+  try {
+    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(head, { body });
+  } catch {}
+}
+/** Проба: сообщение ровно в том виде, в каком его получит заведение */
+async function showTrial() {
+  const t = ost?.send?.trial;
+  if (!t) return;
+  const { show, close } = await import('./modals.js');
+  const link = /^https?:\/\//.test(t.open) ? t.open : '';
+  show(`<h2>Проверьте первое сообщение</h2><p class="sec m-text">Для «${esc(t.name)}»${t.chName ? `, ${esc(t.chName)}` : ''}. Заведениям пока ничего не ушло. В очереди: ${t.left}.</p>
+<div class="m-body"><p class="m-text trial-text">${esc(t.text)}</p>
+<p class="hint m-text">${t.url ? 'Откройте ссылку и посмотрите сайт. ' : link ? 'В этом тексте ссылки нет, её шлют после ответа. Сам сайт откройте кнопкой ниже. ' : ''}${t.promo ? 'Следом за сообщением уйдёт ролик. ' : ''}У остальных будут свои названия и ссылки, подход в тексте тоже может отличаться.${t.tg === false ? ' В Telegram не прислал: бот не подключён или не на связи.' : ''}</p>${link ? `<p class="m-text"><a class="btn" href="${esc(link)}" target="_blank" rel="noopener">${icon('globe', 14)}Открыть демо</a></p>` : ''}</div>
+<div class="row m-actions"><button class="btn ghost" data-tr="skip" title="Пропустить это заведение и показать следующее">Ему не писать</button><button class="btn" data-tr="again" title="Если поправили текст или карточку">Показать заново</button><button class="btn pri" data-tr="ok">Всё ок, отправляй</button></div>`, (r) => r.querySelectorAll('[data-tr]').forEach((b) => b.addEventListener('click', async () => {
+    const all = r.querySelectorAll('[data-tr]'), a = b.dataset.tr;
+    all.forEach((x) => (x.disabled = true));
+    try {
+      const res = await api('/api/outreach/send/trial', { body: { key: t.key, action: a } });
+      close();
+      trialHere = a !== 'ok'; // следующую пробу тоже откроем сами
+      apply(res);
+      toast(a === 'ok' ? (res.send.manuallyPaused ? 'Принято. Рассылка на паузе' : 'Начинаю писать заведениям') : 'Готовлю следующее сообщение, покажу его вам');
+    } catch (e) {
+      close();
+      toast(e.message, 'err');
+      refreshOutreach();
+    }
+  })));
+}
 function askNotify() {
   try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch {}
 }
@@ -60,6 +99,7 @@ function apply(r) {
   ost = r;
   for (const l of r.leads || []) upsert(l);
   announce(r.news);
+  announceStop(r.send);
   if (r.now) since = r.now - 1000;
   if (r.lead) upsert(r.lead);
   for (const f of subs) try { f(r); } catch {}
@@ -199,7 +239,7 @@ export async function bulkCheck(ids) {
 const dur = (sec) => (sec < 120 ? `${sec} с` : `${+(sec / 60).toFixed(1)} мин`);
 
 // Авторассылка: по выбранным — демо тем, у кого нет, проверка номеров, отправка с запасными мессенджерами
-const runOpts = { demo: true, check: true, again: false, test: true, promo: false };
+const runOpts = { demo: true, check: true, again: false, test: true, promo: false, trial: true };
 const testText = (k, r) => `${NAMES[k]}: ${{ ok: r.note || 'работает', login: 'слетел вход, войдите заново в настройках', broken: `не прошёл проверку (${r.note || 'непонятная страница'})`, limit: 'мессенджер говорит, что лимит на сегодня кончился' }[r.status] || r.status}`;
 /** Проверить мессенджеры и дождаться итога. onStep(html) — что показать, alive() — ждём ли ещё. → список проблем */
 async function runTest(body, onStep, alive = () => true) {
@@ -226,6 +266,7 @@ export async function bulkSend(ids) {
   const saved=ost?.settings?.variant || '';
   runOpts.variant=saved==='followup' || saved===ROTATE || variantsFor(state.settings || {}).some(x=>x.id===saved) ? saved : '';
   runOpts.promo = !!ost?.settings?.promo;
+  runOpts.trial = ost?.settings?.trial !== false;
   const { show, close } = await import('./modals.js');
   let revision=0, tested = false, warn = [];
   const draw = async (r) => {
@@ -247,6 +288,7 @@ ${p.go.length ? '<details class="m-text" id="queue-preview"><summary>Предп�
 ${p.canPromo ? `<label class="tog m-text"><input type="checkbox" data-ro="promo" ${runOpts.promo ? 'checked' : ''}><span class="sw"></span>Вслед за первым сообщением отправлять личный ролик: разбор карточки и демо-сайта этого заведения, около 40 секунд</label>
 ${runOpts.promo && p.go.length ? `<p class="small m-text">${p.promo ? `Ролик получат ${p.promo} из ${p.go.length}.${p.needPromo ? ` Снять нужно ${p.needPromo}, по 2–3 минуты на каждый: сниму сам, пока идут паузы. Ролик не снимется или не уйдёт, сообщение всё равно отправится.` : ' Все уже сняты.'}` : 'Ролик никому не уйдёт: он нужен только к первому сообщению и только с демо-сайтом.'}${p.promo && p.noPromo ? ` Без демо-сайта ролика не будет: ${p.noPromo}.` : ''}</p>` : ''}` : ''}
 <label class="tog m-text"><input type="checkbox" data-ro="check" ${runOpts.check ? 'checked' : ''}><span class="sw"></span>Найти мессенджеры по номеру, если ещё не искали</label>
+<label class="tog m-text"><input type="checkbox" data-ro="trial" ${runOpts.trial ? 'checked' : ''}><span class="sw"></span>Сначала показать первое сообщение мне: пришлю в Telegram-бот и сюда, заведениям начну писать после «Всё ок»</label>
 <label class="tog m-text"><input type="checkbox" data-ro="test" ${runOpts.test ? 'checked' : ''}><span class="sw"></span>Сначала проверить мессенджеры: вход, кнопки и тестовое сообщение самому себе (в «Избранное», раз в день)</label>
 ${p.againCount || p.again ? `<label class="tog m-text"><input type="checkbox" data-ro="again" ${runOpts.again ? 'checked' : ''}><span class="sw"></span>Написать и тем, кому уже писали («Отправлено»${p.againCount ? `, ${p.againCount}` : ''}): уйдёт напоминание, а если касаний не было, первое сообщение. «Ответили», «Сделка» и «Отказ» не трогаю</label>` : ''}
 ${p.go.length ? `<p class="sec m-text">Напишу ${p.go.length} ${plural(p.go.length, 'заведению', 'заведениям', 'заведениям')}: ${Object.entries(byCh).map(([k, v]) => `${esc(k)} ${v}`).join(', ')}. Сегодня успею до ${today} (всего ${p.daily} в день), остальным завтра.</p>
@@ -274,9 +316,10 @@ ${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.leng
           if (warn.length) return await draw(r);
         }
         const res = await api('/api/outreach/send/start', { body: { ids: p.go.map((x) => x.id), confirm: true, opts: runOpts } });
-        apply(res);
         close();
-        toast(`Авторассылка запущена: ${res.added}`);
+        trialHere = !!res.send.opts.trial;
+        apply(res);
+        toast(trialHere ? 'Готовлю первое сообщение, покажу его вам' : `Авторассылка запущена: ${res.added}`);
       } catch (e) {
         toast(e.message, 'err');
         if (btn.isConnected) draw(r).catch(() => {});
@@ -291,7 +334,7 @@ ${p.skip.length ? `<details class="m-text"><summary>Пропущу ${p.skip.leng
       const box=$('[data-preview]',details); box.textContent='Готовлю предпросмотр…';
       try {const id=encodeURIComponent(p.go[0].id); const v=await api('/api/leads/'+id+'/queue-draft-preview?variant='+encodeURIComponent(runOpts.variant===ROTATE ? p.go[0].variant || '' : runOpts.variant)); if(box.isConnected) box.textContent=(VARIANT_LABEL[v.variant] || '')+' · '+p.go[0].name+'\n\n'+v.text; } catch(e){box.textContent=e.message;delete details.dataset.loading;}
     });
-    r.querySelectorAll('[data-ro]').forEach((x) => x.addEventListener('change', () => { runOpts[x.dataset.ro] = x.checked; if (x.dataset.ro === 'promo') api('/api/outreach/settings', { method: 'PUT', body: { promo: x.checked } }).then(apply).catch((e) => toast(e.message, 'err')); draw(r).catch((e) => toast(e.message, 'err')); }));
+    r.querySelectorAll('[data-ro]').forEach((x) => x.addEventListener('change', () => { runOpts[x.dataset.ro] = x.checked; if (['promo', 'trial'].includes(x.dataset.ro)) api('/api/outreach/settings', { method: 'PUT', body: { [x.dataset.ro]: x.checked } }).then(apply).catch((e) => toast(e.message, 'err')); draw(r).catch((e) => toast(e.message, 'err')); }));
   };
   show(`<h2>Авторассылка</h2><div class="m-body"><p class="muted m-text">Считаю…</p></div>`, (r) => { draw(r).catch((e) => toast(e.message, 'err')); });
 }
@@ -330,6 +373,7 @@ function paintBar() {
           paintBar();
         }
         if (b.dataset.oa === 'held') await showHeld();
+        if (b.dataset.oa === 'trial') await showTrial();
         if (b.dataset.oa === 'show') await api('/api/outreach/show', { body: { on: true } });
         if (b.dataset.oa === 'hide') heldSeen = ost.send.endedAt;
         if (b.dataset.oa === 'hide') apply(await api('/api/outreach/send/stop', { body: {} }));
@@ -342,7 +386,8 @@ function paintBar() {
   const step = s.step ? esc(s.step) + (left ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '') : '';
   const w = ost.watch || {};
   const extra = [s.demos ? `демо ${s.demos}` : '', w.found ? `ответили ${w.found}` : '', s.later ? `на завтра ${s.later}` : '', s.errors?.length ? `ошибок ${s.errors.length}` : ''].filter(Boolean).join(' · ');
-  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.stopping ? 'Последнее сообщение уже уходит, дождусь его и остановлюсь' : s.journalError ? esc(s.journalError) : s.manuallyPaused ? (s.inFlight ? 'Пауза после текущей карточки' : 'На паузе. Осталось: '+s.left)+(s.uncertain ? ' · Прерванную карточку проверьте вручную; повторно не поставлена.' : '') : s.pausedReason ? esc(s.pausedReason) : step || (s.running ? 'Работаю' : 'Закончил')}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
+  bar.innerHTML = `${icon('send', 16)}<div class="grow"><b>Авторассылка: ${s.sent} из ${s.total}</b><div class="muted small">${s.stopping ? 'Последнее сообщение уже уходит, дождусь его и остановлюсь' : s.journalError ? esc(s.journalError) : s.manuallyPaused ? (s.brake ? esc(s.brake.why)+'. Посмотрите ответы и текст. ' : '')+(s.inFlight ? 'Пауза после текущей карточки' : 'На паузе. Осталось: '+s.left)+(s.uncertain ? ' · Прерванную карточку проверьте вручную; повторно не поставлена.' : '') : s.trial ? `Жду вашей проверки: сообщение для «${esc(s.trial.name)}»` : s.pausedReason ? esc(s.pausedReason) : step || (s.running ? 'Работаю' : 'Закончил')}${extra ? ` · ${extra}` : ''}${ch?.running ? '' : ''}</div></div>
+${s.trial && !s.stopping ? `<button class="btn sm pri" data-oa="trial">Проверить сообщение</button>` : ''}
 ${(s.running || s.manuallyPaused) && !s.stopping ? `<button class="btn sm" data-oa="${s.manuallyPaused ? 'resume' : 'pause'}">${s.manuallyPaused ? 'Возобновить' : 'Пауза'}</button>` : ''}
 ${s.held?.length ? `<button class="btn sm ghost" data-oa="held" title="Кому и почему не отправил">${icon('info', 14)}Не отправил: ${s.held.length}</button>` : ''}
 <button class="btn sm ghost" data-oa="show" title="Показать окно браузера, в котором идёт отправка">${icon('monitor', 14)}Окно</button>
@@ -399,6 +444,8 @@ ${Object.entries(ost.guard || {}).map(([k, g]) => `<p class="hint"><span class="
 <div class="row2"><div class="field"><label for="oa-from">Писать с, часов</label><input class="inp mono" id="oa-from" type="number" min="0" max="23" value="${c.from}"></div><div class="field"><label for="oa-to">до, часов</label><input class="inp mono" id="oa-to" type="number" min="1" max="24" value="${c.to}"></div></div>
 <label class="tog"><input type="checkbox" data-oc-set="watch" ${c.watch ? 'checked' : ''}><span class="sw"></span>Следить за ответами: открывать переписки с теми, кому писали, и отмечать «Ответили» или «Отказали» (с уведомлением)</label>
 <p class="hint">При каждом запуске программы проверяю всех, кто ещё не ответил. Дальше каждую переписку смотрю не чаще раза в ${c.watchEvery} мин, ${c.watchDays} ${plural(c.watchDays, 'день', 'дня', 'дней')} после последнего сообщения. ${ost.watch?.lastRun ? `Последняя проверка ${new Date(ost.watch.lastRun).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}, ждут ответа ${ost.watch.waiting}.` : ''} <button class="btn sm ghost" data-oc="watch-now" ${ost.watch?.running ? 'disabled' : ''}>${ost.watch?.running ? 'Проверяю…' : 'Проверить ответы сейчас'}</button></p>
+<label class="tog"><input type="checkbox" data-oc-set="trial" ${c.trial ? 'checked' : ''}><span class="sw"></span>Первое сообщение рассылки сначала показывать мне: в Telegram-боте и в окне программы. Заведениям пишу после «Всё ок»</label>
+<div class="field"><label for="oa-brake">Ставить рассылку на паузу после отказов подряд</label><input class="inp mono" id="oa-brake" type="number" min="0" max="20" value="${c.brakeAfter}"><p class="hint">Жалоба на спам или грубость считается за два отказа. Любой другой ответ начинает счёт заново. 0 выключает.${c.watch ? '' : ' <span class="warn">Сейчас не сработает: включите «Следить за ответами».</span>'}</p></div>
 <p class="hint">Сегодня отправлено ${c.sentLog.n} из ${c.daily}, проверено номеров ${c.checkLog.n} из ${c.checkDaily}${ost?.check?.waiting ? `, ждут проверки: ${ost.check.waiting}` : ''}. Порядок: ${esc(order)}${c.mode === 'all' ? ', во все сразу' : ''}. Запуск: выделите заведения в списке и нажмите «Авторассылка». Что-то пошло не так: снимки экрана лежат в папке data\\msgr-debug.</p>
 ${rareBlock('outreach', 'куда писать, паузы, перерывы, папки', `<div class="field"><label for="oa-mode">Куда писать</label><select class="sel" id="oa-mode"><option value="one" ${c.mode !== 'all' ? 'selected' : ''}>В один: приоритетный, а если его нет или там кончился лимит, следующий (советую)</option><option value="all" ${c.mode === 'all' ? 'selected' : ''}>Во все мессенджеры, которые есть у заведения</option></select></div>
 <p class="hint">Советую писать в один: одно и то же сообщение сразу в три мессенджера выглядит как рассылка, на него чаще жалуются, и номер быстрее блокируют. В режиме «во все» между мессенджерами пауза 20–60 секунд, а в дневной лимит заведение засчитывается один раз.</p>
@@ -450,7 +497,7 @@ async function saveCard() {
   const c0 = ost.settings;
   const prio = v('#oa-prio');
   try {
-    apply(await api('/api/outreach/settings', { method: 'PUT', body: { variant:v('#oa-variant'), daily: +v('#oa-daily'), perDay: Object.fromEntries(['max', 'tg', 'wa', 'vk'].map((k) => [k, +v('#oa-pd-' + k)])), order: [prio, ...c0.order.filter((k) => k !== prio)], mode: v('#oa-mode'), gapMin: Math.round(+v('#oa-gmin')), gapMax: Math.round(+v('#oa-gmax')), breakEvery: +v('#oa-bevery'), breakMin: +v('#oa-bmin'), breakMax: +v('#oa-bmax'), from: +v('#oa-from'), to: +v('#oa-to') } }));
+    apply(await api('/api/outreach/settings', { method: 'PUT', body: { variant:v('#oa-variant'), daily: +v('#oa-daily'), perDay: Object.fromEntries(['max', 'tg', 'wa', 'vk'].map((k) => [k, +v('#oa-pd-' + k)])), order: [prio, ...c0.order.filter((k) => k !== prio)], mode: v('#oa-mode'), brakeAfter: +v('#oa-brake'), gapMin: Math.round(+v('#oa-gmin')), gapMax: Math.round(+v('#oa-gmax')), breakEvery: +v('#oa-bevery'), breakMin: +v('#oa-bmin'), breakMax: +v('#oa-bmax'), from: +v('#oa-from'), to: +v('#oa-to') } }));
   } finally {
     dirty = false;
   }

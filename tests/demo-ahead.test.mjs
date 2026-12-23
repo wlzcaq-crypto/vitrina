@@ -15,7 +15,7 @@ const store = await import('../lib/store.js');
 const { createOutreachApi } = await import('../lib/outreach.js');
 
 test('демо следующим двум готовятся заранее, каждому один раз, счётчик верный', async () => {
-  store.updateSettings({ outreach: { watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, daily: 60, perDay: { tg: 50, max: 0, wa: 0, vk: 0 }, logged: { tg: 1 }, order: ['tg'] } });
+  store.updateSettings({ outreach: { trial: false, watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, daily: 60, perDay: { tg: 50, max: 0, wa: 0, vk: 0 }, logged: { tg: 1 }, order: ['tg'] } });
   const ids = ['a0', 'a1', 'a2', 'a3', 'a4'];
   for (const id of ids) store.addLead({ id, name: 'Тест ' + id, status: 'new', contacts: { telegram: 'https://t.me/fixture_' + id, phones: [] } });
   const jobs = new Map(); // как makeDemoFor в server.js: одно заведение дважды не собираем
