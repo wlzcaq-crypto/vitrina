@@ -5,7 +5,7 @@ import { bindKeyForm, keyForm } from './access-key.js';
 const SAVE = '<a class="btn" href="/api/export.xlsx" download>Скачать базу в Excel</a><a class="btn ghost" href="/api/backup" download>Резервная копия</a>';
 /** Доступ закрыли, пока программа открыта: показать экран сразу, а не при следующем нажатии. */
 export const watchLock = () => setInterval(() => api('/api/access').then((r) => r.blocked && location.reload()).catch(() => {}), 15e3);
-const watch = () => setInterval(() => api('/api/access').then((r) => !r.blocked && location.reload()).catch(() => {}), 30e3);
+const watch = () => setInterval(() => api('/api/access').then((r) => !r.blocked && location.reload()).catch(() => {}), 10e3);
 
 export async function showLocked() {
   const a = await api('/api/access').catch(() => ({}));
@@ -54,13 +54,47 @@ export async function showLocked() {
   watch();
 }
 
+const ASKED = {
+  wait: ['ok', 'Запрос отправлен. Когда автор его одобрит, Витрина откроется сама, окно можно не закрывать.'],
+  no: ['err', 'Автор отклонил запрос. Можно написать ещё раз или ввести ключ.'],
+};
 function showNeedKey(a) {
-  $('#app').innerHTML = `<div class="empty"><h2>Введите ключ Витрины</h2>
-<p>Витрина работает по ключу. Его даёт автор программы, вводится он один раз.</p>
+  const [cls, note] = ASKED[a.asked] || ['', ''];
+  $('#app').innerHTML = `<div class="empty lock"><h2>Вход в Витрину</h2>
+<p>Введите ключ, который вам дал автор, или попросите у него доступ. Это нужно один раз: после обновлений вход останется.</p>
 ${keyForm(a)}
-<p>Ваша база и файлы на месте.</p>
-<div class="row">${SAVE}</div></div>`;
-  bindKeyForm($('#app'), (r) => !r.blocked && location.reload());
+<form class="field" id="ask"><label for="ask-t">Нет ключа? Отправьте запрос</label>
+<textarea class="txt" id="ask-t" rows="3" maxlength="300" placeholder="Как вас зовут и откуда узнали о Витрине"></textarea>
+<p class="small muted">Автор получит его в Telegram вместе с названием этого компьютера и городом.</p>
+<div class="row"><button class="btn">${a.asked ? 'Отправить ещё раз' : 'Отправить запрос'}</button><button type="button" class="btn ghost" id="lock-check">Проверить ответ</button></div>
+<p class="res ${cls}" id="ask-res" role="status">${note}</p></form>
+<p class="small muted">Свои данные можно забрать: <a class="lnk" href="/api/export.xlsx" download>база в Excel</a>, <a class="lnk" href="/api/backup" download>резервная копия</a>.</p></div>`;
+  const opened = (r) => !r.blocked && location.reload();
+  bindKeyForm($('#app'), opened);
+  const res = $('#ask-res'), say = (c, t) => { res.className = 'res ' + c; res.textContent = t; };
+  $('#ask').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const b = $('#ask .btn');
+    b.disabled = true;
+    say('', 'Отправляю…');
+    try {
+      const r = await api('/api/access/request', { body: { text: $('#ask-t').value } });
+      if (opened(r)) return;
+      say(...ASKED.wait);
+      $('#ask-t').value = '';
+      b.textContent = 'Отправить ещё раз';
+    } catch (err) {
+      say('err', err.message);
+    }
+    b.disabled = false;
+  });
+  $('#lock-check').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    const c = await api('/api/access/check', { method: 'POST' }).catch(() => ({})), r = await api('/api/access').catch(() => ({ blocked: true }));
+    if (!r.blocked) return location.reload();
+    say(...(!c.ok ? ['err', 'Нет связи с сервером автора. Попробуйте позже.'] : ASKED[r.asked] || ['', 'Доступ пока не выдан.']));
+    e.target.disabled = false;
+  });
   $('#akey').focus();
   watch();
 }

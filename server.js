@@ -59,7 +59,7 @@ import { createExtApi } from './lib/extapi.js';
 import { createSiteFinder, needsSiteSearch, needsSiteRecheck, recheckFound, recheckPatch, sitePatch, isFreePage } from './lib/findsite.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending, sendingNow, sendBusy } from './lib/outreach.js';
 import { check as checkUpdate, updateApi, startUpdateLoop, REPO as UPDATE_REPO, install as installUpdate, status as updStatus } from './lib/updater.js';
-import { accessInfo, appeal, check as checkAccess, forget as forgetInstall, isBlocked, setKey, startUsage } from './lib/usage.js';
+import { accessInfo, appeal, check as checkAccess, forget as forgetInstall, isBlocked, requestAccess, setKey, startUsage } from './lib/usage.js';
 import { updateHold } from './lib/update-hold.js';
 import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
@@ -1649,6 +1649,14 @@ async function api(req, res, url) {
     if (process.env.VITRINA_NO_UPDATES !== '1') checkUpdate().catch(() => {});
     return json(res, 200, accessInfo());
   }
+  if (p === '/api/access/request' && m === 'POST') {
+    try {
+      await requestAccess((await readBody(req)).text);
+      return json(res, 200, accessInfo());
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
   // закрыли доступ: написать автору в бот. Другое отсюда не отправить
   if (p === '/api/access/appeal' && m === 'POST') {
     if (!isBlocked()) return json(res, 400, { error: 'Доступ уже открыт. Нажмите «Проверить снова».' });
@@ -1718,8 +1726,9 @@ async function api(req, res, url) {
     const b = await readBody(req);
     const terms = { edition: String(b.edition || '').replace(/\D/g, '').slice(0, 6), app: VERSION, at: Date.now(), data: b.data === true };
     store.updateSettings({ terms });
-    checkAccess().catch(() => {});
-    return json(res, 200, terms);
+    // первый запуск: сразу узнаём, нужен ли ключ. Нет связи: долго не держим
+    await Promise.race([checkAccess().catch(() => {}), sleep(6000)]);
+    return json(res, 200, { ...terms, locked: isBlocked() });
   }
 
   if (p === '/api/settings' && m === 'PUT') {
