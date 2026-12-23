@@ -89,6 +89,7 @@ ${reason
     try {
       state.terms.accepted = await api('/api/terms/accept', { body: { edition: editionOf(md), data: $('#terms-data', d).checked } });
       done = true;
+      if (state.terms.accepted.locked) return location.reload(); // вход по ключу или запросу (locked.js)
       d.close();
     } catch (err) {
       yes.disabled = false;

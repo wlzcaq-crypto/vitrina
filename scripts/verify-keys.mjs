@@ -51,11 +51,13 @@ try {
   await shot('ключ-в-настройках');
 
   await act('uk:M:all');
+  // Боб был до включения и остался бы с доступом: снимаем выданное, чтобы проверить экран
+  h.H('uk').clear(); h.H('ukx').clear();
   await bob.call('/api/access/check', {});
   assert.equal((await bob.call('/api/state')).code, 423);
   assert.equal((await me.call('/api/access/check', {})).blocked, false);
   await page.reload();
-  await page.getByText('Введите ключ Витрины').waitFor();
+  await page.getByText('Вход в Витрину').waitFor();
   await shot('нужен-ключ');
   await page.fill('#akey', 'VT-AAAA-AAAA-AAAA-AAAA');
   await page.click('#akey-form button');
@@ -67,6 +69,28 @@ try {
   assert.equal((await bob.call('/api/state')).leads.length, 1);
   assert.ok(!JSON.stringify(await bob.call('/api/state')).includes(key));
   console.log('PASS без ключа закрыто, с ключом открылось, база на месте');
+
+  // новый человек: запрос вместо ключа, автор одобряет
+  const eve = await start(4399, {});
+  await eve.call('/api/access/check', {});
+  const p2 = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+  await p2.route((u) => u.hostname !== '127.0.0.1', (r) => r.abort());
+  await p2.goto(eve.base);
+  await p2.fill('#ask-t', 'Ева, от друга');
+  if (shots) await p2.screenshot({ path: path.join(shots, 'запрос-на-вход.png') });
+  await p2.click('#ask .btn');
+  await p2.getByText('Запрос отправлен').waitFor();
+  const eid = [...h.H('ukq').keys()][0];
+  await act('uk:x:' + eid);
+  await p2.click('#lock-check');
+  await p2.getByText('Автор отклонил запрос').waitFor();
+  await act('uk:y:' + eid);
+  await p2.click('#lock-check');
+  await p2.waitForSelector('.nav-i');
+  await eve.call('/api/access/check', {});
+  assert.equal((await eve.call('/api/access')).keyState, 'ok');
+  assert.equal((await eve.call('/api/state')).code, 200);
+  console.log('PASS вход по запросу: отказ, одобрение, Витрина открылась');
 
   await page.goto(me.base + '/#/settings?s=app');
   await page.locator('#share-card').waitFor();

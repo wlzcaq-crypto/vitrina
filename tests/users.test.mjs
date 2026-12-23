@@ -87,6 +87,23 @@ test('закрыть и вернуть: только компьютер', async 
   assert.equal((await ping(h, BOB, '1.1.1.1')).blocked, false);
 });
 
+test('бан на срок: дата видна, сам снимается, насовсем без даты', async () => {
+  const h = await rig(), day = 864e5;
+  await ping(h, BOB, '1.1.1.1');
+  assert.deepEqual((await act(h, 'uq:' + BOB)).kb.flat().map((b) => b.callback_data).filter((x) => x.startsWith('uB')).map((x) => x.slice(28)), ['1', '1:ip', '7', '7:ip', '30', '30:ip', '0', '0:ip']);
+  assert.match((await act(h, 'uB:' + BOB + ':7:ip')).text, /откроется сам/);
+  const r = await ping(h, BOB, '1.1.1.1');
+  assert.ok(r.blocked && Math.abs(r.until - Date.now() - 7 * day) < 5000);
+  assert.ok(Math.abs(JSON.parse(h.H('ubi').get('1.1.1.1')).until - Date.now() - 7 * day) < 5000);
+  // срок вышел
+  h.H('ub').set(BOB, JSON.stringify({ at: 1, until: Date.now() - 1 })); h.H('ubi').clear();
+  assert.equal((await ping(h, BOB, '1.1.1.1')).blocked, false);
+  assert.doesNotMatch((await act(h, 'uc:' + BOB)).text, /Доступ закрыт/);
+  assert.equal(h.H('ub').size, 0);
+  assert.match((await act(h, 'uB:' + BOB + ':0')).text, /насовсем/);
+  assert.equal((await ping(h, BOB, '1.1.1.1')).until, 0);
+});
+
 test('закрыть с IP: новая установка тоже закрыта, срок 30 дней, возврат снимает всё', async () => {
   const h = await rig();
   await ping(h, BOB, '1.1.1.1');
