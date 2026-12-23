@@ -3,7 +3,7 @@
 // «Готовое + проблема» (mix) — смешанный подход, своей доли в разборе у него нет (rate: 0).
 // Файл общий: его читают и страница, и сервер.
 
-export const DEMO_NOTE = 'Это демо-шаблон, чтобы показать, как может выглядеть ваш сайт и что в нём можно разместить.';
+export const DEMO_NOTE = 'Это пока демо, чтобы вы увидели, как может выглядеть ваш сайт. Сам сайт сделаю под вас, дизайн можно оставить этот или выбрать другой.';
 export const hasDemo = (lead, link) => !!(link || lead.demo?.slug);
 
 const and = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' и ' + a[a.length - 1] : a[0] || '');
@@ -50,12 +50,14 @@ export function demoNote(lead, short = false) {
   ].filter(Boolean);
   if (!facts.length && !g.sample) return DEMO_NOTE;
   const sample = g.sample ? `${food ? 'меню' : 'услуги'}${g.samplePrices ? ' и цены' : ''} на сайте пока для примера` : '';
-  const add = [g.photos && (g.photos === 'few' ? 'больше ваших фото' : 'ваши фото'), (g.goods || g.noPrices || g.sample) && (food ? 'всё меню с подробными ценами' : 'все услуги с подробными ценами')].filter(Boolean);
-  if (short) return `Это демо-шаблон, данные берёт с карт. ${cap(facts.length ? and(facts) : sample)}. Если будем работать, добавлю ${and(add)}.`;
-  return `Это демо-шаблон, он автоматически берёт данные с карт. ${cap(facts.length ? and(facts) + (sample ? `, поэтому ${sample}` : '') : sample)}. Если будем работать вместе, добавлю ${and(add)}.`;
+  const add = [g.photos && (g.photos === 'few' ? 'все ваши фото' : 'ваши фото'), (g.goods || g.noPrices || g.sample) && (food ? 'меню с ценами' : 'услуги с ценами')].filter(Boolean);
+  if (short) return `Это пока демо, данные с карт. ${cap(facts.length ? and(facts) : sample)}. На вашем сайте будут ${and(add)}.`;
+  return `Это пока демо, данные в него подтянулись с карт. ${cap(facts.length ? and(facts) + (sample ? `, поэтому ${sample}` : '') : sample)}. На самом сайте будут ${and(add)}.`;
 }
 
-export const hasNote = (text) => /Это демо-шаблон/.test(text);
+// первая часть: так пояснение начиналось до 23.12, такие черновики ещё лежат в карточках
+export const NOTE_RE = /Это (?:демо-шаблон|пока демо)/;
+export const hasNote = (text) => NOTE_RE.test(text);
 /** Дописывает пояснение; вопрос, если есть, остаётся последним абзацем */
 export function explainDemo(text, lead, { short = false, ask = '' } = {}) {
   if (hasNote(text)) return text;
@@ -84,7 +86,7 @@ export function normVariant(v) {
 
 /** Какие подходы показать для заведения: «Опыт» только если в настройках есть своя работа. */
 export function variantsFor(s = {}) {
-  return VARIANTS.filter((v) => v.id !== 'case' || String(s.caseWork || '').trim());
+  return VARIANTS.filter((v) => v.id !== 'case' || /[а-яёa-z]{3}/i.test(s.caseWork || ''));
 }
 
 export const VARIANT_LABEL = {
