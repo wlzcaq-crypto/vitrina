@@ -80,7 +80,7 @@ test('сайт и запись: нашлись, не нашлись, не про
 });
 
 // ── рассылка целиком ──
-store.updateSettings({ outreach: { watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, logged: { tg: 1 }, daily: 90, perDay: { tg: 50 } } });
+store.updateSettings({ outreach: { trial: false, watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, logged: { tg: 1 }, daily: 90, perDay: { tg: 50 } } });
 let text = () => ({ text: 'тест', variant: 'mix' }), probe = async () => 'verified', findSite = async (id) => store.patchLead(id, { webSearch: { at: Date.now() } });
 const api = createOutreachApi({ json: (res, code, data) => ({ code, data }), readBody: async (r) => r.body, readyMessage: async (l, v) => text(l, v), withDemoInfo: (x) => x, checks: { probe: (h) => probe(h), findSite: (id) => findSite(id), pause: async () => {} } });
 const call = (w, body = {}, method = 'POST') => api({ method, body }, {}, new URL('http://localhost/api/outreach' + w));

@@ -20,7 +20,7 @@ store.updateSettings({ outreach: { variant: '' } }); assert.equal(cfg().variant,
 store.updateSettings({ outreach: { variant: '', rotateSet: true } }); assert.equal(cfg().variant, '', 'выбранное человеком не меняем');
 store.updateSettings({ outreach: { variant: 'demo' } }); assert.equal(cfg().variant, 'demo');
 console.log('PASS выбор текста: по очереди включается один раз, выбор человека остаётся');
-store.updateSettings({ outreach: { watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, daily: 60, perDay: { tg: 50, max: 0, wa: 0, vk: 0 }, logged: { tg: 1 }, order: ['tg'] } });
+store.updateSettings({ outreach: { trial: false, watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, daily: 60, perDay: { tg: 50, max: 0, wa: 0, vk: 0 }, logged: { tg: 1 }, order: ['tg'] } });
 const ids = [];
 const add = (id, o) => { ids.push(id); store.addLead({ id, name: 'Тест ' + id, kind: 'barber', presence: 'nothing', contacts: { telegram: 'https://t.me/fixture_' + id, phones: [] } }); store.patchLead(id, { status: 'demo', demo: { slug: id }, ...o }); };
 for (let i = 0; i < 12; i++) add('r' + i, { kind: i % 2 ? 'cafe' : 'barber' });

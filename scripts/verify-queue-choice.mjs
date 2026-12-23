@@ -18,7 +18,7 @@ registerHooks({load(url,ctx,next){if(url.endsWith('/lib/messengers.js'))return{f
 const store=await import('../lib/store.js');
 const {createOutreachApi}=await import('../lib/outreach.js');
 const day=new Date().toLocaleDateString('sv-SE');
-store.updateSettings({outreach:{watch:false,autoCheck:false,from:0,to:24,gapMin:10,gapMax:10,logged:{tg:1},daily:5,chLog:{day,tg:0},sentLog:{day,n:0},order:['tg','max','wa','vk']}});
+store.updateSettings({outreach:{trial:false,watch:false,autoCheck:false,from:0,to:24,gapMin:10,gapMax:10,logged:{tg:1},daily:5,chLog:{day,tg:0},sentLog:{day,n:0},order:['tg','max','wa','vk']}});
 for(const id of ['one','two','blocked']) store.addLead({id,name:'Синтетический '+id,status:'new',blocked:id==='blocked',contacts:{telegram:'https://t.me/fixtureOnly'+id,phones:[]}});
 const api=createOutreachApi({json:(res,code,data)=>({code,data}),readBody:async req=>req.body,readyMessage:async(lead,id)=>{selected.push(id);return{text:'mock text: '+id,variant:id};},withDemoInfo:x=>x});
 const call=(which,body={},method='POST')=>api({method,body},{},new URL('http://localhost/api/outreach'+which));

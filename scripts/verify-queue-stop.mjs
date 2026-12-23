@@ -28,7 +28,7 @@ globalThis.__send = (ch, target, text, { signal } = {}) => {
 registerHooks({ load(url, ctx, next) { return url.endsWith('/lib/messengers.js') ? { format: 'module', shortCircuit: true, source: 'export const sendMessage=(...a)=>globalThis.__send(...a);export const setVisible=async()=>{};export const selfTest=(...a)=>globalThis.__test(...a);export const readChat=(...a)=>globalThis.__read(...a);export const maxToFolder=(...a)=>globalThis.__folder(...a);export const tgToFolder=(...a)=>globalThis.__tgFolder(...a);export const sendFile=(...a)=>globalThis.__file(...a);' } : next(url, ctx); } });
 const store = await import('../lib/store.js');
 const { createOutreachApi } = await import('../lib/outreach.js');
-store.updateSettings({ outreach: { watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, logged: { tg: 1, wa: 1 }, daily: 50, order: ['tg', 'max', 'wa', 'vk'] } });
+store.updateSettings({ outreach: { trial: false, watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, logged: { tg: 1, wa: 1 }, daily: 50, order: ['tg', 'max', 'wa', 'vk'] } });
 const ids = [];
 const add = (n) => { const got = []; for (let i = 0; i < n; i++) { const id = 'q' + ids.length; ids.push(id); got.push(id); store.addLead({ id, name: 'Тест ' + id, status: 'new', contacts: { telegram: 'https://t.me/fixture' + id, whatsapp: '7999000' + String(1000 + ids.length), phones: [] } }); } return got; };
 const replies = [];
