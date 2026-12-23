@@ -121,7 +121,7 @@ test('Начал листать до показа или отключил ани
 test('Примеры не выдаём за настоящие, несуществующее не показываем', async () => {
   put('bare', { goods: [], photos: [], quotes: [], rating: 0, reviews: 0, address: '', point: null, contacts: { phones: ['79991112233'] } });
   const p = await open('bare', PHONE), { said } = await follow(p, 'голый'), all = said.join(' ');
-  assert.match(all, /Сейчас стоят примеры/); assert.match(all, /сразу звонит вам/); assert.ok(!/взяли|оценка|отзывы|фотографии|карта|Адрес/i.test(all), all); await p.context().close();
+  assert.match(all, /Сейчас стоят примеры/); assert.match(all, /отправляет заявку вам/); assert.ok(!/взяли|оценка|отзывы|фотографии|карта|Адрес/i.test(all), all); await p.context().close();
 });
 test('Не начинается на снимках и видео, у проданного сайта, без кнопок, у роботов и если выключен', async () => {
   put('sold'); put('off', {}, null, { ...S, demoTour: false }); put('nobtn', {}, null, { ...S, wantButton: false });
