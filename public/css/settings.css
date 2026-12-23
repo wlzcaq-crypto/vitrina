@@ -42,3 +42,18 @@
 .set-rare-b{display:grid;gap:16px;padding-top:12px}
 .set-card .set-rare{border-top:1px solid var(--line);padding-top:8px}
 @media (max-width:1000px){.set-seldom{display:none}}
+/* здоровье аккаунтов (public/js/health.js) */
+.hl{display:grid;gap:8px}
+.hl-row{display:flex;align-items:flex-start;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.hl-row>.dot{margin-top:7px;flex:none}
+.hl-row>.btn{flex:none}
+.hl-b{flex:1;min-width:0;display:grid;gap:4px}
+.hl-t{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.hl-s{font-size:12px;line-height:16px;color:var(--t2)}
+.hl-s.stop,.hl .bad{color:var(--bad)} .hl-s.slow,.hl-s.pause{color:var(--accent)} .hl-s.ok{color:var(--good)}
+.hl .bad{font-weight:500}
+.hl-row.hold{flex-wrap:wrap}
+.hl-row.hold>.hl-b{flex-basis:calc(100% - 24px)}
+.hl-row.hold>.btn{margin-left:20px}
+.hl-tip{display:flex;align-items:center;justify-content:space-between;gap:12px}
+@media (max-width:640px){.hl-row{flex-wrap:wrap}.hl-row>.btn{margin-left:20px}.hl-tip{flex-wrap:wrap}}
