@@ -18,7 +18,7 @@ function harness(mock){
   const root=get('#builder-root'); root.firstElementChild=element();
   const msgs=[]; const state={leads:new Map(['A','B'].map(id=>[id,{id,name:id,source:'manual'}])), settings:{has:{ai:true,vercelToken:true},autoPublish:false}};
   const ctx=vm.createContext({...themes,applyChanges,describeChange,renderSite,normalizeConfig,sectionOrder,api:mock,structuredClone,confirm:()=>true,
-    document:{addEventListener(){},getElementById(){}},window:{addEventListener(){}},ResizeObserver:class {observe(){}disconnect(){}},
+    document:{addEventListener(){},querySelector(){},getElementById(){}},window:{addEventListener(){}},ResizeObserver:class {observe(){}disconnect(){}},
     $:get,$$:()=>[],esc:s=>String(s??''),icon:()=>'',debounce:()=>()=>{},copyText(){},verifiedDemoUrl:()=>'',toast:s=>msgs.push(s),
     state,upsert(){},invalidateMessage(){},openDrawer(){},location:{origin:'http://local.invalid'}});
   return {...vm.runInContext(src+'\n;({openBuilder,closeBuilder,save,back,parseServicesText,servicesText,onInput,onClick,read:()=>B})',ctx),msgs,dom};

@@ -1,5 +1,5 @@
 // Общие куски отображения лида: карточка, мини-карточка, строка таблицы, каналы связи.
-import { esc, icon, plural, hostOf, fmtPhone } from './util.js';
+import { esc, link, icon, plural, hostOf, fmtPhone } from './util.js';
 import { state, PRES_LABEL, CHANNELS, hasMessenger } from './state.js';
 
 const POT_TIP = 'Потенциал из 100: насколько заведению нужен сайт (нет сайта или он плохой), насколько бизнес живой (рейтинг и отзывы) и можно ли написать в мессенджер. Сети из 3+ филиалов получают минус.';
@@ -126,7 +126,7 @@ const ratingHtml = (l) =>
 const pick = (l) => `<button class="pick" role="checkbox" aria-checked="false" aria-label="Выбрать «${esc(l.name)}»" title="Отметить. С Shift отмечается диапазон" data-act="pick" data-id="${l.id}" data-stop></button>`;
 
 const mapLinks = (l) =>
-  `${l.links?.yandex ? `<a class="maplink" href="${esc(l.links.yandex)}" target="_blank" rel="noopener" data-stop title="${/[?&]text=/.test(l.links.yandex) ? 'Найти в Яндекс Картах' : 'Открыть в Яндекс Картах'}">Яндекс</a>` : ''}${l.links?.dgis ? `<a class="maplink" href="${esc(l.links.dgis)}" target="_blank" rel="noopener" data-stop title="Открыть в 2ГИС">2ГИС</a>` : ''}`;
+  `${link(l.links?.yandex) ? `<a class="maplink" href="${link(l.links.yandex)}" target="_blank" rel="noopener" data-stop title="${/[?&]text=/.test(l.links.yandex) ? 'Найти в Яндекс Картах' : 'Открыть в Яндекс Картах'}">Яндекс</a>` : ''}${link(l.links?.dgis) ? `<a class="maplink" href="${link(l.links.dgis)}" target="_blank" rel="noopener" data-stop title="Открыть в 2ГИС">2ГИС</a>` : ''}`;
 
 // закреп: кнопка на карточке, закреплённые стоят сверху списка
 export const pinBtn = (l, s = 14) =>
