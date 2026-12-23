@@ -68,7 +68,7 @@ test('логотип виден на готовом сайте, без лого�
 test('фирменный цвет: серый и чёрный не берём, спорящий фон заменяем светлым оттенком', () => {
   assert.equal(brandColor(logo('#222222')), ''); assert.equal(brandColor(logo('#B5122B')), '#B5122B');
   assert.equal(brandColor(logo('#222222'), '#0B6E99'), '#0B6E99');
-  assert.equal(brandTheme({}, '#FFFFFF', '#B5122B').bg, '');
+  assert.ok(!brandTheme({}, '#FFFFFF', '#B5122B').bg);
   assert.match(brandTheme({}, '#CDEBE3', '#B5122B').bg, /^#F/i);
 });
 
