@@ -595,3 +595,8 @@ body.board-drag #toasts,body.board-drag #toasts *{pointer-events:none}
   .lv-body[data-mode=board] > .board{--visible-lanes:4;--board-pad:10px;--lane-gap:8px}
   .board > .col{flex-basis:max(192px, calc((100cqw - 44px) / 4))}
 }
+
+/* экран «Доступ закрыт» (js/locked.js) */
+.empty.lock{max-width:560px}
+.empty.lock .field,.empty.lock .txt{width:100%}
+.empty.lock .row{margin-top:4px}
