@@ -1,14 +1,18 @@
 // Экран «Сегодня»: список дел по заведениям, у каждого видна причина. Отбор: today-rules.js, отметки: /api/leads/:id/duty.
-import { $, esc, icon, api, toast, toastAction, plural } from './util.js';
+import { $, esc, icon, api, toast, toastAction, plural, copyText } from './util.js';
 import { state, on, upsert } from './state.js';
 import { phoneButtons } from './cards.js';
 import { openDrawer } from './drawer.js';
 import { goalLine, bindGoal } from './goal.js';
-import { buildToday, doneToday, AUTO_OPENS } from './today-rules.js';
+import { hotText } from './hot.js';
+import { offerText } from './chat.js';
+import { bestTimes, timeLine } from './best-time.js';
+import { buildToday, doneToday, hotOf, AUTO_OPENS } from './today-rules.js';
 
 const LIMIT = 6;
 const GROUPS = [
   ['reply', 'Ответить', 'Ждут вашего ответа. Сначала заявки и те, кому интересно'],
+  ['hot', 'Горячие: смотрят демо и молчат', 'Открывали не один раз, но не ответили. Сообщение готово'],
   ['order', 'Заказы', 'Следующий шаг, оплаты и сайты клиентов'],
   ['occasion', 'Есть повод написать', 'Свежая жалоба, которую решает сайт, или только что открылись'],
   ['call', 'Позвонить', 'Сначала те, кто недавно открывал демо'],
@@ -22,6 +26,7 @@ let root = null, raf = 0;
 const open = new Set(); // раскрытые группы
 const busy = new Set();
 let rulesOpen = false;
+let times = []; // «Когда лучше писать», считается один раз на перерисовку
 
 const list = () => [...state.leads.values()];
 const compute = () => buildToday(list(), state.settings || {});
@@ -68,6 +73,7 @@ function paint() {
   // открытое меню не закрываем из-за фонового обновления
   if ($('.td-page .menu', root)) return void setTimeout(schedule, 1500);
   const t = compute();
+  times = t.hot.length ? bestTimes(list()) : [];
   const done = doneToday(list());
   $('#td-sub', root).textContent = [dateText(Date.now()), t.urgent ? `${t.urgent} ${plural(t.urgent, 'дело', 'дела', 'дел')}` : '', done ? `сделано ${done}` : ''].filter(Boolean).join(' · ');
   const act = document.activeElement;
@@ -105,15 +111,16 @@ function row(k, x) {
   const call = k === 'call' || x.call;
   const meta = [(l.rubrics || [])[0] || state.kinds[l.kind], l.city].filter(Boolean).join(', ');
   const off = busy.has(l.id) ? 'disabled' : '';
+  const text = k === 'hot' && !call ? hotText(l, state.settings || {}, x) : '';
   const main = k === 'reply' ? ['msg', 'send', 'Ответить'] : call ? ['call', 'phone', 'Скрипт звонка'] : ['msg', 'send', 'Написать'];
   const did = call
     ? menuBtn('td-call', 'Позвонил', off)
     : `<button class="btn sm" data-act="${k === 'reply' ? 'td-answered' : 'td-written'}" ${off} title="${k === 'reply' ? 'Вы уже ответили: убрать из списка' : 'Сообщение отправлено: записать и убрать из списка'}">${icon('check', 14)}${k === 'reply' ? 'Ответил' : 'Написал'}</button>`;
   return `<li class="td-row${x.hot ? ' hot' : ''}" data-id="${l.id}" data-kind="${k}">
 <div class="td-t"><button type="button" class="lead-open" data-act="td-open">${esc(l.name)}</button>${meta ? `<span class="muted">${esc(meta)}</span>` : ''}
-<p class="td-why">${esc(x.why)}</p>${x.quote ? `<p class="td-q">«${esc(x.quote.length > 220 ? x.quote.slice(0, 220).trim() + '…' : x.quote)}»</p>` : ''}
+<p class="td-why">${esc(x.why)}</p>${k === 'hot' ? `<p class="td-time">${esc(timeLine(l, times))}</p>` : ''}${text ? `<p class="td-msg">${esc(text.replace(/\n+/g, '\n'))}</p>` : ''}${x.quote ? `<p class="td-q">«${esc(x.quote.length > 220 ? x.quote.slice(0, 220).trim() + '…' : x.quote)}»</p>` : ''}
 ${call ? `<div class="td-ph">${phoneButtons(l.contacts || {})}</div>` : ''}</div>
-<div class="td-a"><button class="btn sm pri" data-act="td-go" data-tab="${main[0]}">${icon(main[1], 14)}${main[2]}</button>${did}${menuBtn('td-later', 'Отложить', off, true)}</div></li>`;
+<div class="td-a"><button class="btn sm pri" data-act="td-go" data-tab="${main[0]}">${icon(main[1], 14)}${main[2]}</button>${text ? `<button class="btn sm" data-act="td-copy">${icon('copy', 14)}Копировать</button>` : ''}${did}${menuBtn('td-later', 'Отложить', off, true)}</div></li>`;
 }
 const menuBtn = (act, name, off, ghost) => `<div class="menu-w"><button class="btn sm${ghost ? ' ghost' : ''}" data-act="${act}" aria-haspopup="menu" aria-expanded="false" ${off}>${icon(ghost ? 'clock' : 'check', 14)}${name}</button></div>`;
 
@@ -124,6 +131,7 @@ function rules() {
   return `<details class="td-rules" ${rulesOpen ? 'open' : ''}><summary data-act="td-rules">Откуда берутся дела</summary><dl>
 <dt>Ответить</dt><dd>Заведение ответило или оставило заявку на демо, а вы ещё не отметили свой ответ.</dd>
 <dt>Заказы</dt><dd>Клиент согласился, и следующий шаг за вами, или он молчит 3 дня. Ещё подошла оплата за обслуживание или не открывается сайт клиента.</dd>
+<dt>Горячие</dt><dd>После вашего сообщения демо открывали хотя бы два раза или меняли на нём сайт под себя, но за 3 часа не ответили. Напишете или позвоните, и заведение уйдёт из списка, пока демо не откроют снова. Кто именно открывал, программа не знает: это мог быть сотрудник или вы сами с другого телефона.</dd>
 <dt>Есть повод написать</dt><dd>Программа следит за картами и нашла свежий отзыв, где не смогли дозвониться или записаться, либо заведение недавно появилось в 2ГИС. Включается в <a href="#/settings?s=search">настройках поиска</a>. Повод держится две недели.</dd>
 <dt>Позвонить</dt><dd>Демо открыли после вашего сообщения, но за 3 часа не ответили. Или напоминания кончились, а ответа нет. Или вы сами отложили звонок.</dd>
 <dt>Напомнить</dt><dd>После сообщения прошло ${days}, ответа нет. Второе напоминание через вдвое больший срок. Срок и число напоминаний меняются в <a href="#/settings?s=messages">настройках</a>.</dd>
@@ -170,7 +178,13 @@ function onClick(e) {
     case 'td-more': open.has(v) ? open.delete(v) : open.add(v); return paint();
     case 'td-rules': rulesOpen = !b.parentElement.open; return;
     case 'td-open': return openDrawer(id, b.dataset.tab);
-    case 'td-go': return openDrawer(id, b.dataset.tab);
+    case 'td-go': {
+      const l = state.leads.get(id), h = kind === 'hot' && b.dataset.tab === 'msg' && hotOf(l);
+      // готовый текст сразу в поле, уходит только по кнопке «Отправить»
+      if (h) offerText(l, hotText(l, state.settings || {}, h));
+      return openDrawer(id, b.dataset.tab);
+    }
+    case 'td-copy': return copyText(hotText(state.leads.get(id), state.settings || {}));
     case 'td-answered': return mark(id, { act: 'answered' }, 'Отмечено: вы ответили');
     case 'td-written': {
       const l = state.leads.get(id);

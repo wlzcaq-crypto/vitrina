@@ -105,6 +105,7 @@
 .st-tbl th { background: var(--card); }
 .st-tbl tbody tr { cursor: default; }
 .st-tbl td small { font-size: 12px; }
+.st-wide { overflow-x: auto; }
 .st-few { display: block; white-space: nowrap; line-height: 16px; }
 .st-bar-h { width: 30%; }
 .st-bar { display: flex; align-items: center; gap: 10px; }

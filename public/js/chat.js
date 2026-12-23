@@ -20,6 +20,8 @@ const chatOf = (l) => chats.get(l.id + '|' + placeOf(l));
 // набранное человеком живёт до отправки, а текст нейросети — до следующего сообщения клиента
 const editOf = (l) => { const e = edits.get(l.id); return !e ? {} : e.mine || e.text === undefined || e.replyAt === (l.reply?.at || 0) ? e : { hint: e.hint }; };
 const setEdit = (l, p) => edits.set(l.id, { ...editOf(l), ...p, replyAt: l.reply?.at || 0 });
+/** Подставить готовый текст в пустое поле. Набранное человеком не трогаем */
+export const offerText = (l, text) => { if (!editOf(l).mine) setEdit(l, { text, mine: false }); };
 /** Клиент ждёт ответа на своё последнее сообщение */
 export const waitsAnswer = (l) => !!l?.reply?.text && (l.duty?.answeredAt || 0) < l.reply.at;
 const draftOf = (l) => (waitsAnswer(l) && l.replyDraft?.replyAt === l.reply.at ? l.replyDraft : null);

@@ -14,8 +14,10 @@ const OPEN_WAIT = 3 * HOUR; // даём человеку время ответи
 const OPEN_FRESH = 7 * DAY;
 const SILENT_FRESH = 30 * DAY;
 const START_WAIT = DAY;
+const HOT_OPENS = 2; // столько раз клиент открывал демо: это уже не случайный взгляд
+const HOT_FRESH = 14 * DAY;
 
-export const KINDS = ['reply', 'occasion', 'call', 'write', 'start'];
+export const KINDS = ['reply', 'hot', 'occasion', 'call', 'write', 'start'];
 
 const last = (a) => (a && a.length ? a[a.length - 1] : null);
 export const firstTouchAt = (l) => l.touches?.[0]?.at || 0;
@@ -33,6 +35,23 @@ export function clientOpenAt(l) {
   const d = l.demo || {};
   if (d.clientOpenAt) return d.clientOpenAt;
   return isClientOpen(l, d.lastOpenAt || 0, d.opens || 0) ? d.lastOpenAt : 0;
+}
+
+/** Сколько раз демо открывал клиент. Открытие и просмотр приходят об одном визите, поэтому берём большее, а не сумму. */
+export function clientOpens(l) {
+  const d = l.demo || {}, first = firstTouchAt(l);
+  const seen = first ? (d.visits || []).filter((v) => v.at > first).length : 0;
+  return Math.max(d.clientOpens ?? (clientOpenAt(l) ? 1 : 0), seen);
+}
+/** Горячий: несколько раз открывал демо или сам менял на нём сайт, а на сообщение не ответил. null: не горячий */
+export function hotOf(l, now = Date.now()) {
+  if (l?.status !== 'sent' || l.blocked || l.source === 'demo' || !l.touches?.length) return null;
+  const at = clientOpenAt(l), first = firstTouchAt(l);
+  if (!at || now - at < OPEN_WAIT || now - at > HOT_FRESH || at <= Math.max(lastTouchAt(l), l.duty?.calledAt || 0)) return null;
+  const n = clientOpens(l);
+  const edited = (l.demo.edits || []).some((e) => e.at > lastTouchAt(l) && !e.done && (e.e?.length || e.c || e.ph));
+  if (n < HOT_OPENS && !edited) return null;
+  return { at, n, edited, sec: (l.demo.visits || []).filter((v) => v.at > first).reduce((a, v) => a + (v.d || 0), 0) };
 }
 
 const dayStart = (t) => new Date(t).setHours(0, 0, 0, 0);
@@ -84,6 +103,17 @@ function quietAfterAnswer(l, { s, now }) {
   return { rule: 'quiet', kind: 'write', at, why: `Разговор начат, но последняя ваша отметка была ${whenText(at, now)}` };
 }
 
+const spent = (sec) => (sec < 60 ? `${sec} сек` : `${Math.round(sec / 60)} мин`);
+function hot(l, { s, now }) {
+  const h = hotOf(l, now);
+  if (!h) return null;
+  // напоминания кончились: ещё одно сообщение только надоест, остаётся звонок
+  const call = hasPhone(l) && (l.touches.length > Number(s.followupMax ?? 2) || !hasChat(l));
+  const did = [h.n > 1 ? `Открывали демо ${h.n} ${plural(h.n, 'раз', 'раза', 'раз')}` : '', h.edited ? `${h.n > 1 ? 'меняли' : 'Меняли'} сайт под себя` : ''].filter(Boolean).join(', ');
+  return { rule: 'hot', kind: 'hot', at: h.at, hot: true, n: h.n, edited: h.edited, call,
+    why: `${did}, ${h.n > 1 ? 'последний раз ' : ''}${whenText(h.at, now)}${h.sec ? `, всего смотрели ${spent(h.sec)}` : ''}. Не ответили` };
+}
+
 function openedDemo(l, { now }) {
   if (l.status !== 'sent') return null;
   const at = clientOpenAt(l);
@@ -128,7 +158,7 @@ function occasion(l, { now }) {
   return { rule: 'new', kind: 'occasion', at: o.at, call, why: `Новое заведение: появилось в 2ГИС ${new Date(o.fresh.openedAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}, сайта нет` };
 }
 
-export const RULES = [inquiry, replied, openedDemo, due, silent, quietAfterAnswer, occasion, started];
+export const RULES = [inquiry, replied, hot, openedDemo, due, silent, quietAfterAnswer, occasion, started];
 
 const PLAN_WHY = {
   noanswer: (t, now) => `Звонили ${whenText(t, now)}, трубку не взяли`,
@@ -177,6 +207,8 @@ const byAge = (a, b) => a.at - b.at;
 const ORDER = {
   // сначала заявки и явный интерес, дальше кто дольше ждёт
   reply: (a, b) => (b.hot ? 1 : 0) - (a.hot ? 1 : 0) || byAge(a, b),
+  // сначала кто менял сайт под себя, дальше кто открывал чаще и недавно
+  hot: (a, b) => (b.edited ? 1 : 0) - (a.edited ? 1 : 0) || b.n - a.n || b.at - a.at,
   // сначала те, кто недавно смотрел демо
   call: (a, b) => (b.hot ? 1 : 0) - (a.hot ? 1 : 0) || (a.hot ? b.at - a.at : byAge(a, b)),
   write: byAge,
@@ -191,9 +223,9 @@ function orderTasks(l, s, now) {
   return orderTodos(l, s, now).filter((t) => t.urgent || dayStart(t.at) <= dayStart(now)).map((t) => ({ id: l.id, rule: t.kind, kind: 'order', at: t.at, why: t.text, hot: t.kind === 'down' }));
 }
 
-/** Все дела: { order, reply, occasion, call, write, start, urgent, next }. next: ближайшая дата, когда появится ещё что-то. */
+/** Все дела: { order, reply, hot, occasion, call, write, start, urgent, next }. next: ближайшая дата, когда появится ещё что-то. */
 export function buildToday(leads, s = {}, now = Date.now()) {
-  const out = { order: [], reply: [], occasion: [], call: [], write: [], start: [], urgent: 0, next: 0 };
+  const out = { order: [], reply: [], hot: [], occasion: [], call: [], write: [], start: [], urgent: 0, next: 0 };
   for (const l of leads) {
     out.order.push(...orderTasks(l, s, now));
     const t = taskOf(l, s, now);
@@ -205,7 +237,7 @@ export function buildToday(leads, s = {}, now = Date.now()) {
   }
   for (const k of KINDS) out[k].sort((a, b) => ORDER[k](a, b) || (a.id < b.id ? -1 : 1));
   out.order.sort((a, b) => (b.hot ? 1 : 0) - (a.hot ? 1 : 0) || byAge(a, b) || (a.id < b.id ? -1 : 1));
-  out.urgent = out.order.length + out.reply.length + out.call.length + out.write.length + out.occasion.filter((x) => x.hot).length; // новички подождут, жалоба остывает
+  out.urgent = out.order.length + out.reply.length + out.hot.length + out.call.length + out.write.length + out.occasion.filter((x) => x.hot).length; // новички подождут, жалоба остывает
   return out;
 }
 
