@@ -5,6 +5,7 @@
 //  • в настройках: вход в WhatsApp, Telegram, MAX и VK, лимиты, паузы, порядок мессенджеров;
 //  • плашка внизу экрана, пока идёт автоотправка.
 import { $, esc, icon, api, toast, toastAction, plural } from './util.js';
+import { tgPerson } from './client-file.js';
 import { bestTimes, timesText } from './best-time.js';
 import { state, upsert } from './state.js';
 import { rareBlock } from './rare.js';
@@ -182,7 +183,7 @@ async function showHeld() {
 export function autoSendButton(l) {
   const logged = ost?.settings?.logged || {};
   const c = l.contacts || {};
-  const can = (logged.tg && c.telegram) || (logged.wa && c.whatsapp) || (logged.vk && /vk\.(com|ru)\//.test(c.vk || '')) || (logged.max && (/^\+?\d{10,13}$/.test(c.max || '') || l.msgr?.res?.max?.status === 'yes'));
+  const can = (logged.tg && tgPerson(l)) || (logged.wa && c.whatsapp) || (logged.vk && /vk\.(com|ru)\//.test(c.vk || '')) || (logged.max && (/^\+?\d{10,13}$/.test(c.max || '') || l.msgr?.res?.max?.status === 'yes'));
   if (!can) return '';
   return `<button class="btn" data-act="auto-send-one" title="Программа сама откроет мессенджер в своём браузере и отправит этот текст">${icon('send', 16)}Отправить автоматически</button>`;
 }

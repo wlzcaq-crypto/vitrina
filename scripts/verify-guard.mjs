@@ -32,6 +32,7 @@ assert.equal(guardScan(many(4, look('no')), 'max', T, T), null, 'человек 
 assert.equal(guardScan(many(6, { ...look('no'), touches: [{ at: T - 2 * D, ch: 'max' }] }), 'max', 0, T), null, 'писал человек сам: чата могло и не быть');
 // чаты пустые, отметку «Отправлено» уже сняли
 assert.equal(guardScan(many(3, { touches: [], lost: { ch: 'max', at: T - H, touches: [{ at: T - D, auto: true }] } }), 'max', 0, T).kind, 'undelivered');
+assert.equal(guardScan(many(3, { touches: [], tgChannel: '@x', lost: { ch: 'tg', at: T - H, touches: [{ at: T - D, auto: true }] } }), 'tg', 0, T), null, 'каналы вместо людей — не недоставка');
 // тишина
 const quiet = (n, x) => Array.from({ length: n }, (_, i) => lead(i, { touches: [{ at: T - 3 * D, ch: 'max' }], ...x }));
 assert.equal(guardScan(quiet(50), 'max', 0, T).kind, 'silence'); assert.equal(guardScan(quiet(49), 'max', 0, T), null, 'мало данных');
