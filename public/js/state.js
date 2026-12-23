@@ -160,7 +160,7 @@ export async function enrichLead(id) {
 export const PRES_LABEL = {
   nothing: 'Сайта нет',
   phone: 'Сайта нет',
-  socials: 'Сайта нет',
+  socials: 'Только соцсети',
   site_dead: 'Сайт не открывается',
   site_bad: 'Плохой сайт',
   site_unchecked: 'Сайт не проверен',

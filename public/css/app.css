@@ -209,6 +209,8 @@ button.lead-open:focus-visible,.chip .x:focus-visible{outline:2px solid var(--ac
 .sect{display:grid;gap:12px}
 .sect>h3{font:500 12px/16px var(--sans);color:var(--t3)}
 .kv{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px 16px;font-size:14px}
+.tone{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--t2)} .tone .inp{width:auto;height:32px;padding-top:0;padding-bottom:0}
+.kv dd .inp{height:32px} .kv dd .inp+small{display:block;margin-top:4px}
 .kv dt{color:var(--t3)} .kv dd{overflow-wrap:anywhere}
 .box{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:16px;display:grid;gap:12px}
 .score{display:flex;align-items:center;gap:16px}

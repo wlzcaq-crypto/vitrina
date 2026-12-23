@@ -31,12 +31,16 @@ import { cleanVideo } from './public/js/video-math.js';
 import { auditPlan, auditHtml, auditMessage } from './lib/audit.js';
 import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
 import { leadOps } from './lib/cloud/ops.js';
+import { ownerOf } from './public/js/owner.js';
 import { composeDemo } from './lib/demo-compose.js';
+import { siteBrand, WHY as LOGO_WHY } from './lib/logo.js';
+import { applyBrand } from './lib/sitegen/logo.js';
 import { checkPhotos } from './lib/photo-check.js';
 import { createBulkDemo, demoParallel, cleanParallel } from './lib/bulk-demo.js';
 import { createSlots } from './lib/slots.js';
 import { buildPack, packName } from './lib/leadpack.js';
 import { buildHosting, hostName } from './lib/hosting.js';
+import { siteOrigin } from './lib/hosting-search.js';
 import { newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
 import { createScout, cleanScout } from './lib/scout.js';
@@ -57,7 +61,7 @@ import { pickQuotes, rateStaff } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
-import { createSiteFinder, needsSiteSearch, needsSiteRecheck, recheckFound, recheckPatch, sitePatch, isFreePage } from './lib/findsite.js';
+import { createSiteFinder, needsSiteSearch, needsSiteRecheck, confirmedSite, recheckFound, recheckPatch, sitePatch, isFreePage } from './lib/findsite.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending, sendingNow, sendBusy } from './lib/outreach.js';
 import { check as checkUpdate, updateApi, startUpdateLoop, REPO as UPDATE_REPO, install as installUpdate, status as updStatus } from './lib/updater.js';
 import { accessInfo, appeal, check as checkAccess, forget as forgetInstall, isBlocked, requestAccess, setKey, startUsage } from './lib/usage.js';
@@ -1252,7 +1256,7 @@ function readyMessage(lead, requestedVariant = '') {
   const due = hot || (!!dueAt && (lead.touches || []).length > 0);
   // A genuinely due follow-up remains a follow-up; an explicit choice affects fresh drafts only.
   const variant = due ? 'followup' : requestedVariant ? normVariant(requestedVariant) : lead.lastVariant && lead.lastVariant !== 'followup' ? normVariant(lead.lastVariant) : 'demo';
-  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}${hot ? 'h' : ''}|${s.shortMsg ? 's' : ''}|${lead.contacts?.website || ''}|${lead.site?.status || ''}|${lead.booking?.url || lead.booking?.via || ''}|${lead.badReview?.id || ''}`; // нашёлся сайт или запись: старый текст уже неправда
+  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}${hot ? 'h' : ''}|${s.shortMsg ? 's' : s.msgTone || ''}|${ownerOf(lead)?.first || ''}|${lead.contacts?.website || ''}|${lead.site?.status || ''}|${lead.booking?.url || lead.booking?.via || ''}|${lead.badReview?.id || ''}`; // нашёлся сайт или запись: старый текст уже неправда
   const hit = readyCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
   const p = (async () => {
@@ -1362,7 +1366,23 @@ async function ensureConfig(lead, { regenerate = false, ai = true } = {}) {
   const s = store.settings();
   // нейросеть на этом же компьютере тянет один текст за раз: несколько сразу не ускорят, а упрутся во время ожидания
   const local = ai && hasAi(s) && /^(https?:\/\/)?(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(aiConfig(s).url || '');
-  return local ? localTexts.run(() => composeDemo(lead, s, { ai })) : composeDemo(lead, s, { ai });
+  const r = await (local ? localTexts.run(() => composeDemo(lead, s, { ai })) : composeDemo(lead, s, { ai }));
+  // логотип: прежний оставляем, снятый человеком не возвращаем, новый берём только с разрешения (settings.brandOk)
+  const old = lead.demo?.config || {};
+  if (old.logo) r.config = applyBrand(r.config, { logo: old.logo }, { paint: false });
+  else if (old.noLogo) r.config.noLogo = true;
+  else if (s.brandOk) {
+    const b = await brandOf(lead).catch(() => null);
+    if (b?.logo) r.config = applyBrand(r.config, b);
+  }
+  return r;
+}
+
+/** Логотип, цвет и фото с собственного сайта заведения (lib/logo.js). Чужой сайт не открываем: сначала проверка, что он их. */
+async function brandOf(lead) {
+  const l = (await confirmSite(lead.id)) || lead, site = confirmedSite(l);
+  if (!site || isFreePage(hostOf(site))) return { logo: null, color: '', photos: [], why: 'nosite' };
+  return withTimeout(siteBrand(/^https?:/i.test(site) ? site : 'https://' + site, l.name), 60000);
 }
 
 // Сохранить демо: файлы на диск, статус «Демо», по желанию сразу на Vercel. Общий для конструктора и «Демо всем».
@@ -1761,9 +1781,11 @@ async function api(req, res, url) {
     if ('demoTour' in patch) patch.demoTour = patch.demoTour !== false;
     if ('demoParallel' in patch) patch.demoParallel = cleanParallel(patch.demoParallel);
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
+    if ('brandOk' in patch) patch.brandOk = patch.brandOk === true;
     if ('cloudKeys' in patch) patch.cloudKeys = patch.cloudKeys !== false;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
+    if ('msgTone' in patch) patch.msgTone = ['business', 'friendly'].includes(patch.msgTone) ? patch.msgTone : '';
     if ('discordRpc' in patch) patch.discordRpc = !!patch.discordRpc;
     if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
     if ('tiktokMode' in patch) patch.tiktokMode = !!patch.tiktokMode;
@@ -2222,7 +2244,7 @@ async function api(req, res, url) {
     if (!sub && m === 'PATCH') {
       const b = await readBody(req);
       const patch = {};
-      for (const k of ['status', 'notes', 'name', 'city', 'address', 'kind', 'rating', 'reviews', 'links', 'goods', 'photos', 'hours', 'description', 'features', 'deal']) if (k in b) patch[k] = b[k];
+      for (const k of ['status', 'notes', 'name', 'city', 'address', 'kind', 'rating', 'reviews', 'links', 'goods', 'photos', 'hours', 'description', 'features', 'deal', 'owner']) if (k in b) patch[k] = b[k];
       if ('verification' in b) patch.verification = verification({ ...lead.verification, ...b.verification });
       // закреп: время закрепления (новые закреплённые выше), 0 = не закреплено
       if ('pinned' in b) patch.pinned = b.pinned ? Date.now() : 0;
@@ -2354,11 +2376,13 @@ async function api(req, res, url) {
     // Сайт для обычного хостинга: страница, приём заявок и занятость, см. lib/hosting.js
     if (sub === 'hosting' && !parts[4] && m === 'POST') {
       if (!lead.demo?.config) return json(res, 400, { error: 'Сначала соберите сайт в конструкторе' });
+      const site = String((await readBody(req))?.site ?? lead.hosting?.site ?? '').trim();
+      if (site && !siteOrigin(site)) return json(res, 400, { error: 'Адрес сайта не похож на настоящий. Пример: moysalon.ru' });
       if (packing.has('h' + id)) return json(res, 409, { error: 'Сайт уже собирается' });
       packing.add('h' + id);
       try {
-        const out = await buildHosting({ lead, config: (await ensureConfig(lead)).config, dir: orderDir(ORDERS_DIR, lead), code: lead.hosting?.code || '' });
-        const cur = store.patchLead(id, { hosting: { at: Date.now(), code: out.code } });
+        const out = await buildHosting({ lead, config: (await ensureConfig(lead)).config, dir: orderDir(ORDERS_DIR, lead), code: lead.hosting?.code || '', site });
+        const cur = store.patchLead(id, { hosting: { at: Date.now(), code: out.code, site: out.site } });
         return json(res, 200, { ...out, lead: withDemoInfo(cur) });
       } finally {
         packing.delete('h' + id);
@@ -2504,6 +2528,16 @@ async function api(req, res, url) {
         const pick = nextDesign(d, priceLevel(lead.goods, lead.kind), b.current || {});
         if (!pick) return json(res, 404, { error: 'Нет вариантов' });
         return json(res, 200, pick);
+      }
+      // «Взять с сайта»: логотип, цвет и фото. Ничего не сохраняет, ставит конструктор
+      if (act === 'brand' && m === 'POST') {
+        if (!store.settings().brandOk) return json(res, 400, { error: 'Сначала поставьте галочку про право на логотип' });
+        try {
+          const b = await brandOf(lead);
+          return json(res, 200, { logo: b.logo, color: b.color, photos: b.photos, note: b.logo ? '' : LOGO_WHY[b.why] || LOGO_WHY.none });
+        } catch (e) {
+          return json(res, 502, { error: 'Не получилось открыть сайт: ' + e.message });
+        }
       }
       // «Оставить»: само с Vercel не снимется. { on: false } возвращает обычный срок
       if (act === 'keep' && m === 'POST') {

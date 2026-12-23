@@ -7,7 +7,7 @@ ini_set('display_errors', '0');
 mb_internal_encoding('UTF-8');
 
 $C = is_file(__DIR__ . '/zayavka-config.php') ? (array) require __DIR__ . '/zayavka-config.php' : [];
-$C += ['name' => 'Сайт', 'tz' => 'Europe/Moscow', 'code' => '', 'staff' => [], 'cap' => 1, 'busy' => true];
+$C += ['name' => 'Сайт', 'tz' => 'Europe/Moscow', 'code' => '', 'staff' => [], 'cap' => 1, 'busy' => true, 'phone' => '', 'addr' => '', 'map' => false, 'gfonts' => false];
 @date_default_timezone_set((string) $C['tz']);
 const DATA = __DIR__ . '/zayavka-data';
 const KEEP_DAYS = 365; // заявки старше года удаляются сами
@@ -264,7 +264,23 @@ function agreePage(): void {
     page('Согласие на обработку персональных данных', '<h1>Согласие на обработку персональных данных</h1><section><p>Отправляя заявку и ставя отметку о согласии, я даю согласие оператору: ' . h($org) . '.</p>
 <p><span class="b">Какие данные:</span> имя, номер телефона и то, что я написал в заявке.</p><p><span class="b">Зачем:</span> связаться со мной, подтвердить и провести запись или заказ.</p>
 <p><span class="b">Что с ними делают:</span> собирают, записывают, хранят, используют и удаляют, в том числе автоматически. Уведомление о заявке оператор получает через почту или мессенджер, который выбрал сам.</p>
-<p><span class="b">Сколько хранят:</span> до ' . KEEP_DAYS . ' дней с даты заявки, потом она удаляется.</p><p>Согласие можно отозвать в любой момент: позвоните или напишите оператору по контактам на сайте, и данные удалят.</p></section>');
+<p><span class="b">Сколько хранят:</span> до ' . KEEP_DAYS . ' дней с даты заявки, потом она удаляется.</p><p>Согласие можно отозвать в любой момент: позвоните или напишите оператору по контактам на сайте, и данные удалят.</p><p><a href="?politika">Политика обработки персональных данных</a></p></section>');
+}
+// политика: по закону её публикует каждый, кто собирает данные через сайт. Согласие от неё отдельно
+function policyPage(): void {
+    global $C;
+    $org = db()['org'] ?: $C['name'];
+    $to = implode(', ', array_filter([$C['phone'], $C['addr']]));
+    $out = ($C['map'] ? ' Картинки карты браузер загружает с серверов OpenStreetMap или 2ГИС, при этом они видят IP-адрес.' : '') . ($C['gfonts'] ? ' Шрифты браузер загружает с серверов Google, при этом они видят IP-адрес.' : '');
+    page('Политика обработки персональных данных', '<h1>Политика обработки персональных данных</h1><section><p><span class="b">Кто отвечает за данные:</span> ' . h($org) . ($to !== '' ? '. Контакты: ' . h($to) : '') . '.</p>
+<p><span class="b">Чьи данные и какие:</span> посетителей сайта, которые оставили заявку: имя, номер телефона и то, что человек написал сам. Данные о здоровье и другие особые сведения писать в заявке не нужно.</p>
+<p><span class="b">Зачем:</span> перезвонить, подтвердить и провести запись или заказ. Для рекламы и рассылок данные не используются.</p>
+<p><span class="b">На каком основании:</span> согласие, которое человек даёт отдельной отметкой в форме. <a href="?soglasie">Текст согласия</a>.</p>
+<p><span class="b">Что с ними делают:</span> собирают, записывают, хранят, используют и удаляют, в том числе автоматически. Заявки хранятся на хостинге сайта. Уведомление о заявке приходит оператору через почту или мессенджер, который он выбрал.</p>
+<p><span class="b">Сколько хранят:</span> до ' . KEEP_DAYS . ' дней с даты заявки или до отзыва согласия.</p>
+<p><span class="b">Как защищают:</span> список заявок закрыт паролем, файл с ними не открывается из браузера.</p>
+<p><span class="b">Технические данные:</span> чтобы остановить спам, сайт на час запоминает зашифрованный отпечаток IP-адреса.' . $out . '</p>
+<p><span class="b">Ваши права:</span> можно узнать, какие данные хранятся, исправить их, отозвать согласие и потребовать удаления. Для этого позвоните или напишите по контактам выше.</p></section>');
 }
 
 function connectForm(string $ch, array $to): string {
@@ -374,13 +390,13 @@ function admin(): void {
     foreach ($d['off'] as $o) if ($o['date'] >= date('Y-m-d')) $off .= '<form method="post">' . csrf() . '<input type="hidden" name="o" value="' . h(implode('|', $o)) . '"><span style="flex:1">' . h(date('d.m', (int) strtotime($o['date'])) . ', ' . ($o['time'] ?: 'весь день') . ($o['master'] ? ', ' . $o['master'] : '')) . '</span><button class="g" name="do" value="open">Открыть снова</button></form>';
     $rates = ''; foreach (array_reverse($d['rate']) as $r) if ($r['t'] !== '') $rates .= '<div class="l"><p>' . h($r['m']) . ': ' . (int) $r['n'] . ' из 5</p><p class="t">' . h($r['t']) . '</p></div>';
     $mail = ''; foreach ($d['to']['mail']['ids'] ?? [] as $id => $n) $mail .= '<form method="post">' . csrf() . '<input type="hidden" name="do" value="drop"><input type="hidden" name="ch" value="mail"><input type="hidden" name="id" value="' . h($id) . '"><span style="flex:1">Получает: ' . h($n) . '</span><button class="g">Убрать</button></form>';
-    page('Заявки', '<h1>Заявки «' . h($C['name']) . '»</h1>' . ($say ? '<p class="n">' . h($say) . '</p>' : '') . (targets($d) ? '' : '<p class="n">Заявки пока никуда не приходят, только копятся здесь. Подключите мессенджер или почту ниже.</p>')
+    page('Заявки', '<h1>Заявки «' . h($C['name']) . '»</h1>' . ($say ? '<p class="n">' . h($say) . '</p>' : '') . (targets($d) ? '' : '<p class="n">Заявки пока никуда не приходят, только копятся здесь. Подключите мессенджер или почту ниже.</p>') . ($d['org'] !== '' ? '' : '<p class="n">В согласии и политике пока только название. Впишите внизу страницы ИП или компанию и ИНН.</p>')
         . '<section><h2>Заявки</h2>' . ($out ?: '<p class="m">Пока ни одной.</p>') . '</section>'
         . ($C['busy'] ? '<section><h2>Закрыть время</h2><p class="m">Записали кого-то по телефону или выходной: закройте время, и на сайте его не выберут.</p><form method="post">' . csrf() . '<label>День<input type="date" name="date" required min="' . date('Y-m-d') . '"></label><label>Время<select name="time">' . $times . '</select></label>' . ($ms ? '<label>Кто<select name="master"><option value="">Все</option>' . $ms . '</select></label>' : '') . '<button name="do" value="close">Закрыть</button></form>' . $off . '</section>' : '')
         . '<section><h2>Куда присылать заявки</h2><p class="m">Лучше подключить два способа: если один не сработает, заявка придёт вторым. Здесь она останется в любом случае.</p>' . connectForm('max', $d['to']['max'] ?? []) . connectForm('tg', $d['to']['tg'] ?? []) . connectForm('vk', $d['to']['vk'] ?? [])
         . '<div class="l"><h2>Почта</h2>' . $mail . '<form method="post">' . csrf() . '<label>Адрес<input type="email" name="mail" required></label><button name="do" value="mail">Добавить</button></form><p class="m">Первое письмо может попасть в «Спам».</p></div></section>'
         . ($rates ? '<section><h2>Что пишут о мастерах</h2>' . $rates . '</section>' : '')
-        . '<section><h2>Согласие на обработку данных</h2><p class="m">Впишите, кто отвечает за данные: ИП или компания, ИНН, адрес. Это появится в <a href="?soglasie">тексте согласия</a>.</p><form method="post">' . csrf() . '<label>Оператор<input name="org" maxlength="300" value="' . h($d['org']) . '"></label><button name="do" value="org">Сохранить</button></form></section>'
+        . '<section><h2>Согласие на обработку данных</h2><p class="m">Впишите, кто отвечает за данные: ИП или компания, ИНН, адрес. Это появится в <a href="?soglasie">тексте согласия</a> и в <a href="?politika">политике</a>.</p><form method="post">' . csrf() . '<label>Оператор<input name="org" maxlength="300" value="' . h($d['org']) . '"></label><button name="do" value="org">Сохранить</button></form></section>'
         . '<form method="post">' . csrf() . '<button class="g" name="do" value="out">Выйти</button></form>');
 }
 
@@ -393,6 +409,7 @@ try {
     } elseif (isset($_GET['z'])) leadPage();
     elseif (isset($_GET['o'])) ratePage();
     elseif (isset($_GET['soglasie'])) agreePage();
+    elseif (isset($_GET['politika'])) policyPage();
     elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && stripos((string) pick($_SERVER, 'CONTENT_TYPE'), 'application/json') === 0) takeLead();
     else admin();
 } catch (Throwable $e) {

@@ -9,7 +9,7 @@ const NAMES = { wa: 'WhatsApp', tg: 'Telegram', max: 'MAX', vk: 'VK' };
 
 function ready(id) {
   const lead = state.leads.get(id);
-  const key = JSON.stringify([lead?.demo?.slug, lead?.demo?.publishedUrl, lead?.lastVariant, lead?.touches?.length, state.settings?.linkFirst, state.settings?.shortMsg]);
+  const key = JSON.stringify([lead?.demo?.slug, lead?.demo?.publishedUrl, lead?.lastVariant, lead?.touches?.length, state.settings?.linkFirst, state.settings?.shortMsg, state.settings?.msgTone, lead?.owner, lead?.site?.owner?.first]);
   if (texts.get(id)?.key !== key) {
     const p = api(`/api/leads/${id}/ready-message`).catch((e) => {
       if (texts.get(id)?.p === p) texts.delete(id);

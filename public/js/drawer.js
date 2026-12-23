@@ -17,6 +17,7 @@ import { sendBlock, sendAction } from './send-file.js';
 import { tgIsChannel, tgPerson } from './client-file.js';
 import { hotOf } from './today-rules.js';
 import { bestTimes, timeLine } from './best-time.js';
+import { ownerOf } from './owner.js';
 
 let objSel = ''; // выбранное возражение во вкладке «Сообщение»
 
@@ -317,10 +318,17 @@ ${l.rating ? `<dt>Рейтинг</dt><dd class="mono">${String(l.rating).replace
 ${l.branchCount > 1 ? `<dt>Филиалов</dt><dd class="mono">${l.branchCount}</dd>` : ''}
 ${l.description ? `<dt>Описание</dt><dd>${esc(l.description)}</dd>` : ''}
 ${(l.features || []).length ? `<dt>Особенности</dt><dd>${esc(l.features.join(', '))}</dd>` : ''}
+${ownerRow(l)}
 <dt>Источник</dt><dd>${SRC[l.source] || esc(l.source)}</dd></dl></div>
 <div class="sect"><h3>Доводы для сообщения</h3>${occasionLine(l)}${insightsBlock(l)}</div>
 <div class="sect"><h3>Демо-сайт</h3>${demoBlock(l)}</div>
 <div class="sect"><h3>Заметки</h3><textarea class="txt" id="dr-notes" placeholder="О чём договорились, когда написать снова">${esc(l.notes || '')}</textarea></div>`;
+}
+
+// Кто решает: ИП с их сайта или имя, которое вписал человек. С него начинается сообщение
+function ownerRow(l) {
+  const o = ownerOf(l);
+  return `<dt><label for="dr-owner">Кто решает</label></dt><dd><input class="inp" id="dr-owner" maxlength="80" autocomplete="off" value="${esc(o?.full || '')}" placeholder="Имя, если знаете точно"><small class="muted">${o?.src === 'site' ? 'ИП с их сайта. ' : ''}${o?.first ? `Сообщение начнётся с «${esc(o.first)}, здравствуйте!»` : 'Без имени сообщение начнётся с «Здравствуйте!»'}</small></dd>`;
 }
 
 // Готовая страница и приём заявок для обычного хостинга, когда сайт купили
@@ -328,6 +336,8 @@ function hostBlock(l) {
   if (!l.demo?.config && !l.demo?.slug) return '';
   const on = packing.has('h' + l.id), h = l.hosting;
   return `<div class="sect"><h3>Сайт для хостинга</h3><div class="box"><p class="sec small">Когда сайт купили: страница из конструктора и приём заявок одним архивом. Заявки приходят владельцу в MAX, Telegram, ВКонтакте или на почту, занятое время закрывается само. Нужен обычный хостинг с PHP, шаги внутри архива.</p>
+<div class="field"><label for="host-site">Адрес сайта, если уже куплен</label><input class="inp" id="host-site" value="${esc(h?.site || '')}" placeholder="moysalon.ru" autocomplete="off" ${on ? 'disabled' : ''}></div>
+<p class="muted small">С адресом сайт лучше виден поисковикам, а ссылка в мессенджере показывается с картинкой.</p>
 <div class="row"><button class="btn" data-act="hosting" ${on ? 'disabled' : ''}>${icon(on ? 'refresh' : 'download', 14)}${on ? 'Собираю…' : h?.at ? 'Собрать заново' : 'Собрать сайт'}</button>${h?.at && !on ? '<button class="btn ghost" data-act="ord-folder">Открыть папку</button>' : ''}</div>
 ${h?.at && !on ? `<p class="muted small">Собрано ${fmtDate(h.at)}. Код первого входа: ${esc(h.code)}. <a class="link" href="/api/leads/${l.id}/hosting/file" download>Скачать архив</a></p>` : ''}</div></div>`;
 }
@@ -478,6 +488,21 @@ ${verificationFields('c', l)}
 
 // ───────── сообщение ─────────
 const blockedNote = (l) => (l.blocked ? `<div class="notice" style="margin:0">${icon('ban')}<div><b>В чёрном списке.</b> ${l.reply?.rude ? 'Заведение грубо отказало. ' : ''}Программа не напишет ему ни в одном мессенджере, даже если найдёт заново.<div style="margin-top:8px"><button class="btn sm" data-act="unblock">Убрать из чёрного списка</button></div></div></div>` : '');
+const TONE_OPTS = [['', 'Обычный'], ['business', 'Деловой'], ['friendly', 'Дружелюбный'], ['short', 'Коротко']];
+async function setTone(v) {
+  const body = { shortMsg: v === 'short', msgTone: v === 'short' ? '' : v };
+  try {
+    const out = await api('/api/settings', { method: 'PUT', body });
+    state.settings = { ...state.settings, ...out, ...body };
+  } catch (e) {
+    return toast(e.message, 'err');
+  }
+  if (!id) return;
+  rerenderObj(lead());
+  // выбранный тон пишет нейросеть: берём её, даже если раньше стоял шаблонный текст
+  return loadMessage(variant !== 'followup' && state.settings.has.ai && (!!body.msgTone || msg[id]?.ai));
+}
+
 function message(l) {
   const m = msg[l.id] || { text: '', ai: false, loading: true };
   const c = l.contacts || {};
@@ -488,7 +513,7 @@ ${blockedNote(l)}
 ${chatBlock(l)}
 ${timeNote(l)}${touchesBlock(l)}
 <div class="sect"><div class="row"><div class="seg">${[...variantsFor(state.settings).map((v) => [v.id, `${v.label}${v.rate ? ` <span class="rate">${v.rate}%</span>` : ''}`, v.hint]), ...((l.touches || []).length ? [['followup', 'Напоминание <span class="rate">10%</span>', 'Писал на прошлой неделе, заметил ещё одну вещь, могу рассказать']] : [])].map(([k, n, t]) => `<button data-act="variant" data-v="${k}" class="${variant === k ? 'on' : ''}" title="${esc(t)}">${n}</button>`).join('')}</div><span class="grow"></span>
-<button class="btn sm ${state.settings.shortMsg ? 'on' : ''}" data-act="short" aria-pressed="${state.settings.shortMsg ? 'true' : 'false'}" title="Короткие сообщения и ответы: одна-две фразы вместо трёх-четырёх">${state.settings.shortMsg ? 'Коротко: вкл' : 'Коротко'}</button>
+<label class="tone" title="${state.settings.has.ai ? 'Каким тоном писать клиентам' : 'Деловой и дружелюбный тон пишет нейросеть: подключите её в настройках'}"><span>Тон</span><select class="inp" id="msg-tone">${TONE_OPTS.map(([k, n]) => `<option value="${k}"${(state.settings.shortMsg ? 'short' : state.settings.msgTone || '') === k ? ' selected' : ''}${/business|friendly/.test(k) && !state.settings.has.ai ? ' disabled' : ''}>${n}</option>`).join('')}</select></label>
 ${variant === 'followup' ? '' : `<button class="btn sm" data-act="regen" ${m.loading ? 'disabled' : ''}>${icon('pen', 14)}${state.settings.has.ai ? 'Написать через ИИ' : 'Обновить из шаблона'}</button>`}</div>
 ${(variant === 'demo' || variant === 'mix') && !hasLink && !l.demo?.slug ? '<div class=notice>Демо пока нет. Текст предлагает подготовить пример сайта.</div>' : (variant === 'demo' || variant === 'mix') && !(state.settings.linkFirst && hasLink) ? `<div class="notice" style="margin:0">${icon('info')}<div>Ссылки в первом сообщении нет специально: сначала спрашиваем разрешения. Когда ответят «давайте», ниже в ответах выберите «Давайте, скидывайте»${hasLink ? '' : ', а демо пока сделайте и опубликуйте'}. Скрин сайта на телефоне есть в обзоре.</div></div>` : ''}
 <textarea class="txt msg-ta" id="msg-text" aria-label="Текст сообщения клиенту" ${m.loading ? 'disabled' : ''}>${esc(m.loading ? 'Пишу текст…' : m.text)}</textarea>
@@ -692,13 +717,15 @@ async function onClick(e) {
       case 'hosting': {
         const lid = id, k = 'h' + lid;
         if (packing.has(k)) return;
+        const site = $('#host-site')?.value.trim() || '';
         packing.add(k); render();
         try {
-          const out = await api(`/api/leads/${lid}/hosting`, { body: {} });
+          const out = await api(`/api/leads/${lid}/hosting`, { body: { site } });
           packing.delete(k);
           upsert(out.lead);
           toast('Сайт собран. Откройте в архиве «Как поставить»');
           if (out.lost) toast(`Не скачалось фото: ${out.lost}. На сайте они останутся ссылками на карты`, 'err');
+          if (!out.fonts) toast('Шрифты не скачались и пока берутся с серверов Google. Соберите сайт ещё раз при хорошем интернете', 'err');
           await api(`/api/leads/${lid}/order/reveal`, { body: {} });
         } finally {
           if (packing.delete(k) && id === lid) render();
@@ -837,17 +864,6 @@ async function onClick(e) {
       }
       case 'variant': variant = v; return loadMessage(v !== 'followup' && state.settings.has.ai && msg[id]?.ai);
       case 'regen': return loadMessage(!!state.settings.has.ai);
-      case 'short': {
-        const on = !state.settings.shortMsg;
-        try {
-          const out = await api('/api/settings', { method: 'PUT', body: { shortMsg: on } });
-          state.settings = { ...state.settings, ...out, shortMsg: on };
-        } catch (e) {
-          return toast(e.message, 'err');
-        }
-        rerenderObj(l);
-        return loadMessage(variant !== 'followup' && state.settings.has.ai && msg[id]?.ai);
-      }
       case 'save-bot-draft': {
         const text=$('#msg-text')?.value ?? '';
         if(!text.trim()) return toast('Введите текст черновика','err');
@@ -907,12 +923,18 @@ async function onChange(e) {
   if (e.target.dataset.act === 'status') {
     await patch(id, { status: e.target.value });
     toast('Статус обновлён');
+  } else if (e.target.id === 'msg-tone' && id) {
+    await setTone(e.target.value);
   } else if (id) await orderChange(e.target, id);
 }
 async function onBlur(e) {
   if (e.target.id === 'dr-notes') {
     const l = lead();
     if (l && e.target.value !== (l.notes || '')) await patch(id, { notes: e.target.value });
+  }
+  if (e.target.id === 'dr-owner') {
+    const l = lead(), v = e.target.value.trim();
+    if (l && v !== (ownerOf(l)?.full || '')) { await patch(id, { owner: v }); delete msg[id]; }
   }
 }
 

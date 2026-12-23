@@ -3,7 +3,10 @@ import { state, upsert } from './state.js';
 import { verifiedDemoUrl } from './public-demo-link.js';
 import { renderSite, normalizeConfig } from '/lib/sitegen/render.js';
 import { TEMPLATES, PRESETS, PALETTES, FONT_PAIRS, RADII, BUTTONS, SECTIONS, CALM, CALM_FONTS, MOODS, moodOf, isHex, autoDesign, palettesFor, templateFor, withTemplate, resolveTheme } from '/lib/sitegen/themes.js';
+import { placeThumbs, PLACE_THUMB_NAMES } from '/lib/sitegen/place-theme.js';
 import { sectionOrder } from '/lib/sitegen/defaults.js';
+import { applyBrand, brandColor, logoMode } from '/lib/sitegen/logo.js';
+import { cleanLogo, readLogo } from '/lib/sitegen/logo-pixels.js';
 import { applyChanges, describeChange } from '/lib/sitegen/words.js';
 import { openDrawer, invalidateMessage } from './drawer.js';
 
@@ -37,6 +40,7 @@ const TPL_SVG = (() => {
     pets: W('#A5D0EE', r(5, 4, 46, 8, '#14263B') + r(5, 17, 14, 2, '#3B5570') + r(5, 23, 11, 4, '#B12F17', 1) + r(30, 21, 20, 9, '#D98A3D', 4) + r(32, 27, 3, 10, '#D98A3D', 1) + r(45, 27, 3, 10, '#D98A3D', 1) + c(51, 19, 5, '#D98A3D') + r(53, 19, 6, 3, '#EBB06C', 1) + r(27, 17, 3, 8, '#D98A3D', 1) + r(0, 37, 64, 2, '#14263B') + r(0, 39, 64, 5, '#CDE5F6')),
     photo: W('#D4D5D7', r(5, 4, 34, 7, '#17181A') + r(5, 15, 34, 26, '#17181A', 1) + r(7, 17, 30, 22, '#6F93AE') + c(22, 26, 4, '#EBC3A6') + r(16, 31, 12, 8, '#BC2B15', 3) + '<path d="M16 23v-3h3M28 23v-3h-3M16 29v3h3M28 29v3h-3" fill="none" stroke="#FFFFFF"/>' + r(43, 17, 15, 2, '#505357') + r(43, 25, 16, 1, '#17181A') + c(48, 25.5, 2, '#17181A') + r(43, 32, 11, 4, '#BC2B15')),
     sauna: W('#1C2350', r(0, 0, 27, 44, '#C97A35') + '<path d="M0 11h27M0 22h27M0 33h27" stroke="#A8602A"/>' + r(5, 6, 11, 10, '#141A3D') + r(20, 24, 7, 20, '#4A3A36') + r(31, 5, 4, 34, '#F6F1E6', 2) + r(32, 20, 2, 18, '#FF9A4D', 1) + r(39, 8, 20, 6, '#F6F1E6') + r(39, 17, 14, 6, '#F6F1E6') + r(39, 28, 11, 4, '#FF9A4D')),
+    ...placeThumbs(W, r, c),
     generic: W('#FFFFFF', r(5, 5, 52, 8, '#131416') + r(5, 17, 17, 21, '#D0361A') + r(25, 17, 34, 21, '#9AA0A6')),
     relief: W('#BFB8AE', r(0, 0, 42, 25, '#7C7468') + r(42, 0, 22, 25, '#D3CDC4') + `<g fill="none" stroke="#211D18">${[4, 8, 12].map((q) => `<circle cx="64" cy="0" r="${q}"/>`).join('')}</g>` + r(5, 29, 48, 9, '#211D18')),
     showroom: W('#1F1F20', r(0, 0, 64, 36, '#4B4743') + '<path d="M53 5h6M53 8h6" stroke="#F2F0EC"/>' + r(5, 14, 44, 8, '#F2F0EC') + r(5, 26, 10, 3, '#CC9468') + '<path d="M5 33h12M20 33h12M35 33h12M50 33h9" stroke="#F2F0EC"/>' + r(0, 38, 64, 6, '#6A625A')),
@@ -268,6 +272,7 @@ function paneData() {
   return `
 ${stylePicker()}
 <div class="grp"><h3>Главное</h3>${inp('name', 'Название')}${inp('tagline', 'Заголовок первого экрана')}${area('sub', 'Подзаголовок', 2)}${inp('cta', 'Текст главной кнопки', 'Записаться')}</div>
+${brandBlock()}
 <div class="grp"><div class="row b-grp-h"><h3>Услуги и цены <span class="muted">${sv.length}</span></h3><div class="seg"><button data-act="list-mode" data-v="0" class="${B.listMode ? '' : 'on'}">Строками</button><button data-act="list-mode" data-v="1" class="${B.listMode ? 'on' : ''}">Текстом</button></div></div>
 ${fromMaps ? `<p class="b-hint">Позиции и цены взяты с карточки на картах. Поправьте, если что-то устарело.</p>` : `<p class="b-hint">Показаны примеры для ниши. Укажите свои позиции и цены перед публикацией.</p>`}
 ${services}
@@ -281,6 +286,51 @@ ${(c.quotes || []).length ? `<div class="grp"><h3>Отзывы с карт</h3><
 <div class="grp"><h3>Контакты</h3>${inp('phone', 'Телефон')}${inp('address', 'Адрес')}${inp('city', 'Город')}
 <div class="lbl">Часы работы</div><div class="list-rows">${(c.hours || []).map((h, i) => `<div class="lr hours" data-list="hours" data-i="${i}"><input class="inp" data-f="d" value="${esc(h.d)}" placeholder="Пн–Пт"><input class="inp" data-f="t" value="${esc(h.t)}" placeholder="10:00–21:00">${delBtn('hours', i)}</div>`).join('')}</div><div><button class="btn sm" data-act="row-add" data-list="hours">${icon('plus', 14)}Добавить строку</button></div>
 ${inp('socials.whatsapp', 'WhatsApp', 'номер, например 79001234567')}${inp('socials.telegram', 'Telegram', 'имя без @')}${inp('socials.max', 'MAX', 'ссылка')}${inp('socials.vk', 'ВКонтакте', 'ссылка')}${inp('email', 'Почта')}${inp('reviewsUrl', 'Ссылка на отзывы', 'https://yandex.ru/maps/org/…')}${inp('yandexUrl', 'Карточка в Яндекс Картах', 'https://yandex.ru/maps/org/…')}${inp('dgisUrl', 'Карточка в 2ГИС', 'https://2gis.ru/…/firm/…')}</div>`;
+}
+
+const LOGO_NO = { small: 'Файл слишком маленький: нужен хотя бы 24 пикселя в высоту', background: 'На картинке фон из разных цветов, чисто его не убрать. Возьмите логотип на белом или прозрачном фоне', photo: 'Это похоже на фотографию, а не на логотип', shape: 'Картинка слишком вытянутая для логотипа', empty: 'На картинке пусто', broken: 'Файл не открылся как картинка' };
+function brandBlock() {
+  const l = B.cfg.logo, t = B.cfg.theme, ok = state.settings?.brandOk === true, b = B.brand || {};
+  const T = resolveTheme(t, B.cfg.kind), mode = l ? logoMode(l, T.pal.bg) : '', color = b.color || brandColor(l);
+  const site = lead().contacts?.website;
+  return `<div class="grp"><h3>Логотип и цвет</h3>
+${l ? `<div class="b-logo" style="background:${T.pal.bg};color:${T.pal.ink}">${mode === 'ink' ? `<i style="width:${Math.round((44 * l.w) / l.h)}px;-webkit-mask-image:url(${l.src});mask-image:url(${l.src})"></i>` : `<img src="${l.src}" alt="Логотип">`}</div>
+<p class="b-hint">${mode ? `${l.from ? `Взят с ${esc(l.from)}. ` : ''}Фон убран. Посмотрите, тот ли это логотип${mode === 'ink' ? '. На этом фоне его родной цвет не виден, поэтому он показан цветом текста' : ''}.` : 'На этом фоне логотип не читается, поэтому в шапке стоит название. Выберите другую палитру, и он появится.'}</p>` : `<p class="b-hint">${b.note ? esc(b.note) + '. В шапке останется название.' : `Сейчас в шапке название текстом.${site ? '' : ' Своего сайта у заведения нет, но логотип можно выбрать файлом.'}`}</p>`}
+<label class="b-check"><input type="checkbox" id="b-brand-ok"${ok ? ' checked' : ''}><span>У меня есть право использовать логотип и фото заведения. Новые демо будут брать логотип с его сайта сами.</span></label>
+<div class="row">${site ? `<button class="btn sm" data-act="brand-site"${B.brandBusy || !ok ? ' disabled' : ''}>${B.brandBusy ? 'Смотрю сайт…' : 'Взять с сайта'}</button>` : ''}<label class="btn sm${ok ? '' : ' off'}">Выбрать файл<input type="file" id="b-logo-file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden${ok ? '' : ' disabled'}></label>${l ? `<button class="btn sm ghost" data-act="brand-off">Убрать</button>` : ''}${color && t.accent !== color ? `<button class="btn sm ghost" data-act="brand-color" data-v="${color}"><i class="b-dot" style="background:${color}"></i>Взять цвет логотипа</button>` : ''}</div>
+${b.photos?.length ? `<p class="b-hint">Фото с сайта. Нажмите, чтобы добавить.</p><div class="b-photos">${b.photos.filter((u) => !(B.cfg.photos || []).includes(u)).slice(0, 9).map((u) => `<button class="b-photo" data-act="brand-photo" data-v="${esc(u)}" aria-label="Добавить фото"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>`).join('')}</div>` : ''}</div>`;
+}
+async function brandAllow(on) {
+  try {
+    const out = await api('/api/settings', { method: 'PUT', body: { brandOk: on } });
+    state.settings = { ...state.settings, ...out, brandOk: on };
+  } catch (e) { toast(e.message, 'err'); }
+  if (B) drawPane();
+}
+async function brandFromSite() {
+  const b = B;
+  b.brandBusy = true; drawPane();
+  try {
+    const r = await api(`/api/leads/${b.id}/demo/brand`, { method: 'POST', body: {} });
+    if (B !== b) return;
+    b.brand = r;
+    if (r.logo) { b.cfg = applyBrand(b.cfg, r); delete b.cfg.noLogo; toast('Логотип поставлен. Проверьте, тот ли он'); }
+    else toast(r.note, 'err');
+  } catch (e) { toast(e.message, 'err'); }
+  b.brandBusy = false;
+  if (B === b) touch(true);
+}
+async function brandFromFile(file) {
+  const b = B;
+  if (!file) return;
+  if (file.size > 4e6) return toast('Файл больше 4 МБ', 'err');
+  const src = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.onerror = () => r(''); f.readAsDataURL(file); });
+  const r = await readLogo(src, cleanLogo).catch(() => ({ ok: false, why: 'broken' }));
+  if (B !== b) return;
+  if (!r.ok) return toast(LOGO_NO[r.why] || LOGO_NO.broken, 'err');
+  b.brand = { ...(b.brand || {}), color: '', note: '' };
+  b.cfg = applyBrand(b.cfg, { logo: r.logo }, { paint: false }); delete b.cfg.noLogo;
+  touch(true);
 }
 
 function photosBlock() {
@@ -312,7 +362,7 @@ function paneDesign() {
 <div class="grp"><h3>Скругления</h3><div class="seg">${RADII.map((r) => `<button data-act="set" data-k="radius" data-v="${r.id}" class="${t.radius === r.id ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>
 <div class="grp"><h3>Кнопки</h3><div class="seg">${BUTTONS.map((r) => `<button data-act="set" data-k="button" data-v="${r.id}" class="${t.button === r.id ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>`;
 }
-const NICHE_NAMES = { barber: 'барбершоп', nails: 'маникюр', beauty: 'салон', cafe: 'кафе', bakery: 'пекарня', fitness: 'фитнес', yoga: 'йога', auto: 'автосервис', ceiling: 'потолки', furniture: 'мебель', repair: 'ремонт', windows: 'окна', interior: 'дизайн', master: 'мастер на час', clean: 'клининг', floor: 'полы и плитка', garden: 'сад', flowers: 'цветы', pets: 'груминг', photo: 'фотостудия', sauna: 'баня', generic: 'любая ниша' };
+const NICHE_NAMES = { barber: 'барбершоп', nails: 'маникюр', beauty: 'салон', cafe: 'кафе', bakery: 'пекарня', fitness: 'фитнес', yoga: 'йога', auto: 'автосервис', ceiling: 'потолки', furniture: 'мебель', repair: 'ремонт', windows: 'окна', interior: 'дизайн', master: 'мастер на час', clean: 'клининг', floor: 'полы и плитка', garden: 'сад', flowers: 'цветы', pets: 'груминг', photo: 'фотостудия', sauna: 'баня', ...PLACE_THUMB_NAMES, generic: 'любая ниша' };
 const nicheName = (k) => NICHE_NAMES[k] || '';
 
 function paneBlocks() {
@@ -483,6 +533,14 @@ function onInput(e) {
     return touch();
   }
   if (t.id === 'ph-new') return;
+  if (t.id === 'b-brand-ok') {
+    if (e.type === 'change') brandAllow(t.checked);
+    return;
+  }
+  if (t.id === 'b-logo-file') {
+    if (e.type === 'change') { brandFromFile(t.files[0]); t.value = ''; }
+    return;
+  }
   if (t.dataset.actInput === 'svc-text') {
     B.cfg.services = parseServicesText(t.value);
     return touch();
@@ -616,6 +674,10 @@ async function onClick(e) {
     }
     case 'accent-reset': t.accent = ''; return touch(true);
     case 'bg-reset': t.bg = ''; return touch(true);
+    case 'brand-site': return brandFromSite();
+    case 'brand-off': B.cfg.logo = null; B.cfg.noLogo = true; return touch(true);
+    case 'brand-color': B.cfg = applyBrand(B.cfg, { logo: B.cfg.logo, color: v }); return touch(true);
+    case 'brand-photo': (B.cfg.photos ||= []).push(v); return touch(true);
     case 'list-mode': B.listMode = v === '1'; drawPane(); return;
     case 'svc-clear': if (confirm('Удалить все позиции прайса?')) { B.cfg.services = []; touch(true); } return;
     case 'row-add': {
