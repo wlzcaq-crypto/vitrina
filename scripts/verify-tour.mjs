@@ -86,6 +86,7 @@ test('Показ сам идёт до конца, около 20 секунд, и
   const p = await open('rich', PHONE), { said, ms } = await follow(p, 'телефон');
   assert.ok(ms > 15000 && ms < 30000, 'длится ' + ms); assert.equal(said.length, 5, said.join(' | '));
   assert.match(said[0], /Борода и Ножницы.*\d+ секунд/); assert.ok(said.some((x) => /взяли из вашей карточки на Яндекс Картах/.test(x))); assert.ok(said.some((x) => /запишутся/.test(x))); assert.ok(said.some((x) => /настоящие отзывы/.test(x)));
+  for (const width of [320, 360, 390]) { await p.setViewportSize({ width, height: 720 }); assert.ok(await p.evaluate(() => { const b = document.querySelector('.vto').getBoundingClientRect(); return [...document.querySelectorAll('.vto button')].every((x) => { const r = x.getBoundingClientRect(); return r.left >= b.left + 8 && r.right <= b.right - 8 && x.scrollWidth <= x.clientWidth; }); }), 'кнопки в конце помещаются, ширина ' + width); }
   if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'телефон-конец.png') });
   await p.locator('.vto button', { hasText: 'Хочу такой сайт' }).click();
   await p.locator('.vwd[open] h3', { hasText: 'Такой сайт для' }).waitFor(); assert.equal(await p.locator('.vto').count(), 0);
