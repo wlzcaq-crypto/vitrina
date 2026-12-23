@@ -9,7 +9,7 @@ const url = 'https://example.invalid/demo?a=123&b=42#x';
 const base = { name: 'Тест', kind: 'cafe', contacts: {}, presence: 'phone', draft: 'Личный текст' };
 let count = 0;
 function check(text, note, link) {
-  assert.equal(text.split('Это демо-шаблон').length - 1, Number(note), text);
+  assert.equal(text.split('Это пока демо').length - 1, Number(note), text);
   assert.equal(text.split(url).length - 1, Number(link), text);
   if (note) assert.equal(explainDemo(text), text);
   count++;

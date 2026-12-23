@@ -72,7 +72,7 @@ test('Первые открытия молчат, а живой просмотр
   assert.equal((await ev({ s: 's-wrote', v: 'anna', t: 'open' })).m, undefined);
   const { m } = await ev({ s: 's-wrote', v: 'anna', t: 'view', k: 'a', d: 20, on: 1, p: { services: 12, top: 5 } });
   assert.equal(m.m, 'sendMessage'); assert.match(m.v.text, /Сейчас на демо: «Кафе wrote»/); assert.match(m.v.text, /уже 20 сек/); assert.match(m.v.text, /Смотрят: услуги и цены/);
-  assert.match(m.v.text, /<code>Здравствуйте! Цены на сайте стоят примерные/); assert.ok(kb(m.v).some((b) => /wa\.me\/79991112233\?text=/.test(b.url || '')));
+  assert.match(m.v.text, /<code>Здравствуйте! Услуги и цены на демо стоят для примера/); assert.ok(kb(m.v).some((b) => /wa\.me\/79991112233\?text=/.test(b.url || '')));
   assert.ok(!/видел|заметил|открывали/i.test(m.v.text.match(/<code>(.*?)<\/code>/s)[1]), 'клиенту не пишем, что следим');
 });
 test('Второе сообщение за визит не шлём, обновляем первое; перезагрузка страницы складывает время', async () => {

@@ -16,7 +16,7 @@ const s = { linkFirst: true };
 test('ссылка подаётся, а не спрашивается', () => {
   for (const shortMsg of [false, true]) for (const v of ['demo', 'mix']) {
     const t = pitchMessage(lead(), { linkFirst: true, shortMsg }, v, link);
-    assert.match(t, /Вот демо-сайт/);
+    assert.match(t, /Вот он/);
     assert.doesNotMatch(t, /скин|скрин/i);
     assert.ok(t.endsWith('Как вам?'), t);
     assert.equal(t.split('?').length, 2, t);
@@ -31,7 +31,7 @@ test('данных хватает: обычное пояснение, про н�
 });
 
 test('пояснение называет только то, чего нет', () => {
-  assert.match(demoNote(lead({ photos: [] })), /Фото я там не нашёл\. .*добавлю ваши фото\.$/);
+  assert.match(demoNote(lead({ photos: [] })), /Фото я там не нашёл\. .*будут ваши фото\.$/);
   assert.match(demoNote(lead({ photos: photos(2) })), /Фото там мало\./);
   assert.match(demoNote(lead({ goods: [] })), /Услуг и цен я там не нашёл, поэтому услуги на сайте пока для примера/);
   assert.match(demoNote(lead({ goods: goods(8, '') })), /Цен я там не нашёл\./);
@@ -57,10 +57,10 @@ test('цены от нейросети в демо названы примеро
 test('текст не обещает того, чего в демо нет', () => {
   const l = lead({ goods: [], photos: [] });
   for (const shortMsg of [false, true]) for (const v of ['demo', 'mix']) {
-    const before = pitchMessage(l, { linkFirst: true, shortMsg }, v, link).split('Вот демо-сайт')[0];
+    const before = pitchMessage(l, { linkFirst: true, shortMsg }, v, link).split('Вот он')[0];
     assert.doesNotMatch(before, /фото|с ценами|и ценами|услуги, цены/, before);
   }
-  assert.doesNotMatch(objectionText('yes', l, {}, link).split('Это демо-шаблон')[0], /фото|цены/);
+  assert.doesNotMatch(objectionText('yes', l, {}, link).split(/Это пока демо/ )[0], /фото|цены/);
   assert.equal(explainDemo(explainDemo('а', l), l), explainDemo('а', l));
 });
 
@@ -74,7 +74,7 @@ test('нейросеть: вопрос «Скинуть посмотреть?» 
     const r = await writeMessage(lead(), ai, 'mix', link);
     assert.equal(r.ai, true);
     assert.doesNotMatch(r.text, /Скинуть/);
-    assert.match(r.text, /решено: услуги с ценами и фото\.\n\nВот демо-сайт, удобнее смотреть с телефона:\nhttps/);
+    assert.match(r.text, /решено: услуги с ценами и фото\.\n\nВот он, удобнее смотреть с телефона:\nhttps/);
     // без ссылки вопрос остаётся
     assert.match((await writeMessage(lead(), { deepseekKey: 'x' }, 'mix', link)).text, /Скинуть посмотреть\?/);
     // фото и цен нет, а нейросеть их обещает: берём шаблон
