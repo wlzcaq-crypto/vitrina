@@ -78,6 +78,7 @@ test('три отказа подряд: пауза, причина в боте �
   await tap(m, /Остановить/, /Остановить рассылку\?/); await api('/api/outreach/send/stop', {}); assert.equal((await st()).running, false);
 });
 test('бот не отвечает: проба всё равно в окне, пропуск и остановка', async () => {
+  await page.evaluate(() => document.querySelector('#toasts')?.replaceChildren()); // уведомления об отказах закрывают кнопку ещё 15 секунд
   botOk = false; await launch(['new00002', 'new00003']); await page.uncheck('[data-ro=test]', { force: true }); await page.waitForTimeout(300); await page.click('#m-ok');
   await page.waitForSelector('.trial-text'); await until(async () => (await st()).trial?.tg === false, 'отметку, что бот молчит', 30000);
   const key = (await st()).trial.key; await page.click('[data-tr=skip]'); await until(async () => { const t = (await st()).trial; return t && t.key !== key && t.id === 'new00003'; }, 'пробу на следующем');
