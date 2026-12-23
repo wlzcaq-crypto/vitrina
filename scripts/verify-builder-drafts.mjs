@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import * as themes from '../lib/sitegen/themes.js';
 import { sectionOrder } from '../lib/sitegen/defaults.js';
+import { applyChanges, describeChange } from '../lib/sitegen/words.js';
 import { renderSite, normalizeConfig } from '../lib/sitegen/render.js';
 
 const src = readFileSync(new URL('../public/js/builder.js',import.meta.url),'utf8').replace(/^import .*?;\r?$/gm,'').replace(/^export /gm,'');
@@ -16,7 +17,7 @@ function harness(mock){
   const dom=new Map(), get=key=>{if(!dom.has(key))dom.set(key,element());return dom.get(key);};
   const root=get('#builder-root'); root.firstElementChild=element();
   const msgs=[]; const state={leads:new Map(['A','B'].map(id=>[id,{id,name:id,source:'manual'}])), settings:{has:{ai:true,vercelToken:true},autoPublish:false}};
-  const ctx=vm.createContext({...themes,renderSite,normalizeConfig,sectionOrder,api:mock,structuredClone,confirm:()=>true,
+  const ctx=vm.createContext({...themes,applyChanges,describeChange,renderSite,normalizeConfig,sectionOrder,api:mock,structuredClone,confirm:()=>true,
     document:{addEventListener(){},getElementById(){}},window:{addEventListener(){}},ResizeObserver:class {observe(){}disconnect(){}},
     $:get,$$:()=>[],esc:s=>String(s??''),icon:()=>'',debounce:()=>()=>{},copyText(){},verifiedDemoUrl:()=>'',toast:s=>msgs.push(s),
     state,upsert(){},invalidateMessage(){},openDrawer(){},location:{origin:'http://local.invalid'}});
