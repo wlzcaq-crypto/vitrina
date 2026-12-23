@@ -55,6 +55,27 @@ test('скачивания: сумма по системам, раз в час, 
   assert.equal(h.gh.asked, n);
 });
 
+test('сообщение от закрытого: в бот, в карточку, до 5 в сутки, пропадает при возврате', async () => {
+  const h = await rig();
+  await ping(h, BOB, '1.1.1.1'); await ping(h, EVE, '2.2.2.2');
+  const write = (i, ip, appeal) => h.call('u', { i, appeal }, { ip });
+  assert.equal((await write(BOB, '1.1.1.1', 'пустите')).reason, 'open', 'доступ открыт: писать не о чем');
+  await act(h, 'uB:' + BOB + ':ip');
+  const n = h.sent.length;
+  assert.equal((await write(BOB, '1.1.1.1', '  Это <b>Боб</b>  ')).appeal, true);
+  assert.equal(h.sent.length, n + 1);
+  assert.match(h.sent[n].text, /PC-b, Казань, RU\n\nЭто <b>Боб<\/b>$/);
+  assert.deepEqual(h.sent[n].reply_markup.inline_keyboard[0].map((b) => b.callback_data), ['uc:' + BOB, 'uU:' + BOB]);
+  assert.match((await act(h, 'uc:' + BOB)).text, /Написал[\s\S]*Это &lt;b&gt;Боб/);
+  assert.equal((await write(EVE, '1.1.1.1', 'и я')).appeal, true, 'закрыт по IP: тоже может написать');
+  assert.equal((await write(BOB, '1.1.1.1', '   ')).reason, 'empty');
+  for (let i = 0; i < 4; i++) await write(BOB, '1.1.1.1', 'ещё');
+  assert.equal((await write(BOB, '1.1.1.1', 'шестое')).reason, 'many');
+  await act(h, 'uU:' + BOB);
+  await act(h, 'uB:' + BOB);
+  assert.doesNotMatch((await act(h, 'uc:' + BOB)).text, /Написал/);
+});
+
 test('закрыть и вернуть: только компьютер', async () => {
   const h = await rig();
   await ping(h, BOB, '1.1.1.1'); await ping(h, EVE, '1.1.1.1');

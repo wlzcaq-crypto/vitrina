@@ -59,7 +59,7 @@ import { createExtApi } from './lib/extapi.js';
 import { createSiteFinder, needsSiteSearch, needsSiteRecheck, recheckFound, recheckPatch, sitePatch, isFreePage } from './lib/findsite.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending, sendingNow, sendBusy } from './lib/outreach.js';
 import { check as checkUpdate, updateApi, startUpdateLoop, REPO as UPDATE_REPO, install as installUpdate, status as updStatus } from './lib/updater.js';
-import { accessInfo, check as checkAccess, forget as forgetInstall, isBlocked, setKey, startUsage } from './lib/usage.js';
+import { accessInfo, appeal, check as checkAccess, forget as forgetInstall, isBlocked, setKey, startUsage } from './lib/usage.js';
 import { updateHold } from './lib/update-hold.js';
 import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
@@ -765,7 +765,7 @@ function checkNewLead(draft) {
 
 // ───────── поиск (поток NDJSON) ─────────
 
-async function runSearch(req, res, body) {
+async function runSearch(req, res, body, me = {}) {
   const s = store.settings();
   const cities = (body.cities || []).map((c) => String(c).trim()).filter(Boolean);
   const queries = (body.queries || []).map((q) => String(q).trim()).filter(Boolean);
@@ -798,6 +798,7 @@ async function runSearch(req, res, body) {
   const ctl = new AbortController();
   const signal = ctl.signal;
   res.on('close', () => ctl.abort());
+  me.stop = () => ctl.abort();
 
   if (!find && (!cities.length || !queries.length)) {
     send({ type: 'error', message: 'Выберите город и хотя бы один запрос' });
@@ -1648,6 +1649,16 @@ async function api(req, res, url) {
     if (process.env.VITRINA_NO_UPDATES !== '1') checkUpdate().catch(() => {});
     return json(res, 200, accessInfo());
   }
+  // закрыли доступ: написать автору в бот. Другое отсюда не отправить
+  if (p === '/api/access/appeal' && m === 'POST') {
+    if (!isBlocked()) return json(res, 400, { error: 'Доступ уже открыт. Нажмите «Проверить снова».' });
+    try {
+      await appeal((await readBody(req)).text);
+      return json(res, 200, { ok: true });
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
   if (p === '/api/access/forget' && m === 'POST') {
     try {
       await forgetInstall();
@@ -1916,7 +1927,7 @@ async function api(req, res, url) {
     const list = (x) => (Array.isArray(x) ? x : []).map(String).slice(0, 3).join(', ');
     const me = { what: [list(b.queries), list(b.cities)].filter(Boolean).join(', ').slice(0, 120), bot: b.fromBot === true };
     searches.add(me);
-    try { return await runSearch(req, res, b); } finally { searching--; searches.delete(me); }
+    try { return await runSearch(req, res, b, me); } finally { searching--; searches.delete(me); }
   }
   // что программа делает прямо сейчас (рассылка и мессенджеры: /api/outreach, поиск из бота знает сам бот)
   if (p === '/api/running' && m === 'GET') {
@@ -2709,7 +2720,8 @@ export const ready = new Promise((resolve, reject) => {
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
   // отметка для автора и закрытие доступа: рассылка встаёт на паузу, бот отключается, база не меняется
   startUsage((blocked) => {
-    if (blocked) { pauseSending(); bulkDemo.stop(); }
+    // найденное уже в базе: поиск останавливаем и сразу пишем базу на диск, чтобы ничего не пропало
+    if (blocked) { pauseSending(); bulkDemo.stop(); for (const x of searches) x.stop?.(); store.flushNow(); }
     Promise.resolve(blocked && stopBot()).catch(() => {}).then(() => restartBot()).catch(() => {});
   });
   demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)

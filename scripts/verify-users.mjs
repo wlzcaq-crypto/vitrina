@@ -86,7 +86,20 @@ try {
   assert.equal(h.sent.filter((x) => /Новый пользователь/.test(x.text || '')).length, 1);
 
   // адрес на GitHub не открылся: спрашиваем по последнему известному
+  // закрываем посреди поиска: экран появляется сам, поиск встаёт, найденное остаётся в базе
+  await page.waitForSelector('.nav-i');
+  let line = '', found = 0;
+  const search = fetch(bob.base + '/api/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cities: ['Казань'], queries: ['барбершоп', 'салон красоты', 'кофейня'], provider: 'demo', siteFilter: 'all', limit: 500, checkSites: false }) }).then(async (r) => { for await (const c of r.body) { line += Buffer.from(c).toString(); found = line.split('"type":"lead"').length - 1; } });
+  await until(() => found > 2, 'первые находки');
   await act('uB:' + id);
+  await bob.call('/api/access/check', {});
+  await search;
+  assert.match(line, /"aborted":true/, 'поиск остановлен');
+  const kept = Object.values(JSON.parse(fs.readFileSync(path.join(bob.dir, 'db.json'), 'utf8')).leads).length;
+  assert.equal(kept, 1 + line.split('"fresh":true').length - 1, 'все находки на диске');
+  await page.getByText('Доступ к Витрине закрыт').waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('.nav-i').count(), 0, 'кроме экрана ничего нет');
+  console.log('PASS закрыли посреди поиска: экран сам, найденное цело: ' + kept);
   address = null;
   assert.deepEqual(await bob.call('/api/access/check', {}), { code: 200, ok: true, blocked: true });
   address = HUB;
@@ -95,7 +108,17 @@ try {
   await page.reload();
   await page.getByText('Доступ к Витрине закрыт').waitFor();
   await shot('доступ-закрыт');
-  assert.equal(Object.keys((await bob.call('/api/backup')).leads).length, 1, 'свою базу можно забрать');
+  await page.click('#appeal .acc');
+  await page.getByText('Напишите сообщение').waitFor();
+  await page.fill('#appeal-t', 'Это Боб, верните доступ');
+  await page.click('#appeal .acc');
+  await page.getByText('Отправлено.').waitFor();
+  assert.match(h.sent.at(-1).text, /Просит вернуть доступ[\s\S]*Это Боб, верните доступ/);
+  await shot('апелляция-отправлена');
+  await page.setViewportSize({ width: 390, height: 700 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'узкое окно');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  assert.equal(Object.keys((await bob.call('/api/backup')).leads).length, kept, 'свою базу можно забрать');
   await page.click('#lock-check');
   await page.getByText('Доступ пока закрыт.').waitFor();
   // перезапуск и обрыв связи закрытый доступ не снимают
@@ -110,7 +133,7 @@ try {
   await page.reload();
   await page.click('#lock-check');
   await page.waitForSelector('.nav-i');
-  assert.equal((await bob.call('/api/state')).leads.length, 1);
+  assert.equal((await bob.call('/api/state')).leads.length, kept);
   console.log('PASS доступ вернули, база на месте');
 
   // автор выключил сервер совсем: закрытых не остаётся
