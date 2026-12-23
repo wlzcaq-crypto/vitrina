@@ -3,6 +3,7 @@ import { state, upsert } from './state.js';
 import { verifiedDemoUrl } from './public-demo-link.js';
 import { renderSite, normalizeConfig } from '/lib/sitegen/render.js';
 import { TEMPLATES, PRESETS, PALETTES, FONT_PAIRS, RADII, BUTTONS, SECTIONS, CALM, CALM_FONTS, MOODS, moodOf, isHex, autoDesign, palettesFor, templateFor, withTemplate, resolveTheme } from '/lib/sitegen/themes.js';
+import { placeThumbs, PLACE_THUMB_NAMES } from '/lib/sitegen/place-theme.js';
 import { sectionOrder } from '/lib/sitegen/defaults.js';
 import { applyChanges, describeChange } from '/lib/sitegen/words.js';
 import { openDrawer, invalidateMessage } from './drawer.js';
@@ -37,6 +38,7 @@ const TPL_SVG = (() => {
     pets: W('#A5D0EE', r(5, 4, 46, 8, '#14263B') + r(5, 17, 14, 2, '#3B5570') + r(5, 23, 11, 4, '#B12F17', 1) + r(30, 21, 20, 9, '#D98A3D', 4) + r(32, 27, 3, 10, '#D98A3D', 1) + r(45, 27, 3, 10, '#D98A3D', 1) + c(51, 19, 5, '#D98A3D') + r(53, 19, 6, 3, '#EBB06C', 1) + r(27, 17, 3, 8, '#D98A3D', 1) + r(0, 37, 64, 2, '#14263B') + r(0, 39, 64, 5, '#CDE5F6')),
     photo: W('#D4D5D7', r(5, 4, 34, 7, '#17181A') + r(5, 15, 34, 26, '#17181A', 1) + r(7, 17, 30, 22, '#6F93AE') + c(22, 26, 4, '#EBC3A6') + r(16, 31, 12, 8, '#BC2B15', 3) + '<path d="M16 23v-3h3M28 23v-3h-3M16 29v3h3M28 29v3h-3" fill="none" stroke="#FFFFFF"/>' + r(43, 17, 15, 2, '#505357') + r(43, 25, 16, 1, '#17181A') + c(48, 25.5, 2, '#17181A') + r(43, 32, 11, 4, '#BC2B15')),
     sauna: W('#1C2350', r(0, 0, 27, 44, '#C97A35') + '<path d="M0 11h27M0 22h27M0 33h27" stroke="#A8602A"/>' + r(5, 6, 11, 10, '#141A3D') + r(20, 24, 7, 20, '#4A3A36') + r(31, 5, 4, 34, '#F6F1E6', 2) + r(32, 20, 2, 18, '#FF9A4D', 1) + r(39, 8, 20, 6, '#F6F1E6') + r(39, 17, 14, 6, '#F6F1E6') + r(39, 28, 11, 4, '#FF9A4D')),
+    ...placeThumbs(W, r, c),
     generic: W('#FFFFFF', r(5, 5, 52, 8, '#131416') + r(5, 17, 17, 21, '#D0361A') + r(25, 17, 34, 21, '#9AA0A6')),
     relief: W('#BFB8AE', r(0, 0, 42, 25, '#7C7468') + r(42, 0, 22, 25, '#D3CDC4') + `<g fill="none" stroke="#211D18">${[4, 8, 12].map((q) => `<circle cx="64" cy="0" r="${q}"/>`).join('')}</g>` + r(5, 29, 48, 9, '#211D18')),
     showroom: W('#1F1F20', r(0, 0, 64, 36, '#4B4743') + '<path d="M53 5h6M53 8h6" stroke="#F2F0EC"/>' + r(5, 14, 44, 8, '#F2F0EC') + r(5, 26, 10, 3, '#CC9468') + '<path d="M5 33h12M20 33h12M35 33h12M50 33h9" stroke="#F2F0EC"/>' + r(0, 38, 64, 6, '#6A625A')),
@@ -305,7 +307,7 @@ function paneDesign() {
 <div class="grp"><h3>Скругления</h3><div class="seg">${RADII.map((r) => `<button data-act="set" data-k="radius" data-v="${r.id}" class="${t.radius === r.id ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>
 <div class="grp"><h3>Кнопки</h3><div class="seg">${BUTTONS.map((r) => `<button data-act="set" data-k="button" data-v="${r.id}" class="${t.button === r.id ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>`;
 }
-const NICHE_NAMES = { barber: 'барбершоп', nails: 'маникюр', beauty: 'салон', cafe: 'кафе', bakery: 'пекарня', fitness: 'фитнес', yoga: 'йога', auto: 'автосервис', ceiling: 'потолки', furniture: 'мебель', repair: 'ремонт', windows: 'окна', interior: 'дизайн', master: 'мастер на час', clean: 'клининг', floor: 'полы и плитка', garden: 'сад', flowers: 'цветы', pets: 'груминг', photo: 'фотостудия', sauna: 'баня', generic: 'любая ниша' };
+const NICHE_NAMES = { barber: 'барбершоп', nails: 'маникюр', beauty: 'салон', cafe: 'кафе', bakery: 'пекарня', fitness: 'фитнес', yoga: 'йога', auto: 'автосервис', ceiling: 'потолки', furniture: 'мебель', repair: 'ремонт', windows: 'окна', interior: 'дизайн', master: 'мастер на час', clean: 'клининг', floor: 'полы и плитка', garden: 'сад', flowers: 'цветы', pets: 'груминг', photo: 'фотостудия', sauna: 'баня', ...PLACE_THUMB_NAMES, generic: 'любая ниша' };
 const nicheName = (k) => NICHE_NAMES[k] || '';
 
 function paneBlocks() {
