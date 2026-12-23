@@ -5,6 +5,8 @@ import { siteKind } from '../lib/sitegen/defaults.js';
 import { buildConfig } from '../lib/sitegen/content.js';
 import { renderSite } from '../lib/sitegen/render.js';
 import { TEMPLATES } from '../lib/sitegen/themes.js';
+import { GROUPS, EXCLUDE_RE, detectKind } from '../lib/taxonomy.js';
+import { callScript } from '../lib/callscript.js';
 
 const lead = (name, rubrics = [], more = {}) => ({ id: '1', name, kind: 'generic', rubrics, city: 'Казань', contacts: { phones: ['79000001234'], whatsapp: '79000001234' }, ...more });
 const plain = (html) => html.replace(/<script[\s\S]*?<\/script>/g, '');
@@ -53,4 +55,22 @@ test('рубрика важнее угаданного вида, похожие 
   assert.equal(siteKind(lead('Букет', ['Магазин цветов'])), 'flowers');
   assert.equal(siteKind(lead('Сервис', ['Ремонт телефонов'])), 'generic');
   assert.notEqual(siteKind(lead('Авто', ['Магазин автозапчастей'], { kind: 'auto' })), 'shop');
+});
+
+test('поиск: частные стоматологии и ветклиники берём, больницы и госструктуры нет', () => {
+  const out = (s) => EXCLUDE_RE.test(s);
+  for (const s of ['Улыбка Стоматологическая клиника', 'Айболит Ветеринарная клиника Ветеринарная аптека', 'Дом Управление недвижимостью', 'Dental House клиника']) assert.equal(out(s), false, s);
+  for (const s of ['Стоматологическая поликлиника № 3', 'Городская больница', 'Альфа Медицинский центр', 'Клиника кожи', 'Аптека 36,6', 'Управление образования']) assert.equal(out(s), true, s);
+  assert.equal(detectKind(['Гостиница', 'Ресторан'], 'Волга'), 'generic');
+  assert.equal(detectKind(['Ресторан', 'Гостиница'], 'Волга'), 'cafe');
+});
+
+test('для новых ниш есть запросы в поиске, и в одной группе они не повторяются', () => {
+  const all = GROUPS.flatMap((g) => g.queries);
+  assert.equal(new Set(all).size, all.length);
+  for (const q of ['стоматология', 'ветеринарная клиника', 'компьютерный клуб', 'коворкинг', 'гостиница', 'адвокат', 'агентство недвижимости', 'учебный центр', 'бизнес-тренинги', 'детский клуб', 'магазин подарков']) assert.ok(all.includes(q), q);
+});
+
+test('в скрипте звонка ниша названа своим словом', () => {
+  assert.match(JSON.stringify(callScript(lead('Волга', ['Гостиница']))), /отелей и гостиниц/);
 });
