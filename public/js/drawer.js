@@ -521,7 +521,7 @@ const replyBox = (cls, head, r) => `<div class="tc-reply ${cls}"><b>${head}${r.c
 function touchesBlock(l) {
   const t = l.touches || [];
   const u = l.unsure && !t.some((x) => x.at > l.unsure.at) ? l.unsure : null;
-  const lost = u ? `<p class="small warn">Отправил в ${CH_NAMES[u.ch]} ${fmtDate(u.at)}, но в чате сообщения не вижу. Не засчитал и второй раз не пишу, пока не выясню. Скоро посмотрю чат ещё раз. Если уже видите, что сообщение там есть, нажмите «Отправил».</p><button class="btn sm" data-act="unsure-no">В чате его нет</button>`
+  const lost = u ? `<p class="small warn">Отправил в ${CH_NAMES[u.ch]} ${fmtDate(u.at)}, но в чате сообщения не вижу. Не засчитал и второй раз не пишу, пока не выясню. Скоро посмотрю чат ещё раз. Если уже видите, что сообщение там есть, нажмите «Отправлено».</p><button class="btn sm" data-act="unsure-no">В чате его нет</button>`
     : l.lost?.why === 'refused' ? `<p class="small warn">Сообщение в ${CH_NAMES[l.lost.ch] || 'мессенджер'} ${fmtDate(l.lost.at)} не дошло: мессенджер его не принял. Не засчитал.${t.some((x) => Math.abs(x.at - l.lost.at) < 6e5) ? ' Написал в другой мессенджер.' : ' Можно написать снова.'}</p>` : l.lost ? `<p class="small warn">Сообщение в ${CH_NAMES[l.lost.ch] || 'мессенджер'} ${fmtDate(l.lost.at)} не нашлось в чате: он пуст. Скорее всего, оно не дошло, реже собеседник стёр переписку. Отметку «Отправлено» снял, можно написать снова.</p>` : '';
   if (!t.length) return lost ? `<div class="sect"><div class="touches late">${lost}</div></div>` : '';
   const due = l.followupAt;
