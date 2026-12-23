@@ -14,6 +14,7 @@ import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDea
 import { msgrBlock, srcTag, autoSendButton, sendCheckNote, drawerAction } from './outreach.js';
 import { chatBlock, chatShown, chatAction } from './chat.js';
 import { sendBlock, sendAction } from './send-file.js';
+import { tgIsChannel, tgPerson } from './client-file.js';
 import { hotOf } from './today-rules.js';
 import { bestTimes, timeLine } from './best-time.js';
 
@@ -446,6 +447,10 @@ function hubInfo(l) {
   return `<div class="hub-info"><p class="small">${icon('eye', 14)} ${opens}</p>${visit}${editsBlock(l)}${list ? `<b class="small">Заявки с сайта</b><ul class="inq">${list}</ul>` : ''}</div>`;
 }
 
+// куда ведёт кнопка Telegram: к человеку, а если знаем только канал, то в канал
+const tgLink = (l, text) => `https://t.me/${(tgPerson(l) || l.contacts.telegram).replace(/^@/, '').replace(/^.*t\.me\//, '')}?text=${encodeURIComponent(text)}`;
+const onlyChannel = (l) => tgIsChannel(l) && !tgPerson(l);
+
 function contacts(l) {
   const c = l.contacts || {};
   const row = (k, lab, ph, val) => `<div class="field"><label for="c-${k}">${lab}</label><input class="inp" id="c-${k}" value="${esc(val || '')}" placeholder="${ph}"></div>`;
@@ -454,6 +459,7 @@ function contacts(l) {
 ${row('phones', 'Телефоны', '+7 900 123-45-67, через запятую', (c.phones || []).map(fmtPhone).join(', '))}
 ${row('website', 'Сайт', 'если есть, например example.ru', c.website)}
 <div class="row2">${row('telegram', 'Telegram', '@имя', c.telegram)}${row('whatsapp', 'WhatsApp', 'номер', c.whatsapp)}</div>
+${tgIsChannel(l) ? `<p class="muted small">В Telegram указан канал заведения, а не личный аккаунт. ${tgPerson(l) ? 'Программа пишет на аккаунт, найденный по номеру телефона.' : 'Программа туда не пишет. Найдёте ник владельца, впишите его вместо канала.'}</p>` : ''}
 <div class="row2">${row('vk', 'VK', 'ссылка', c.vk)}${row('max', 'MAX', 'ссылка', c.max)}</div>
 <div class="row2">${row('instagram', 'Instagram', 'ссылка', c.instagram)}${row('email', 'Почта', 'адрес', c.email)}</div>
 ${verificationFields('c', l)}
@@ -482,7 +488,7 @@ ${(variant === 'demo' || variant === 'mix') && !hasLink && !l.demo?.slug ? '<div
 <button class="btn" data-act="copy-msg">${icon('copy')}Копировать</button>
 <button class="btn pri" data-act="touch" title="Записать, что сообщение отправлено: программа напомнит написать ещё раз, если не ответят">${icon('check')}${(l.touches || []).length ? 'Отправил напоминание' : 'Отправил'}</button>
 ${wa ? `<button class="btn" data-act="open-wa"><i class="dot" style="background:var(--wa)"></i>WhatsApp</button>` : ''}
-${tg ? `<button class="btn" data-act="open-tg"><i class="dot" style="background:var(--tg)"></i>Telegram</button>` : ''}
+${tg ? `<button class="btn" data-act="open-tg"${onlyChannel(l) ? ' title="Это канал заведения, а не личный аккаунт: программа сюда не пишет. Ник владельца часто есть в описании канала"' : ''}><i class="dot" style="background:var(--tg)"></i>${onlyChannel(l) ? 'Telegram-канал' : 'Telegram'}</button>` : ''}
 ${c.max ? `<button class="btn" data-act="open-max"><i class="dot" style="background:var(--max)"></i>MAX</button>` : ''}
 ${c.vk ? `<button class="btn" data-act="open-vk"><i class="dot" style="background:var(--vk)"></i>VK</button>` : ''}
 ${autoSendButton(l)}
@@ -828,9 +834,9 @@ async function onClick(e) {
       case 'obj': objSel = objSel === v ? '' : v; return rerenderObj(l);
       case 'obj-copy': return copyText($('#obj-text')?.value || '');
       case 'obj-wa': window.open(`https://wa.me/${l.contacts.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent($('#obj-text')?.value || '')}`, '_blank'); return;
-      case 'obj-tg': { const t = $('#obj-text')?.value || ''; await copyText(t, { quiet: true }); window.open(`https://t.me/${l.contacts.telegram.replace(/^@/, '').replace(/^.*t\.me\//, '')}?text=${encodeURIComponent(t)}`, '_blank'); toast('Текст скопирован, вставьте в чат'); return; }
+      case 'obj-tg': { const t = $('#obj-text')?.value || ''; await copyText(t, { quiet: true }); window.open(tgLink(l, t), '_blank'); toast('Текст скопирован, вставьте в чат'); return; }
       case 'open-wa': window.open(`https://wa.me/${l.contacts.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(curText())}`, '_blank'); return;
-      case 'open-tg': await copyText(curText(), { quiet: true }); window.open(`https://t.me/${l.contacts.telegram.replace(/^@/, '').replace(/^.*t\.me\//, '')}?text=${encodeURIComponent(curText())}`, '_blank'); toast('Текст скопирован, вставьте в чат'); return;
+      case 'open-tg': await copyText(curText(), { quiet: true }); window.open(tgLink(l, curText()), '_blank'); toast('Текст скопирован, вставьте в чат'); return;
       case 'open-max': await copyText(curText()); window.open(/^https?:/i.test(l.contacts.max) ? l.contacts.max : 'https://max.ru/' + l.contacts.max, '_blank'); return;
       case 'open-vk': await copyText(curText()); window.open(/^https?:/i.test(l.contacts.vk) ? l.contacts.vk : 'https://vk.com/' + l.contacts.vk, '_blank'); return;
       case 'save-contacts': {
