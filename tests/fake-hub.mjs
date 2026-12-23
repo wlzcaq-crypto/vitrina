@@ -23,6 +23,7 @@ export function fakeHub() {
     if (c === 'HKEYS') return [...H(k).keys()];
     if (c === 'HGETALL') return [...H(k)].flat();
     if (c === 'LRANGE') return [];
+    if (c === 'LPUSH' || c === 'LTRIM') return 1;
     if (c === 'LLEN') return 0;
     throw Error('нет в имитации: ' + c);
   };
