@@ -50,7 +50,7 @@ export function demoNote(lead, short = false) {
   ].filter(Boolean);
   if (!facts.length && !g.sample) return DEMO_NOTE;
   const sample = g.sample ? `${food ? 'меню' : 'услуги'}${g.samplePrices ? ' и цены' : ''} на сайте пока для примера` : '';
-  const add = [g.photos && (g.photos === 'few' ? 'все ваши фото' : 'ваши фото'), (g.goods || g.noPrices || g.sample) && (food ? 'всё меню с ценами' : 'все ваши услуги с ценами')].filter(Boolean);
+  const add = [g.photos && (g.photos === 'few' ? 'все ваши фото' : 'ваши фото'), (g.goods || g.noPrices || g.sample) && (food ? 'меню с ценами' : 'услуги с ценами')].filter(Boolean);
   if (short) return `Это пока демо, данные с карт. ${cap(facts.length ? and(facts) : sample)}. На вашем сайте будут ${and(add)}.`;
   return `Это пока демо, данные в него подтянулись с карт. ${cap(facts.length ? and(facts) + (sample ? `, поэтому ${sample}` : '') : sample)}. На самом сайте будут ${and(add)}.`;
 }
