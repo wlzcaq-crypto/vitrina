@@ -2,8 +2,9 @@ import { $, $$, esc, icon, api, toast, copyText, debounce } from './util.js';
 import { state, upsert } from './state.js';
 import { verifiedDemoUrl } from './public-demo-link.js';
 import { renderSite, normalizeConfig } from '/lib/sitegen/render.js';
-import { TEMPLATES, PRESETS, PALETTES, FONT_PAIRS, RADII, BUTTONS, SECTIONS, CALM, CALM_FONTS, MOODS, moodOf, isHex, autoDesign, palettesFor, templateFor } from '/lib/sitegen/themes.js';
+import { TEMPLATES, PRESETS, PALETTES, FONT_PAIRS, RADII, BUTTONS, SECTIONS, CALM, CALM_FONTS, MOODS, moodOf, isHex, autoDesign, palettesFor, templateFor, withTemplate, resolveTheme } from '/lib/sitegen/themes.js';
 import { sectionOrder } from '/lib/sitegen/defaults.js';
+import { applyChanges, describeChange } from '/lib/sitegen/words.js';
 import { openDrawer, invalidateMessage } from './drawer.js';
 
 let B = null, resizeObs = null, openGeneration = 0;
@@ -71,7 +72,7 @@ export async function openBuilder(leadId) {
     const out = await api(`/api/leads/${leadId}/demo`, { body: {} });
     if (opening !== openGeneration) return;
     B = {
-      editVersion: 0, id: leadId, cfg: normalizeConfig(out.config), tab: 'data', device: 'desktop', dirty: false, renders: 0, listMode: false,
+      editVersion: 0, id: leadId, cfg: normalizeConfig(out.config), tab: 'data', device: 'desktop', dirty: false, renders: 0, listMode: false, words: newWords(), undo: [],
       styles: styleOptions(out.config),
       localUrl: lead?.demo?.slug ? `/demo/${lead.demo.slug}/` : '', published: verifiedDemoUrl(lead?.demo), busy: '',
     };
@@ -86,6 +87,7 @@ export async function openBuilder(leadId) {
   el.addEventListener('click', onClick);
   el.addEventListener('input', onInput);
   el.addEventListener('change', onInput);
+  el.addEventListener('keydown', (e) => { if (e.target.id === 'w-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); wordsAsk(); } });
 }
 
 export function closeBuilder() {
@@ -94,7 +96,7 @@ export function closeBuilder() {
   $('#builder-root').innerHTML = '';
   B = null;
 }
-document.addEventListener('keydown', (e) => e.key === 'Escape' && B && !$('#modal-root')?.firstElementChild && back());
+document.addEventListener('keydown', (e) => e.key === 'Escape' && B && !$('#modal-root')?.firstElementChild && (B.words.plan ? wordsDrop() : back()));
 
 const lead = () => state.leads.get(B.id) || {};
 const TABS = [['data', 'Тексты'], ['design', 'Дизайн'], ['blocks', 'Блоки'], ['pub', 'Публикация']];
@@ -106,10 +108,11 @@ function draw() {
 <span class="muted b-state" id="b-state"></span>
 <button class="btn" data-act="ai" ${B.busy ? 'disabled' : ''} title="Переписать тексты и подобрать оформление через нейросеть">${icon('pen')}Тексты через ИИ</button>
 <button class="btn pri" data-act="save" ${B.busy ? 'disabled' : ''}>${state.settings?.autoPublish && state.settings?.has?.vercelToken ? 'Сохранить и опубликовать' : 'Сохранить'}</button></div>
-<div class="b-body"><div class="b-side"><div class="b-tabs b-tabs4">${TABS.map(([k, n]) => `<button data-act="btab" data-v="${k}" class="${B.tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div class="b-pane" id="b-pane"></div></div>
+<div class="b-body"><div class="b-side"><div class="b-words" id="b-words"></div><div class="b-tabs b-tabs4">${TABS.map(([k, n]) => `<button data-act="btab" data-v="${k}" class="${B.tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div class="b-pane" id="b-pane"></div></div>
 <div class="b-view"><div class="b-bar"><div class="seg icons"><button data-act="dev" data-v="desktop" class="${B.device === 'desktop' ? 'on' : ''}" title="Компьютер">${icon('monitor')}</button><button data-act="dev" data-v="mobile" class="${B.device === 'mobile' ? 'on' : ''}" title="Телефон">${icon('phoneui')}</button></div>
 <div class="addr" id="b-addr"></div><button class="btn sm ghost" data-act="replay" title="Проиграть анимации первого экрана">${icon('play', 14)}Анимация</button><a class="btn sm" id="b-open" target="_blank" rel="noopener" href="${B.localUrl ? B.localUrl + '?me' : '#'}" ${B.localUrl ? '' : 'hidden'}>${icon('ext', 14)}Открыть</a></div>
 <div class="stage" id="b-stage"><div class="frame-wrap" id="b-fw"><iframe id="b-frame" title="Предпросмотр сайта" sandbox="allow-scripts allow-modals allow-popups allow-forms"></iframe></div></div></div></div>`;
+  drawWords();
   drawPane();
   preview();
   fit();
@@ -138,7 +141,9 @@ function fit() {
   fw.style.transform = `scale(${scale})`;
 }
 
-const schedulePreview = debounce(() => preview(), 160);
+// уже перерисовали раньше срока (например, показали место правки): второй раз не нужно, он сбил бы прокрутку
+const laterPreview = debounce(() => B?.stale && preview(), 160);
+const schedulePreview = () => { B.stale = true; laterPreview(); };
 // Первый показ с анимациями, дальше без них, чтобы правки не дёргали страницу
 // Предпросмотр живёт в песочнице без доступа к программе (в сайте чужие тексты с карт),
 // поэтому прокрутку он сообщает сам через postMessage, а мы возвращаем её после перерисовки.
@@ -147,18 +152,20 @@ window.addEventListener('message', (e) => {
   const fr = document.getElementById('b-frame');
   if (fr && e.source === fr.contentWindow && typeof e.data?.vScroll === 'number') previewY = e.data.vScroll;
 });
-const scrollKeeper = (y) => `<script>(function(){var y=${Math.max(0, Math.round(Number(y) || 0))};function go(){if(y)scrollTo({top:y,behavior:'instant'})}if(document.readyState==='complete')go();else addEventListener('load',go);var t=0;addEventListener('scroll',function(){if(t)return;t=setTimeout(function(){t=0;parent.postMessage({vScroll:scrollY},'*')},80)},{passive:true});` +
+// to: к какому блоку прокрутить (правка словами показывает своё место), пустая строка значит верх страницы
+const scrollKeeper = (y, to) => `<script>(function(){var y=${Math.max(0, Math.round(Number(y) || 0))},to=${/^[a-z]+$/.test(to || '') ? `'${to}'` : 'null'};function go(){var s=to&&document.getElementById(to);if(s)scrollTo({top:s.getBoundingClientRect().top+scrollY-90,behavior:'instant'});else if(y)scrollTo({top:y,behavior:'instant'})}if(document.readyState==='complete')go();else addEventListener('load',go);var t=0;addEventListener('scroll',function(){if(t)return;t=setTimeout(function(){t=0;parent.postMessage({vScroll:scrollY},'*')},80)},{passive:true});` +
   // srcdoc берёт адрес у страницы программы, поэтому ссылка «#цены» или отправка формы грузили бы в рамку саму Витрину.
   // Якоря прокручиваем сами, формы не отправляем (сайт сам открывает мессенджер в новом окне).
   `addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href')||'';if(/^(tel:|mailto:|sms:)/i.test(h))return;if(/^https?:/i.test(h)&&a.target==='_blank')return;e.preventDefault();if(h.charAt(0)==='#'){var id=h.slice(1),el=id&&document.getElementById(id);if(el)el.scrollIntoView({behavior:'smooth'});else scrollTo({top:0,behavior:'smooth'})}else if(/^https?:/i.test(h))window.open(h,'_blank','noopener')});` +
   `addEventListener('submit',function(e){e.preventDefault()})})()</` + `script>`;
-function preview(replay = false) {
+function preview(replay = false, to = null) {
   const fr = $('#b-frame');
   if (!fr) return;
+  B.stale = false;
   const still = B.renders > 0 && !replay;
-  if (replay || !B.renders) previewY = 0;
-  const html = renderSite({ ...B.cfg, _preview: still });
-  const keep = scrollKeeper(previewY);
+  if (replay || !B.renders || to === '') previewY = 0;
+  const html = renderSite({ ...(B.words.plan?.show ? B.words.plan.next : B.cfg), _preview: still });
+  const keep = scrollKeeper(previewY, to);
   fr.srcdoc = /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, keep + '</body>') : html + keep;
   B.renders++;
 }
@@ -175,7 +182,8 @@ function drawPane() {
   const p = $('#b-pane');
   if (!p) return;
   const st = p.scrollTop;
-  p.innerHTML = { data: paneData, design: paneDesign, blocks: paneBlocks, pub: panePub }[B.tab]();
+  $('.b-tabs')?.classList.toggle('off', !!B.words.plan);
+  p.innerHTML = B.words.plan ? panePlan() : { data: paneData, design: paneDesign, blocks: paneBlocks, pub: panePub }[B.tab]();
   p.scrollTop = st;
   $$('.b-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === B.tab));
 }
@@ -291,7 +299,8 @@ function paneDesign() {
 <div class="grp"><h3>Шаблон</h3><div class="b-tpls">${TEMPLATES.map((x) => `<button data-act="tpl" data-v="${x.id}" class="${t.layout === x.id ? 'on' : ''}" title="${esc(x.desc)}">${TPL_SVG[x.id]}<b>${esc(x.name)}</b><small>${x.id === fit ? 'для этой ниши' : esc(nicheName(x.kind))}</small></button>`).join('')}</div>
 <p class="b-hint">${esc(TEMPLATES.find((x) => x.id === t.layout)?.desc || '')}</p></div>
 <div class="grp"><h3>Палитра</h3>${own.length ? `<div class="lbl">Подходят нише</div><div class="pals">${own.map(pal).join('')}</div><div class="lbl">Другие</div>` : ''}<div class="pals">${rest.map(pal).join('')}</div>
-<div class="color-row"><input type="color" id="accent-in" value="${isHex(t.accent) ? t.accent : PALETTES.find((p) => p.id === t.palette)?.accent || '#000000'}" aria-label="Свой акцентный цвет"><span class="sec" style="font-size:13px;flex:1">Свой цвет акцента</span>${t.accent ? `<button class="btn sm ghost" data-act="accent-reset">Сбросить</button>` : ''}</div></div>
+<div class="color-row"><input type="color" id="accent-in" value="${isHex(t.accent) ? t.accent : PALETTES.find((p) => p.id === t.palette)?.accent || '#000000'}" aria-label="Свой акцентный цвет"><span class="sec" style="font-size:13px;flex:1">Свой цвет акцента</span>${t.accent ? `<button class="btn sm ghost" data-act="accent-reset">Сбросить</button>` : ''}</div>
+<div class="color-row"><input type="color" id="bg-in" value="${resolveTheme(t, kind).pal.bg}" aria-label="Свой цвет фона"><span class="sec" style="font-size:13px;flex:1">Свой цвет фона</span>${t.bg ? `<button class="btn sm ghost" data-act="bg-reset">Сбросить</button>` : ''}</div></div>
 <div class="grp"><h3>Шрифты</h3><div class="fonts">${fonts.map((f) => `<button data-act="set" data-k="font" data-v="${f.id}" class="${t.font === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${t.font === f.id ? icon('check', 14) : ''}</button>`).join('')}</div></div>
 <div class="grp"><h3>Скругления</h3><div class="seg">${RADII.map((r) => `<button data-act="set" data-k="radius" data-v="${r.id}" class="${t.radius === r.id ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>
 <div class="grp"><h3>Кнопки</h3><div class="seg">${BUTTONS.map((r) => `<button data-act="set" data-k="button" data-v="${r.id}" class="${t.button === r.id ? 'on' : ''}">${r.name}</button>`).join('')}</div></div>`;
@@ -326,6 +335,112 @@ ${B.published ? `<div class="link-line"><span>${esc(B.published)}</span><button 
 <div class="pub-box"><b style="font-weight:500">Дальше</b><p class="sec" style="font-size:13px;line-height:20px">Когда ссылка готова, вернитесь к карточке: сообщение владельцу подставит её само.</p><button class="btn" data-act="to-msg">${icon('send')}Перейти к сообщению</button></div>`;
 }
 
+// ───────── правки обычными словами ─────────
+// Просьба уходит нейросети (lib/sitewords.js), она возвращает список правок. На сайте в предпросмотре их видно сразу,
+// но в данные они попадают только по кнопке «Применить». plan: { list, off, next, show }.
+function newWords() { return { text: '', busy: 0, plan: null, past: [], ask: '', note: '', error: '' }; }
+
+function drawWords() {
+  const el = $('#b-words');
+  if (!el) return;
+  const w = B.words;
+  if (!state.settings?.has?.ai) {
+    el.innerHTML = `<p class="b-hint">Сайт можно править обычными словами: «сделай фон темнее, поменяй телефон». Для этого <a href="#/settings?s=ai" data-act="to-settings" data-v="ai">подключите нейросеть</a>.</p>`;
+    return;
+  }
+  const said = w.error ? `<p class="b-say err" role="alert">${esc(w.error)}</p>` : `${w.ask ? `<p class="b-say">${esc(w.ask)}</p>` : ''}${w.note ? `<p class="b-say dim">${esc(w.note)}</p>` : ''}`;
+  const undo = !w.plan && !w.busy && B.undo.at(-1)?.at === B.editVersion;
+  el.innerHTML = `<label for="w-text">${w.ask ? 'Ваш ответ' : w.plan ? 'Уточнить правки' : 'Напишите, что поменять'}</label>
+<div aria-live="polite">${said}</div>
+<textarea class="txt" id="w-text" data-act-input="words" rows="2" ${w.busy ? 'readonly' : ''} placeholder="${w.ask ? 'Ответ' : w.plan ? 'Например: фон ещё темнее' : 'Сделай фон темнее, поменяй телефон на 8 900 123-45-67'}">${esc(w.text)}</textarea>
+<div class="row"><button class="btn sm ${w.plan ? '' : 'pri'}" data-act="w-ask" ${w.busy ? 'disabled' : ''}>${w.busy ? 'Готовлю правки…' : w.plan ? 'Переделать' : 'Подготовить правки'}</button>${w.busy ? '<button class="btn sm ghost" data-act="w-stop">Отменить</button>' : ''}${undo ? `<button class="btn sm ghost" data-act="w-undo">Вернуть как было</button>` : ''}</div>`;
+}
+
+function panePlan() {
+  const { list, off, show } = B.words.plan;
+  const val1 = (x, v) => (x.color ? `<i class="b-dot" style="background:${esc(v)}"></i>${esc(v)}` : esc(v));
+  const rows = list.map((c, i) => {
+    const x = describeChange(B.cfg, c), on = !off.has(i);
+    return `<li class="b-chg${on ? '' : ' off'}"><label class="tog"><input type="checkbox" data-act-input="w-on" data-i="${i}" ${on ? 'checked' : ''} aria-label="${esc(x.t)}"><span class="sw"></span></label><button data-act="w-go" data-i="${i}" title="Показать это место на сайте"><small>${esc(x.t)}</small>${x.was ? `<s>${val1(x, x.was)}</s>` : ''}${x.to ? `<b>${val1(x, x.to)}</b>` : x.was ? '<b>убрать</b>' : ''}${c.warn ? `<em>${esc(c.warn)}</em>` : ''}</button></li>`;
+  });
+  const n = list.length - off.size;
+  return `<div class="grp"><div class="row b-grp-h"><h3>Правки перед применением</h3><div class="seg"><button data-act="w-show" data-v="0" class="${show ? '' : 'on'}" aria-pressed="${!show}">Было</button><button data-act="w-show" data-v="1" class="${show ? 'on' : ''}" aria-pressed="${!!show}">Станет</button></div></div>
+<ul class="b-chgs">${rows.join('')}</ul>
+<p class="b-hint">Пока это только предпросмотр. Лишнее выключите, нажмите на правку, чтобы увидеть её на сайте.</p>
+<div class="row"><button class="btn pri" data-act="w-apply" ${n ? '' : 'disabled'}>${icon('check')}Применить${n && n < list.length ? `: ${n} из ${list.length}` : ''}</button><button class="btn ghost" data-act="w-drop">Не надо</button></div></div>`;
+}
+
+const chosen = (p) => p.list.filter((_, i) => !p.off.has(i));
+const replan = (p) => (p.next = applyChanges(B.cfg, chosen(p)).config);
+
+async function wordsAsk() {
+  const session = B, w = B.words, text = w.text.trim();
+  if (w.busy) return;
+  if (!text) { $('#w-text')?.focus(); return; }
+  const turn = (w.busy = Date.now() + Math.random());
+  w.error = '';
+  drawWords();
+  let out = null, error = '';
+  try { out = await api(`/api/leads/${B.id}/demo/words`, { body: { text, config: B.cfg, past: w.past } }); } catch (e) { error = e.message; }
+  if (B !== session || w.busy !== turn) return; // закрыли сайт или нажали «Отменить»
+  w.busy = 0;
+  if (error) { w.error = error; return drawWords(); }
+  w.past.push({ q: text, ask: out.ask, made: out.changes });
+  Object.assign(w, { text: '', ask: out.ask || '', note: out.note || '' });
+  if (out.changes.length) {
+    w.plan = { list: out.changes, off: new Set(), show: true };
+    // пока нейросеть думала, что-то поправили руками: такие места не трогаем
+    const { skipped } = applyChanges(B.cfg, out.changes);
+    if (skipped.length) { w.plan.list = out.changes.filter((_, i) => !skipped.includes(i)); toast('Часть мест вы уже поправили сами, их не трогаю'); }
+    if (!w.plan.list.length) w.plan = null;
+    else replan(w.plan);
+  } else {
+    w.plan = null;
+    if (!out.ask && !out.note) w.note = 'Не понял, что поменять. Напишите подробнее.';
+  }
+  if (!w.ask && !w.plan) { w.past.pop(); w.text = text; }
+  drawWords();
+  $('#b-pane').scrollTop = 0;
+  drawPane();
+  preview(false, w.plan ? describeChange(B.cfg, w.plan.list[0]).sec : null);
+}
+
+function wordsDrop() {
+  B.words = newWords();
+  drawWords();
+  drawPane();
+  preview();
+}
+
+function wordsApply() {
+  const w = B.words, list = chosen(w.plan);
+  B.undo.push({ cfg: B.cfg, at: 0 });
+  B.cfg = w.plan.next;
+  B.styles = styleOptions(B.cfg);
+  B.autoWhy = '';
+  w.plan = null;
+  w.note = '';
+  // вопрос остался без ответа: помним разговор, иначе начинаем с чистого листа
+  if (w.ask) w.past = w.past.map((x) => ({ ...x, made: list, done: true }));
+  else w.past = [];
+  touch(true);
+  B.undo.at(-1).at = B.editVersion;
+  drawWords();
+  toast('Правки на сайте. Сохраните, когда всё готово');
+}
+
+function wordsUndo() {
+  const last = B.undo.pop();
+  if (!last || last.at !== B.editVersion) return;
+  B.cfg = last.cfg;
+  B.styles = styleOptions(B.cfg);
+  B.words = newWords();
+  if (B.undo.length) B.undo.at(-1).at = 0;
+  touch(true);
+  if (B.undo.length) B.undo.at(-1).at = B.editVersion;
+  drawWords();
+}
+
 // ───────── события ─────────
 function setPath(path, value) {
   const keys = path.split('.');
@@ -336,6 +451,8 @@ function setPath(path, value) {
 function touch(redrawPane = false) {
   B.editVersion++;
   B.dirty = true;
+  // после ручной правки «Вернуть как было» стёрло бы и её
+  if (B.undo.length && B.undo.at(-1).at && B.undo.at(-1).at !== B.editVersion) { B.undo = []; drawWords(); }
   stateLabel();
   if (redrawPane) drawPane();
   schedulePreview();
@@ -343,8 +460,19 @@ function touch(redrawPane = false) {
 
 function onInput(e) {
   const t = e.target;
-  if (t.id === 'accent-in') {
-    B.cfg.theme.accent = t.value;
+  if (t.dataset.actInput === 'words') { B.words.text = t.value; return; }
+  if (t.dataset.actInput === 'w-on') {
+    const p = B.words.plan, i = +t.dataset.i;
+    if (!p || p.off.has(i) === !t.checked) return;
+    if (t.checked) p.off.delete(i); else p.off.add(i);
+    p.show = true;
+    replan(p);
+    drawPane();
+    $(`[data-act-input=w-on][data-i="${i}"]`)?.focus();
+    return schedulePreview();
+  }
+  if (t.id === 'accent-in' || t.id === 'bg-in') {
+    B.cfg.theme[t.id === 'bg-in' ? 'bg' : 'accent'] = t.value;
     return touch();
   }
   if (t.id === 'ph-new') return;
@@ -420,7 +548,19 @@ async function onClick(e) {
   if (!b || b.disabled || !session || session.busy) return;
   const act = b.dataset.act, v = b.dataset.v;
   const t = B.cfg.theme;
+  if (B.words.plan && !/^(w-|back$|dev$|replay$)/.test(act)) return toast('Сначала примените правки или нажмите «Не надо»');
   switch (act) {
+    case 'w-ask': return wordsAsk();
+    case 'w-stop': B.words.busy = 0; return drawWords();
+    case 'w-drop': return wordsDrop();
+    case 'w-apply': return wordsApply();
+    case 'w-undo': return wordsUndo();
+    case 'w-show': B.words.plan.show = v === '1'; drawPane(); return preview();
+    case 'w-go': {
+      const p = B.words.plan, x = p.list[+b.dataset.i];
+      if (!p.show) { p.show = true; drawPane(); }
+      return preview(false, describeChange(B.cfg, x).sec);
+    }
     case 'back': return back();
     case 'btab': B.tab = v; $('#b-pane').scrollTop = 0; drawPane(); return;
     case 'dev': B.device = v; $$('[data-act=dev]').forEach((x) => x.classList.toggle('on', x.dataset.v === v)); fit(); return;
@@ -428,34 +568,23 @@ async function onClick(e) {
     case 'style': {
       const [layout, palette, font] = B.styles[Number(v)];
       const tpl = templateFor(layout);
-      Object.assign(t, { layout, palette, font, radius: tpl.radius, button: tpl.button, accent: '' });
+      Object.assign(t, { layout, palette, font, radius: tpl.radius, button: tpl.button, accent: '', bg: '' });
       return touch(true);
     }
-    case 'set': t[b.dataset.k] = v; B.autoWhy = ''; return touch(true);
+    case 'set': t[b.dataset.k] = v; if (b.dataset.k === 'palette') t.bg = ''; B.autoWhy = ''; return touch(true);
     case 'mood': {
       // спокойный: родные спокойные палитра и шрифт шаблона; яркий: как было раньше у шаблона
       B.autoWhy = '';
-      const tpl = templateFor(t.layout || B.cfg.kind);
-      const cm = CALM[tpl.id] || CALM.generic;
-      if (v === 'calm') Object.assign(t, { mood: 'calm', palette: cm.pals[0], font: cm.fonts[0], radius: tpl.radius === 'round' ? 'soft' : tpl.radius, button: tpl.button === 'pill' ? 'solid' : tpl.button, accent: '' });
-      else Object.assign(t, { mood: 'bright', palette: tpl.palette, font: tpl.font, radius: tpl.radius, button: tpl.button, accent: '' });
+      if (v === 'calm') Object.assign(t, withTemplate({ ...t, mood: 'calm' }, templateFor(t.layout || B.cfg.kind).id, B.cfg.kind), { accent: '' });
+      else { const tpl = templateFor(t.layout || B.cfg.kind); Object.assign(t, { mood: 'bright', palette: tpl.palette, font: tpl.font, radius: tpl.radius, button: tpl.button, accent: '', bg: '' }); }
       B.styles = styleOptions(B.cfg);
       drawPane();
       return touch(true);
     }
     case 'tpl': {
       B.autoWhy = '';
-      const tpl = TEMPLATES.find((x) => x.id === v);
-      // своя палитра и шрифт шаблона, если текущие ему не подходят
-      const pal = PALETTES.find((p) => p.id === t.palette);
-      if (moodOf(t) === 'calm') {
-        const cm = CALM[v] || CALM.generic;
-        Object.assign(t, { layout: v, palette: cm.pals[0], font: cm.fonts[0], radius: tpl.radius === 'round' ? 'soft' : tpl.radius, button: tpl.button === 'pill' ? 'solid' : tpl.button });
-        B.styles = styleOptions(B.cfg);
-      } else {
-        Object.assign(t, { layout: v, font: tpl.font, radius: tpl.radius, button: tpl.button });
-        if (!pal?.kinds?.includes(tpl.kind) && !pal?.kinds?.includes(B.cfg.kind)) t.palette = tpl.palette;
-      }
+      Object.assign(t, withTemplate(t, v, B.cfg.kind));
+      if (moodOf(t) === 'calm') B.styles = styleOptions(B.cfg);
       B.cfg.order = null;
       return touch(true);
     }
@@ -467,7 +596,7 @@ async function onClick(e) {
         const o = await api(`/api/leads/${B.id}/demo/design`, { body: { kind: B.cfg.kind, current: { layout: t.layout, palette: t.palette, font: t.font, mood: moodOf(t) } } });
         if (B !== session) return;
         const { reason, index, total, score, paletteName, fontName, ...theme } = o;
-        Object.assign(B.cfg.theme, theme);
+        Object.assign(B.cfg.theme, theme, { bg: '' });
         B.autoWhy = `Вариант ${index + 1} из ${total}: ${paletteName}, ${fontName}.${reason ? ' ' + reason + '.' : ''}`;
       } catch {
         if (B !== session) return;
@@ -479,6 +608,7 @@ async function onClick(e) {
       return touch(true);
     }
     case 'accent-reset': t.accent = ''; return touch(true);
+    case 'bg-reset': t.bg = ''; return touch(true);
     case 'list-mode': B.listMode = v === '1'; drawPane(); return;
     case 'svc-clear': if (confirm('Удалить все позиции прайса?')) { B.cfg.services = []; touch(true); } return;
     case 'row-add': {
@@ -573,7 +703,7 @@ async function onClick(e) {
       if (B.dirty) { try { await save(true, false); } catch { return; } }
       if (B !== session || B.dirty) return;
       closeBuilder();
-      location.hash = '#/settings?s=sites';
+      location.hash = '#/settings?s=' + (v === 'ai' ? 'ai' : 'sites');
       return;
     }
     case 'to-msg': {

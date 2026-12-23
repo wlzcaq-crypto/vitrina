@@ -49,6 +49,7 @@ import { setupHub, checkHub, pullEvents, registerSite, notify as hubNotify, star
 import { withBeacon } from './lib/hubsrc.js';
 import { wantOffer, withWantPreview } from './lib/want.js';
 import { applyEdit } from './lib/edit.js';
+import { planWords } from './lib/sitewords.js';
 import { weakPoints } from './lib/weak.js';
 import { pickQuotes } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './lib/promo.js';
@@ -1575,6 +1576,8 @@ async function makeDemoNow(id, { onStep = () => {} } = {}) {
 function onOutreachAlert(a) {
   return botEvent('guard', a).catch(() => {});
 }
+// Проба рассылки: первое сообщение в Telegram-пульт. true — дошло до человека
+const onOutreachTrial = (t) => botEvent('trial', t);
 /** Готовый файл для клиента на диске: видео демо, личное видео, PDF-аудит. '' — файла нет */
 function clientFile(lead, kind) {
   const name = { promo: 'promo.mp4', ...VIDEO_FILES }[kind];
@@ -1650,7 +1653,7 @@ async function api(req, res, url) {
   // чат-помощник в углу программы (lib/assistant.js)
   if (p === '/api/assistant' || p.startsWith('/api/assistant/')) return assistantApi(req, res, url, { json, readBody, decorate: withDemoInfo });
   // мессенджеры по номеру и автоотправка (lib/outreach.js, lib/messengers.js)
-  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile, checks: sendChecks }))(req, res, url);
+  if (p === '/api/outreach' || p.startsWith('/api/outreach/')) return (outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert, onTrial: onOutreachTrial, clientFile, checks: sendChecks }))(req, res, url);
 
   if (p === '/api/state' && m === 'GET') {
     return json(res, 200, {
@@ -2404,6 +2407,18 @@ async function api(req, res, url) {
         const r = await saveDemo(lead, b.config, { publish: s.autoPublish === true && b.publish === true, publisher: url.searchParams.get('verifyPublic') === '1' ? publishPublicDemo : publishToVercel });
         return json(res, 200, { lead: withDemoInfo(r.lead), localUrl: `/demo/${r.slug}/`, publishedUrl: r.lead.demo.publishedUrl || '', publishError: r.publishError });
       }
+      // «Напишите, что поменять»: только готовит список правок, сохраняет их конструктор после подтверждения (lib/sitewords.js)
+      if (act === 'words' && m === 'POST') {
+        const b = await readBody(req), s = store.settings();
+        if (!hasAi(s)) return json(res, 400, { error: 'Подключите нейросеть в настройках' });
+        const config = b.config && typeof b.config === 'object' ? b.config : lead.demo?.config;
+        if (!config) return json(res, 400, { error: 'Сначала сохраните демо' });
+        try {
+          return json(res, 200, await planWords(s, config, b.text, b.past));
+        } catch (e) {
+          return json(res, 502, { error: e.message });
+        }
+      }
       // Автоподбор оформления под это заведение: следующий вариант из списка (лучший первым)
       if (act === 'design' && m === 'POST') {
         const b = await readBody(req);
@@ -2673,7 +2688,7 @@ export const ready = new Promise((resolve, reject) => {
     shotSync.start();
     autostart.init().catch((e) => console.error('Автозапуск:', e.message));
     startBot({ base: `http://127.0.0.1:${PORT}`, shutdown }); // Telegram-бот: пульт, пока программа открыта
-    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert, clientFile, checks: sendChecks }); // фоновая проверка мессенджеров по номеру
+    outreachApi ||= createOutreachApi({ json, readBody, readyMessage, withDemoInfo, makeDemo: makeDemoFor, makePromo: promoFileFor, onReply: onLeadReply, onAlert: onOutreachAlert, onTrial: onOutreachTrial, clientFile, checks: sendChecks }); // фоновая проверка мессенджеров по номеру
     // боты в контактах (Telegram на «bot», ссылки ?start=) из старых карточек: убрать из мессенджеров
     try {
       for (const l of store.allLeads()) {

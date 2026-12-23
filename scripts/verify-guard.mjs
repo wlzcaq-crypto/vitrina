@@ -40,7 +40,7 @@ globalThis.__read = async () => read;
 registerHooks({ load(url, ctx, next) { return url.endsWith('/lib/messengers.js') ? { format: 'module', shortCircuit: true, source: 'export const sendMessage=(...a)=>globalThis.__send(...a);export const readChat=(...a)=>globalThis.__read(...a);export const setVisible=async()=>{};' } : next(url, ctx); } });
 const store = await import('../lib/store.js');
 const { createOutreachApi } = await import('../lib/outreach.js');
-store.updateSettings({ outreach: { watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, logged: { tg: 1, wa: 1 }, order: ['tg', 'wa', 'max', 'vk'] } });
+store.updateSettings({ outreach: { trial: false, watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, logged: { tg: 1, wa: 1 }, order: ['tg', 'wa', 'max', 'vk'] } });
 let n = 0; const alerts = [];
 const add = (x = {}) => { const id = 'g' + n++; store.addLead({ id, name: 'Тест ' + id, status: 'new', contacts: { telegram: 'https://t.me/fixture' + id, whatsapp: '7999000' + (1000 + n), phones: [] } }); if (Object.keys(x).length) store.patchLead(id, x); return id; };
 const api = createOutreachApi({ onAlert: (a) => { alerts.push(a); }, json: (res, code, data) => ({ code, data }), readBody: async (q) => q.body, readyMessage: async () => ({ text: 'тест', variant: 'demo' }), withDemoInfo: (x) => x });
