@@ -1,4 +1,5 @@
 // Цель по продажам: сколько сообщений нужно в день и кому писать первым. Без интерфейса (tests/sales-goal.test.mjs).
+import { tgPerson } from './client-file.js';
 import { isReplied, isRefused, isTouched, channelsOf, CH_LABEL } from './reply-stats.js';
 
 const DAY = 864e5;
@@ -64,7 +65,7 @@ const mobile = (c) => (c?.phones || []).some((p) => /^79\d{9}$/.test(String(p).r
 /** Мессенджеры, в которые можно написать, по порядку рассылки */
 export function reachable(l, order = ['max', 'tg', 'wa', 'vk']) {
   const c = l.contacts || {}, no = l.msgr?.res?.max?.status === 'no';
-  const has = { tg: !!c.telegram, wa: !!c.whatsapp, vk: /vk\.(com|ru)\/[\w.]+/.test(c.vk || ''), max: /^\+?\d{10,13}$/.test(c.max || '') || (mobile(c) && !no) };
+  const has = { tg: !!tgPerson(l), wa: !!c.whatsapp, vk: /vk\.(com|ru)\/[\w.]+/.test(c.vk || ''), max: /^\+?\d{10,13}$/.test(c.max || '') || (mobile(c) && !no) };
   return order.filter((k) => has[k]);
 }
 

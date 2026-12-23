@@ -7,6 +7,16 @@ export const FILES = {
 };
 export const fileTitle = (l, kind) => `${(l.name || 'Сайт').replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 80)} - ${FILES[kind].tail}.${FILES[kind].ext || 'mp4'}`;
 
+const tgName = (t) => String(t || '').trim().replace(/^(https?:\/\/)?(t|telegram)\.me\//i, '').replace(/^@/, '').replace(/[/?#].*$/, '').toLowerCase();
+/** Telegram в контактах оказался каналом (lead.tgChannel), а не личным аккаунтом. Контакт поменяли — отметка не действует */
+export const tgIsChannel = (l) => !!l?.tgChannel && tgName(l.contacts?.telegram) === tgName(l.tgChannel);
+/** Кому писать в Telegram: личный аккаунт из контактов, а если там канал — найденный по номеру телефона. '' — некому */
+export function tgPerson(l) {
+  if (!tgIsChannel(l)) return l?.contacts?.telegram || '';
+  const r = l.msgr?.res?.tg;
+  return r?.status !== 'yes' ? '' : r.username && tgName(r.username) !== tgName(l.tgChannel) ? r.username : r.phone ? '+' + String(r.phone).replace(/\D/g, '') : '';
+}
+
 /** Мессенджер, где с заведением уже переписываются: откуда ответили, иначе куда ушло последнее сообщение. '' — не писали */
 export function chatPlace(l) {
   const ok = (x) => ['wa', 'tg', 'max', 'vk'].includes(x);
