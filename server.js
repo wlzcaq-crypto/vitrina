@@ -56,7 +56,7 @@ import { pickQuotes, rateStaff } from './lib/sitegen/quotes.js';
 import { promoPlan, promoLines, promoMessage, promoFresh, needsCheck } from './lib/promo.js';
 import { record as marketRecord, competitors } from './lib/market.js';
 import { createExtApi } from './lib/extapi.js';
-import { createSiteFinder, needsSiteSearch, sitePatch, isFreePage } from './lib/findsite.js';
+import { createSiteFinder, needsSiteSearch, needsSiteRecheck, recheckFound, recheckPatch, sitePatch, isFreePage } from './lib/findsite.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending, sendingNow, sendBusy } from './lib/outreach.js';
 import { check as checkUpdate, updateApi, startUpdateLoop, REPO as UPDATE_REPO, install as installUpdate, status as updStatus } from './lib/updater.js';
 import { accessInfo, check as checkAccess, forget as forgetInstall, isBlocked, setKey, startUsage } from './lib/usage.js';
@@ -330,6 +330,35 @@ async function saveFoundSite(id, found) {
   }
   return store.patchLead(id, patch);
 }
+/** Сайт, найденный по старому правилу (хватало одного телефона), открываем ещё раз. Чужой из карточки уходит. */
+const confirming = new Map();
+function confirmSite(id) {
+  const l = store.getLead(id);
+  if (!SEARCH_WEB || !needsSiteRecheck(l)) return Promise.resolve(l);
+  if (!confirming.has(id)) confirming.set(id, (async () => {
+    const patch = recheckPatch(l, await recheckFound(l).catch(() => 'unknown'));
+    const cur = store.getLead(id);
+    // пока открывали, человек мог поменять сайт: его правку не трогаем
+    if (!patch || !needsSiteRecheck(cur) || cur.webSearch.site !== l.webSearch.site) return cur;
+    return store.patchLead(id, patch.contacts ? recheckPatch(cur, 'wrong') : patch);
+  })().finally(() => confirming.delete(id)));
+  return confirming.get(id);
+}
+/** Вся база, один раз после обновления: сначала копия, потом по четыре страницы сразу. */
+async function confirmSites() {
+  const ids = store.allLeads().filter(needsSiteRecheck).map((l) => l.id);
+  if (!ids.length || isBlocked()) return;
+  store.backupNow('before-sites');
+  let wrong = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let id; (id = ids.pop()) && !isBlocked();) {
+      const l = await confirmSite(id).catch(() => null);
+      if (l && !l.webSearch?.site) wrong++;
+      await sleep(400);
+    }
+  }));
+  if (wrong) console.log(`Проверил найденные сайты: чужих убрано ${wrong}`);
+}
 async function wsLoop() {
   if (ws.running) return;
   Object.assign(ws, { running: true, stop: false, blocked: false, error: '' });
@@ -404,6 +433,7 @@ function findSiteFor(id) {
 /** Чем рассылка проверяет текст перед отправкой (lib/send-check.js) */
 const sendChecks = {
   findSite: SEARCH_WEB ? findSiteFor : null,
+  confirmSite: SEARCH_WEB ? confirmSite : null,
   recheckSite: SEARCH_WEB ? async (id) => {
     const url = sanitizeContacts(store.getLead(id)?.contacts).website;
     const site = url && (await withTimeout(checkSite(url), 60000).catch(() => null));
@@ -1224,7 +1254,7 @@ function readyMessage(lead, requestedVariant = '') {
   const hit = readyCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
   const p = (async () => {
-    const d = msgInfo(await withPhotoCheck(lead));
+    const d = msgInfo(await withPhotoCheck((await confirmSite(lead.id)) || lead));
     if (variant === 'followup') return { text: followupMessage(d, s, link), variant, link, ai: false };
     const out = await withTimeout(writeMessage(d, s, variant, link), 25000).catch(() => ({ text: templateMessage(d, s, variant, link), ai: false }));
     return { text: out.text, variant, link, ai: !!out.ai };
@@ -2181,6 +2211,9 @@ async function api(req, res, url) {
         if (contactSrc) patch.contactSrc = contactSrc;
         // контакты поправил человек: теперь они известны
         patch.contactsKnown = true;
+        // человек стёр найденный поиском сайт: он чужой, больше его не предлагаем
+        const w = lead.webSearch, gone = hostOf(sanitizeContacts(lead.contacts).website || '');
+        if (gone && !c.website && w?.site && hostOf(w.site) === gone) patch.webSearch = { ...w, site: '', by: '', wrong: [...new Set([...(w.wrong || []), gone])], banned: [...new Set([...(w.banned || []), gone])] };
         if (c.website) patch.verification = { ...(patch.verification || lead.verification), website: null };
         // сменился сайт → старая проверка не годится
         if ((sanitizeContacts(lead.contacts).website || '') !== (c.website || '')) Object.assign(patch, { site: null, mobile: null });
@@ -2355,7 +2388,7 @@ async function api(req, res, url) {
     }
 
     if (sub === 'queue-draft-preview' && m === 'GET') {
-      const s=store.settings(), d=msgInfo(await withPhotoCheck(lead)), link=lead.demo?.publishedUrl || '';
+      const s=store.settings(), d=msgInfo(await withPhotoCheck((await confirmSite(lead.id)) || lead)), link=lead.demo?.publishedUrl || '';
       const q=url.searchParams.get('variant') || '';
       const due=followupDue(lead,s) && (lead.touches || []).length;
       const v=due ? 'followup' : q ? normVariant(q) : lead.lastVariant && lead.lastVariant!=='followup' ? normVariant(lead.lastVariant) : 'demo';
@@ -2404,7 +2437,7 @@ async function api(req, res, url) {
 
     if (sub === 'message' && m === 'POST') {
       const b = await readBody(req);
-      const d = msgInfo(await withPhotoCheck(lead));
+      const d = msgInfo(await withPhotoCheck((await confirmSite(lead.id)) || lead));
       const link = lead.demo?.publishedUrl || '';
       if (b.variant === 'followup') return json(res, 200, { text: followupMessage(d, store.settings(), link), ai: false, due: followupDue(lead, store.settings()) });
       if (b.variant && b.variant !== lead.lastVariant) store.patchLead(id, { lastVariant: String(b.variant).slice(0, 20) });
@@ -2687,6 +2720,7 @@ export const ready = new Promise((resolve, reject) => {
   startUpdateLoop(); // проверка новой версии на GitHub каждую минуту
   // карточки «без сайта», которые поиском ещё не проверены: тихо, без окон; капча останавливает до завтра
   if (SEARCH_WEB) {
+    setTimeout(() => confirmSites().catch((e) => console.error('Проверка найденных сайтов:', e.message)), process.env.VITRINA_SITESEARCH === '1' ? 500 : 60e3).unref();
     let last = 0;
     const tick = () => {
       if (ws.running || searching || isBlocked() || Date.now() - last < (ws.blocked || ws.stop ? 20 : 0.5) * 3600e3) return;
