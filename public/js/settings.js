@@ -34,7 +34,7 @@ const SECTIONS = [
 ];
 
 // Поля, которые сохраняются сразу при изменении
-const FIELDS = ['browser', 'dgisTier', 'senderName', 'senderContact', 'priceFrom', 'priceSupport', 'showRibbon', 'wantButton', 'autoPublish', 'linkFirst', 'shortMsg', 'caseWork', 'caseUrl', 'followupDays', 'followupMax', 'bizName', 'bizStatus', 'bizInn', 'bizCity', 'bizBank', 'prepayPercent', 'devDays', 'tiktokMode', 'dgisKey', 'vercelToken', 'cloudKeys'];
+const FIELDS = ['browser', 'dgisTier', 'senderName', 'senderContact', 'priceFrom', 'priceSupport', 'showRibbon', 'wantButton', 'demoTour', 'autoPublish', 'linkFirst', 'shortMsg', 'caseWork', 'caseUrl', 'followupDays', 'followupMax', 'bizName', 'bizStatus', 'bizInn', 'bizCity', 'bizBank', 'prepayPercent', 'devDays', 'tiktokMode', 'dgisKey', 'vercelToken', 'cloudKeys'];
 const fieldValue = (el) => (el.type === 'checkbox' ? el.checked : el.value.trim());
 
 let root;
@@ -210,7 +210,8 @@ const publishCard = (s) => `<section class="set-card"><h2>Публикация �
 ${keyField('vercelToken', 'Токен Vercel', s.has.vercelToken, s.masked.vercelToken, 'Вставьте токен')}
 <label class="tog"><input type="checkbox" id="autoPublish" ${s.autoPublish === true ? 'checked' : ''}><span class="sw"></span>Публиковать демо при нажатии «Сохранить»: ссылка сама попадёт в сообщение</label>
 <label class="tog"><input type="checkbox" id="showRibbon" ${s.showRibbon ? 'checked' : ''}><span class="sw"></span>Плашка «Демо-версия» на новых демо</label>
-<label class="tog"><input type="checkbox" id="wantButton" ${s.wantButton !== false ? 'checked' : ''}><span class="sw"></span>Кнопки «Хочу такой сайт», «Редактировать» и «Что ещё можно добавить» на опубликованных демо: заявка и правки клиента приходят вам в бот. Нужен сборщик заявок</label></section>`;
+<label class="tog"><input type="checkbox" id="wantButton" ${s.wantButton !== false ? 'checked' : ''}><span class="sw"></span>Кнопки «Хочу такой сайт», «Редактировать» и «Что ещё можно добавить» на опубликованных демо: заявка и правки клиента приходят вам в бот. Нужен сборщик заявок</label>
+<label class="tog"><input type="checkbox" id="demoTour" ${s.demoTour !== false ? 'checked' : ''}><span class="sw"></span>Демо само показывает себя владельцу: около 20 секунд, с кнопкой «Остановить», в конце «Хочу такой сайт». Работает вместе с этими кнопками</label></section>`;
 
 const followupCard = (s) => `<section class="set-card"><h2>Повторные касания</h2>
 <p class="hint">Когда вы отмечаете сообщение отправленным, программа ждёт ответа. Если ответа нет, заведение появится в «Напомнить» с готовым текстом. Третье касание идёт через удвоенный срок.</p>

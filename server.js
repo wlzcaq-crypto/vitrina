@@ -1735,6 +1735,7 @@ async function api(req, res, url) {
     if ('demoExpire' in patch) patch.demoExpire = !!patch.demoExpire;
     if ('demoExpireDays' in patch) patch.demoExpireDays = Math.min(60, Math.max(1, Math.round(Number(patch.demoExpireDays)) || 3));
     if ('wantButton' in patch) patch.wantButton = patch.wantButton !== false;
+    if ('demoTour' in patch) patch.demoTour = patch.demoTour !== false;
     if ('demoParallel' in patch) patch.demoParallel = cleanParallel(patch.demoParallel);
     if ('autoPublish' in patch) patch.autoPublish = !!patch.autoPublish;
     if ('cloudKeys' in patch) patch.cloudKeys = patch.cloudKeys !== false;
