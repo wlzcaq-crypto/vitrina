@@ -36,6 +36,7 @@ import { createBulkDemo, demoParallel, cleanParallel } from './lib/bulk-demo.js'
 import { createSlots } from './lib/slots.js';
 import { buildPack, packName } from './lib/leadpack.js';
 import { buildHosting, hostName } from './lib/hosting.js';
+import { siteOrigin } from './lib/hosting-search.js';
 import { newOrder, orderDir, removeOrderDir } from './lib/order.js';
 import { createCare } from './lib/care.js';
 import { createScout, cleanScout } from './lib/scout.js';
@@ -2332,11 +2333,13 @@ async function api(req, res, url) {
     // Сайт для обычного хостинга: страница, приём заявок и занятость, см. lib/hosting.js
     if (sub === 'hosting' && !parts[4] && m === 'POST') {
       if (!lead.demo?.config) return json(res, 400, { error: 'Сначала соберите сайт в конструкторе' });
+      const site = String((await readBody(req))?.site ?? lead.hosting?.site ?? '').trim();
+      if (site && !siteOrigin(site)) return json(res, 400, { error: 'Адрес сайта не похож на настоящий. Пример: moysalon.ru' });
       if (packing.has('h' + id)) return json(res, 409, { error: 'Сайт уже собирается' });
       packing.add('h' + id);
       try {
-        const out = await buildHosting({ lead, config: (await ensureConfig(lead)).config, dir: orderDir(ORDERS_DIR, lead), code: lead.hosting?.code || '' });
-        const cur = store.patchLead(id, { hosting: { at: Date.now(), code: out.code } });
+        const out = await buildHosting({ lead, config: (await ensureConfig(lead)).config, dir: orderDir(ORDERS_DIR, lead), code: lead.hosting?.code || '', site });
+        const cur = store.patchLead(id, { hosting: { at: Date.now(), code: out.code, site: out.site } });
         return json(res, 200, { ...out, lead: withDemoInfo(cur) });
       } finally {
         packing.delete('h' + id);
