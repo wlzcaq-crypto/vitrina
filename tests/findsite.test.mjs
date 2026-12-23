@@ -128,3 +128,11 @@ test('сайт, который стёр человек, поиск больше 
   const l = { ...lead, webSearch: { banned: ['tsatsagroom.ru'] } };
   assert.equal((await pickSite(['https://tsatsagroom.ru/'], l, { fetchPage: pages({ 'https://tsatsagroom.ru/': '+7 843 240-04-20' }) })).site, '');
 });
+
+test('перепроверка не выбрасывает свои сайты, где телефон только внутри', async () => {
+  const check = (name, rubric, site, title) => recheckFound({ ...barber, name, rubrics: [rubric], webSearch: { site } }, { fetchPage: async (url) => ({ url, html: `<title>${title}</title>` }) });
+  assert.equal(await check('Greta', 'Мебель на заказ', 'https://greta-kitchen.ru', 'Greta - кухни и корпусная мебель'), 'ok');
+  assert.equal(await check('Bbeauty', 'Оформление бровей и ресниц', 'https://bbeautyspb.tilda.ws', 'Студия красоты BBeauty'), 'ok');
+  assert.equal(await check('Жемчужина', 'SPA-процедуры', 'https://homegem.ru', 'Жемчужина Жилья'), 'wrong');
+  assert.equal(await check('Staf tattoo', 'Тату-услуги', 'https://obuchenietattoo.tilda.ws', 'Тату Школа'), 'wrong');
+});
