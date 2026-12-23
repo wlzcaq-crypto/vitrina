@@ -67,7 +67,7 @@ await call('/settings', { breakEvery: 0 }, 'PUT'); calls.length = 0;
 l = add(7); await start(l); await until(async () => !(await st()).running); assert.equal(calls.length, 7);
 console.log('PASS без перерывов ушли все 7');
 // 5. проверка перед запуском: слетел вход и поменялся вид
-const only = (logged, order) => store.updateSettings({ outreach: { ...store.settings().outreach, logged, order, broken: {}, tested: {}, limited: {} } });
+const only = (logged, order) => store.updateSettings({ outreach: { ...store.settings().outreach, guard: {}, logged, order, broken: {}, tested: {}, limited: {} } });
 const testDone = async () => { await until(async () => !(await call('', {}, 'GET')).data.test.running); return (await call('', {}, 'GET')).data; };
 const addMax = () => { const id = 'm' + ids.length; ids.push(id); store.addLead({ id, name: 'Тест ' + id, status: 'new', contacts: { telegram: 'https://t.me/fixture' + id, phones: ['+7999000' + String(2000 + ids.length)] } }); return id; };
 only({ max: 1, tg: 1, wa: 1 }, ['max', 'tg', 'wa', 'vk']);

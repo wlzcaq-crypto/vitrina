@@ -11,6 +11,7 @@ import { state, upsert } from './state.js';
 import { rareBlock } from './rare.js';
 import { variantsFor, VARIANT_LABEL, ROTATE } from './pitch.js';
 import { ENOUGH } from './reply-stats.js';
+import { healthHtml, healthNews, healthWhy } from './health.js';
 function draftOptions(selected='') {
   return [[ROTATE,'По очереди: сравнить, на какой текст отвечают'],['','По карточке (обычно «Покажу готовое»)'],...variantsFor(state.settings || {}).map(x=>[x.id,x.label]),['followup','Напоминание']].map(([id,label])=>`<option value="${id}" ${selected===id?'selected':''}>${esc(label)}</option>`).join('');
 }
@@ -98,7 +99,10 @@ function askNotify() {
 
 function apply(r) {
   if (!r?.settings) return;
+  const worse = r.health ? healthNews(ost?.health, r.health) : [];
+  if (!r.health && ost) r.health = ost.health;
   ost = r;
+  for (const t of worse) toast(t, 'err');
   for (const l of r.leads || []) upsert(l);
   announce(r.news);
   announceStop(r.send);
@@ -295,7 +299,7 @@ ${runOpts.promo && p.go.length ? `<p class="small m-text">${p.promo ? `Роли�
 ${p.againCount || p.again ? `<label class="tog m-text"><input type="checkbox" data-ro="again" ${runOpts.again ? 'checked' : ''}><span class="sw"></span>Написать и тем, кому уже писали («Отправлено»${p.againCount ? `, ${p.againCount}` : ''}): уйдёт напоминание, а если касаний не было, первое сообщение. «Ответили», «Сделка» и «Отказ» не трогаю</label>` : ''}
 ${p.go.length ? `<p class="sec m-text">Напишу ${p.go.length} ${plural(p.go.length, 'заведению', 'заведениям', 'заведениям')}: ${Object.entries(byCh).map(([k, v]) => `${esc(k)} ${v}`).join(', ')}. Сегодня успею до ${today} (всего ${p.daily} в день), остальным завтра.</p>
 <p class="small m-text">Осталось на сегодня по мессенджерам: ${esc(caps || 'нет входа ни в один')}. Кончится лимит в одном (свой или мессенджер скажет «слишком много») — пишу в следующий по порядку, если он есть у заведения.</p>
-${Object.entries(p.guard || {}).map(([k, g]) => `<p class="small m-text warn">${NAMES[k]}: ${esc(g.why)}. Берегу аккаунт: ${g.level === 'pause' ? 'сейчас туда не пишу' : 'пишу туда вдвое реже'} до ${new Date(g.until).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}.</p>`).join('')}
+${Object.entries(p.guard || {}).map(([k, g]) => `<p class="small m-text warn">${esc(healthWhy(NAMES[k], g))}</p>`).join('')}
 ${!p.prioLogged ? `<p class="small m-text warn">Приоритетный мессенджер ${NAMES[p.prioWanted]} не подключён (нет отметки входа), поэтому пишу в следующий. Войдите в ${NAMES[p.prioWanted]}: Настройки → «Мессенджеры и автоотправка».</p>` : ''}
 ${p.go.length && p.prioHit < p.go.length ? `<p class="small m-text">Приоритет ${NAMES[p.prio]}: туда уйдёт ${p.prioHit} из ${p.go.length}.${p.prioCheck ? ` Ещё у ${p.prioCheck} ${NAMES[p.prio]} по номеру не искали: перед отправкой поищу, найдётся — напишу туда.` : ''} У остальных ${NAMES[p.prio]} не найден, им пишу в запасной.</p>` : ''}
 <p class="muted small m-text">Пауза между сообщениями ${dur(p.gapMin)}–${dur(p.gapMax)}, ${p.breakEvery ? `каждые ${p.breakEvery} сообщ. перерыв ${mins(p.breakMin, p.breakMax)}` : 'без длинных перерывов'}, только с ${p.from}:00 до ${p.to}:00. Кто ответил, отмечу сам («Ответили» или «Отказали») и сообщу.</p>` : '<p class="sec m-text">Писать некому.</p>'}
@@ -433,6 +437,7 @@ ${busy ? `<button class="btn sm pri" data-oc="login-done" title="Нажмите,
   box.innerHTML = `<h2>Мессенджеры и автоотправка</h2>
 <p class="hint">Программа заходит в веб-версии мессенджеров в своём браузере. Войдите в каждый один раз: откроется окно с QR-кодом, отсканируйте его телефоном (как «Связанные устройства»). Приложения на компьютере для этого не нужны и продолжат работать.</p>
 ${['tg', 'max', 'wa', 'vk'].map(svc).join('')}
+${healthHtml(ost)}
 <p class="hint"><button class="btn sm" data-oc="test" ${ost.test?.running ? 'disabled' : ''}>${ost.test?.running ? 'Проверяю…' : 'Проверить рассылку'}</button> Проверю вход и кнопки и отправлю тестовое сообщение самому себе. Заведениям ничего не уйдёт.${Object.entries(ost.test?.results || {}).map(([k, x]) => `<br><span class="${x.status === 'ok' ? 'ok' : 'warn'}">${esc(testText(k, x))}</span>`).join('')}</p>
 ${lg.message && !lg.running ? `<p class="small ${lg.ok ? 'ok' : 'muted'}">${esc(lg.message)}</p>` : lg.running ? `<p class="small">${esc(lg.message || '')}</p>` : ''}
 <label class="tog"><input type="checkbox" data-oc-set="autoCheck" ${c.autoCheck ? 'checked' : ''}><span class="sw"></span>Искать мессенджеры по номеру сразу во время поиска заведений и у новых карточек (фоном, по одной, до ${c.checkDaily} номеров в день)</label>
@@ -443,7 +448,6 @@ ${lg.message && !lg.running ? `<p class="small ${lg.ok ? 'ok' : 'muted'}">${esc(
 <div class="field"><label for="oa-prio">Приоритетный мессенджер</label><select class="sel" id="oa-prio">${['max', 'tg', 'wa', 'vk'].map((k) => `<option value="${k}" ${c.order[0] === k ? 'selected' : ''}>${NAMES[k]}</option>`).join('')}</select></div></div>
 <div class="field"><label>Новых сообщений в день в каждый мессенджер: кончился лимит, пишу в следующий</label><div class="row2">${['max', 'tg', 'wa', 'vk'].map((k) => `<div class="field"><label for="oa-pd-${k}" class="small">${NAMES[k]}${c.limited?.[k] ? ' · <span class="warn">сегодня лимит</span>' : ''} · ушло ${c.chLog?.[k] || 0}</label><input class="inp mono" id="oa-pd-${k}" type="number" min="0" max="50" value="${c.perDay?.[k] ?? 0}"></div>`).join('')}</div></div>
 ${Object.keys(c.limited || {}).length ? `<p class="hint">Сегодня мессенджер сам сказал про лимит: ${Object.keys(c.limited).map((k) => NAMES[k]).join(', ')}. Завтра отметка снимется. <button class="btn sm ghost" data-oc="reset-limits">Снять сейчас</button></p>` : ''}
-${Object.entries(ost.guard || {}).map(([k, g]) => `<p class="hint"><span class="warn">${NAMES[k]}: ${esc(g.why)}.</span> ${g.level === 'pause' ? 'На паузе' : 'Пишу вдвое реже'} до ${new Date(g.until).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}, чтобы аккаунт не заблокировали. <button class="btn sm ghost" data-oc="reset-guard" data-k="${k}" title="Вернуть обычный темп. На ваш риск">Снять</button></p>`).join('')}
 <div class="row2"><div class="field"><label for="oa-from">Писать с, часов</label><input class="inp mono" id="oa-from" type="number" min="0" max="23" value="${c.from}"></div><div class="field"><label for="oa-to">до, часов</label><input class="inp mono" id="oa-to" type="number" min="1" max="24" value="${c.to}"></div></div>
 <label class="tog"><input type="checkbox" data-oc-set="watch" ${c.watch ? 'checked' : ''}><span class="sw"></span>Следить за ответами: открывать переписки с теми, кому писали, и отмечать «Ответили» или «Отказали» (с уведомлением)</label>
 <p class="hint">При каждом запуске программы проверяю всех, кто ещё не ответил. Дальше каждую переписку смотрю не чаще раза в ${c.watchEvery} мин, ${c.watchDays} ${plural(c.watchDays, 'день', 'дня', 'дней')} после последнего сообщения. ${ost.watch?.lastRun ? `Последняя проверка ${new Date(ost.watch.lastRun).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}, ждут ответа ${ost.watch.waiting}.` : ''} <button class="btn sm ghost" data-oc="watch-now" ${ost.watch?.running ? 'disabled' : ''}>${ost.watch?.running ? 'Проверяю…' : 'Проверить ответы сейчас'}</button></p>
@@ -480,6 +484,7 @@ async function onCardClick(e) {
     if (a === 'login-done' || a === 'login-cancel') { apply(await api('/api/outreach/' + a, { body: {} })); setTimeout(refreshOutreach, 800); return; }
     if (a === 'logout') apply(await api('/api/outreach/logout', { body: { service: k } }));
     if (a === 'reset-guard') { apply(await api('/api/outreach/settings', { method: 'PUT', body: { resetGuard: k } })); renderCard(); }
+    if (a === 'calm') { apply(await api('/api/outreach/settings', { method: 'PUT', body: { calm: true } })); renderCard(); toast('Поставил бережные лимиты и паузы'); }
     if (a === 'reset-limits') { apply(await api('/api/outreach/settings', { method: 'PUT', body: { resetLimits: true } })); renderCard(); }
     if (a === 'test') {
       b.disabled = true;
