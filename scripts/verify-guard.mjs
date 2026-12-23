@@ -132,4 +132,34 @@ console.log('PASS не находит тех, кому писали');
 // бережные настройки: только вниз
 d = await call('/settings', { calm: true, perDay: undefined }, 'PUT'); assert.deepEqual([d.settings.daily, d.settings.perDay.tg, d.settings.perDay.max, d.settings.gapMin, d.settings.gapMax, d.tooFast.length], [40, 15, 10, 120, 300, 0]);
 console.log('PASS бережные настройки');
+// каждое сообщение проверяем: не ушло или не видно — не засчитываем
+{
+  const reset = (logged) => { store.updateSettings({ outreach: { ...store.settings().outreach, logged, guard: {}, broken: {}, limited: {}, chLog: {}, sentLog: {} } }); for (const l of store.allLeads()) store.patchLead(l.id, { status: 'work', touches: [], replyCheck: null, reply: null, unsure: null, lost: null }); alerts.length = calls.length = 0; fail = {}; read = null; };
+  const count = () => { const o = store.settings().outreach; return [o.sentLog?.n || 0, o.chLog?.tg || 0, o.chLog?.wa || 0]; };
+  reset({ tg: 1 }); fail = { tg: 'undelivered' };
+  let id = add(); let s = await go([id]); let l = store.getLead(id);
+  assert.deepEqual([s.sent, s.errors.length, l.status, (l.touches || []).length, l.lost.ch, l.lost.why], [0, 1, 'new', 0, 'tg', 'refused'], 'не принял: не отправлено'); assert.deepEqual(count(), [0, 0, 0]);
+  assert.equal(alerts.length, 1); assert.equal((await call('', {}, 'GET')).health.find((h) => h.ch === 'tg').week.lost, 1, 'видно в здоровье');
+  await call('/send/stop').catch(() => {});
+  // дошло через другой мессенджер: засчитано один раз, недошедшее помним
+  reset({ tg: 1, wa: 1 }); fail = { tg: 'undelivered' }; id = add(); await go([id]); l = store.getLead(id);
+  assert.deepEqual([l.status, l.touches.length, l.touches[0].ch, l.lost.ch], ['sent', 1, 'wa', 'tg']); assert.deepEqual(count(), [1, 0, 1]);
+  // не видно, ушло ли: второй мессенджер не трогаем, повторно не пишем
+  reset({ tg: 1, wa: 1 }); fail = { tg: 'unsure' }; id = add(); await go([id]); l = store.getLead(id);
+  assert.deepEqual(calls, ['tg']); assert.deepEqual([l.status, (l.touches || []).length, l.unsure.ch], ['new', 0, 'tg']); assert.deepEqual(count(), [0, 1, 0]);
+  fail = {}; await assert.rejects(async () => { const r = await call('/send/plan', { ids: [id], again: true }); if (!r.go.length) throw Error(r.skip[0].why); }, /не знаю, дошло ли/);
+  // чат прочитали: сообщение там
+  const later = async (value, done) => { read = value; store.patchLead(id, { unsure: { ...store.getLead(id).unsure, at: Date.now() - H, seen: 0 } }); for (let i = 0; i < 300 && !done(store.getLead(id)); i++) { if (i % 20 === 0) await call('/watch'); await wait(10); } return store.getLead(id); };
+  l = await later({ status: 'ok', items: [{ side: 'out', text: 'тест', state: 'ok' }], replied: false, texts: [] }, (x) => !x.unsure);
+  assert.deepEqual([l.status, l.touches.length, l.touches[0].ch, l.unsure], ['sent', 1, 'tg', null]); assert.deepEqual(count(), [1, 1, 0]);
+  // чат прочитали: сообщения нет
+  store.patchLead(id, { status: 'new', touches: [], unsure: { at: Date.now(), ch: 'tg', text: 'тест', variant: 'demo', auto: true } });
+  l = await later({ status: 'ok', items: [{ side: 'in', text: 'Привет', state: 'ok' }], replied: false, texts: [] }, (x) => !x.unsure);
+  assert.deepEqual([l.status, l.touches.length, l.unsure, l.lost.why], ['new', 0, null, 'refused']);
+  // человек сам посмотрел
+  store.patchLead(id, { lost: null, unsure: { at: Date.now(), ch: 'tg', text: 'тест' } }); await call('/unsure', { id }); l = store.getLead(id); assert.deepEqual([l.unsure, l.lost.ch], [null, 'tg']);
+  // два подряд не видно: мессенджер в сторону
+  reset({ tg: 1 }); await go([add()]); calls.length = 0; fail = { tg: 'unsure' }; await go([add(), add(), add()]); assert.deepEqual(calls, ['tg', 'tg']); assert.ok(store.settings().outreach.broken.tg); await call('/send/stop').catch(() => {});
+  console.log('PASS доставка: не ушло и не видно — не засчитано');
+}
 process.exit(0);
