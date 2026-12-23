@@ -34,7 +34,7 @@ const SECTIONS = [
 ];
 
 // Поля, которые сохраняются сразу при изменении
-const FIELDS = ['browser', 'dgisTier', 'senderName', 'senderContact', 'priceFrom', 'priceSupport', 'showRibbon', 'wantButton', 'demoTour', 'autoPublish', 'linkFirst', 'shortMsg', 'caseWork', 'caseUrl', 'followupDays', 'followupMax', 'bizName', 'bizStatus', 'bizInn', 'bizCity', 'bizBank', 'prepayPercent', 'devDays', 'tiktokMode', 'dgisKey', 'vercelToken', 'cloudKeys'];
+const FIELDS = ['browser', 'dgisTier', 'senderName', 'senderContact', 'priceFrom', 'priceSupport', 'showRibbon', 'wantButton', 'demoTour', 'autoPublish', 'linkFirst', 'shortMsg', 'msgTone', 'caseWork', 'caseUrl', 'followupDays', 'followupMax', 'bizName', 'bizStatus', 'bizInn', 'bizCity', 'bizBank', 'prepayPercent', 'devDays', 'tiktokMode', 'dgisKey', 'vercelToken', 'cloudKeys'];
 const fieldValue = (el) => (el.type === 'checkbox' ? el.checked : el.value.trim());
 
 let root;
@@ -238,7 +238,8 @@ const meCard = (s) => `<section class="set-card"><h2>Вы и ваши цены</
 const writingCard = (s) => `<section class="set-card"><h2>Как писать клиентам</h2>
 <p class="hint">Действует на все готовые тексты: в карточке, в боте и в авторассылке.</p>
 <label class="tog"><input type="checkbox" id="linkFirst" ${s.linkFirst ? 'checked' : ''}><span class="sw"></span>Ссылка на демо сразу в первом сообщении (по умолчанию выключено: сначала спрашиваем «Могу скинуть скрин, посмотрите?», так отвечают чаще)</label>
-<label class="tog"><input type="checkbox" id="shortMsg" ${s.shortMsg ? 'checked' : ''}><span class="sw"></span>Короткие сообщения и ответы на возражения: одна-две фразы (то же переключается кнопкой «Коротко» в карточке)</label>
+<label class="tog"><input type="checkbox" id="shortMsg" ${s.shortMsg ? 'checked' : ''}><span class="sw"></span>Короткие сообщения и ответы на возражения: одна-две фразы (то же, что тон «Коротко» в карточке)</label>
+<div class="field"><label for="msgTone">Тон сообщений от нейросети</label><select class="inp" id="msgTone">${[['', 'Обычный'], ['business', 'Деловой'], ['friendly', 'Дружелюбный']].map(([k, n]) => `<option value="${k}"${(s.msgTone || '') === k ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
 <div class="row2"><div class="field"><label for="caseWork">Ваша похожая работа, для подхода «Опыт»</label><input class="inp" id="caseWork" value="${esc(s.caseWork || '')}" placeholder="например: сайт с онлайн-записью для барбершопа «Бритва»"></div><div class="field"><label for="caseUrl">Ссылка на эту работу</label><input class="inp" id="caseUrl" value="${esc(s.caseUrl || '')}" placeholder="https://…"></div></div>
 <p class="hint">Пустое поле: кнопки «Опыт» в сообщении не будет. Пишите только настоящую работу, придуманный опыт быстро всплывает.</p>
 <div><button class="btn" data-act="save-me">Сохранить</button></div></section>`;

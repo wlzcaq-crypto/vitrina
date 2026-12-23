@@ -31,6 +31,7 @@ import { cleanVideo } from './public/js/video-math.js';
 import { auditPlan, auditHtml, auditMessage } from './lib/audit.js';
 import { cleanDeal as dealOf, docFor } from './lib/docspec.js';
 import { leadOps } from './lib/cloud/ops.js';
+import { ownerOf } from './public/js/owner.js';
 import { composeDemo } from './lib/demo-compose.js';
 import { siteBrand, WHY as LOGO_WHY } from './lib/logo.js';
 import { applyBrand } from './lib/sitegen/logo.js';
@@ -1250,7 +1251,7 @@ function readyMessage(lead, requestedVariant = '') {
   const due = hot || (!!dueAt && (lead.touches || []).length > 0);
   // A genuinely due follow-up remains a follow-up; an explicit choice affects fresh drafts only.
   const variant = due ? 'followup' : requestedVariant ? normVariant(requestedVariant) : lead.lastVariant && lead.lastVariant !== 'followup' ? normVariant(lead.lastVariant) : 'demo';
-  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}${hot ? 'h' : ''}|${s.shortMsg ? 's' : ''}|${lead.contacts?.website || ''}|${lead.site?.status || ''}|${lead.booking?.url || lead.booking?.via || ''}|${lead.badReview?.id || ''}`; // нашёлся сайт или запись: старый текст уже неправда
+  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}${hot ? 'h' : ''}|${s.shortMsg ? 's' : s.msgTone || ''}|${ownerOf(lead)?.first || ''}|${lead.contacts?.website || ''}|${lead.site?.status || ''}|${lead.booking?.url || lead.booking?.via || ''}|${lead.badReview?.id || ''}`; // нашёлся сайт или запись: старый текст уже неправда
   const hit = readyCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
   const p = (async () => {
@@ -1760,6 +1761,7 @@ async function api(req, res, url) {
     if ('cloudKeys' in patch) patch.cloudKeys = patch.cloudKeys !== false;
     if ('linkFirst' in patch) patch.linkFirst = !!patch.linkFirst;
     if ('shortMsg' in patch) patch.shortMsg = !!patch.shortMsg;
+    if ('msgTone' in patch) patch.msgTone = ['business', 'friendly'].includes(patch.msgTone) ? patch.msgTone : '';
     if ('discordRpc' in patch) patch.discordRpc = !!patch.discordRpc;
     if ('discordStats' in patch) patch.discordStats = !!patch.discordStats;
     if ('tiktokMode' in patch) patch.tiktokMode = !!patch.tiktokMode;
@@ -2218,7 +2220,7 @@ async function api(req, res, url) {
     if (!sub && m === 'PATCH') {
       const b = await readBody(req);
       const patch = {};
-      for (const k of ['status', 'notes', 'name', 'city', 'address', 'kind', 'rating', 'reviews', 'links', 'goods', 'photos', 'hours', 'description', 'features', 'deal']) if (k in b) patch[k] = b[k];
+      for (const k of ['status', 'notes', 'name', 'city', 'address', 'kind', 'rating', 'reviews', 'links', 'goods', 'photos', 'hours', 'description', 'features', 'deal', 'owner']) if (k in b) patch[k] = b[k];
       if ('verification' in b) patch.verification = verification({ ...lead.verification, ...b.verification });
       // закреп: время закрепления (новые закреплённые выше), 0 = не закреплено
       if ('pinned' in b) patch.pinned = b.pinned ? Date.now() : 0;
