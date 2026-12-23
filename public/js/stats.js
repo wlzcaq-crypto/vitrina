@@ -8,6 +8,7 @@ import { setNum } from './fx.js';
 import { ENOUGH, isTouched as touched, isReplied as replied, isRefused, byChannel, compareVariants, range } from './reply-stats.js';
 import { goalCard, bindGoal } from './goal.js';
 import { ost, refreshOutreach } from './outreach.js';
+import { bestTimes, slotText, SLOTS } from './best-time.js';
 import { bindVideo, isCalc, isRec, videoButton, videoData, videoNote, videoPanel } from './video-stats.js';
 
 let root = null;
@@ -70,6 +71,7 @@ function compute() {
     byTone: group(tone, (k) => TONE[k] ?? k),
     byCh: byChannel(sentL),
     compare: compareVariants(sentL),
+    times: bestTimes(sentL),
   };
 }
 
@@ -148,6 +150,27 @@ ${c.rows.map((r) => `<tr><td>${esc(r.label)}${few(r.sent)}</td><td class="num">$
 <p class="muted small">Ответ засчитывается первому сообщению, даже если пришёл после напоминания. «Ответили» включает и отказы, автоответы не считаются. «С интересом» это сделки и ответы, где программа распознала интерес. Удалённые карточки не считаются.</p></section>`;
 }
 
+// В какие часы лучше писать: по доле ответов, время местное для заведения
+function timeCard(all) {
+  const rows = all.filter((g) => g.sent || g.timed);
+  const head = '<h2>Когда лучше писать</h2>';
+  if (!rows.length) return `<section class="st-card">${head}<p class="muted small">Программа посчитает, в какие часы салоны, кафе и сервисы чаще отвечают. Нужны отправленные сообщения старше 3 дней.</p></section>`;
+  const say = (g) => ({
+    best: `<b>${slotText(SLOTS[g.slot])}</b><small class="muted st-few">на случайность не похоже</small>`,
+    same: '<span>Час не важен</span><small class="muted st-few">разница может быть случайной</small>',
+    few: `<span class="sec">${slotText(SLOTS[g.slot])}</span><small class="muted st-few">мало данных, это общий совет</small>`,
+  }[g.state]);
+  const cell = (x) => (x.sent ? `${pct(x.replied, x.sent)}%<small class="muted st-few">${x.replied} из ${x.sent}</small>` : '–');
+  const peak = (g) => {
+    const top = Math.max(...g.hours);
+    // два-три ответа в один час ещё не закономерность: показываем только счёт
+    return g.timed >= 10 ? `${g.hours.map((n, h) => (n === top ? `${h}:00` : '')).filter(Boolean).slice(0, 3).join(', ')}<small class="muted st-few">${top} из ${g.timed}</small>` : `<span class="muted">${g.timed ? `известно ${g.timed}` : '–'}</span>`;
+  };
+  return `<section class="st-card">${head}<p class="sec">Доля ответов на первое сообщение по часам, когда вы его отправили. Время местное, по городу заведения.</p><div class="st-wide"><table class="tbl st-tbl"><thead><tr><th>Заведения</th><th>Лучше писать</th>${SLOTS.map((x) => `<th class="num">${slotText(x)}</th>`).join('')}<th class="num" title="В какой час клиенты сами пишут ответ">Чаще пишут в</th></tr></thead><tbody>
+${rows.map((g) => `<tr><td>${esc(g.name)}${g.need ? `<small class="muted st-few">${g.sent} из ${ENOUGH}</small>` : ''}</td><td>${say(g)}</td>${g.slots.map((x) => `<td class="num">${cell(x)}</td>`).join('')}<td class="num">${peak(g)}</td></tr>`).join('')}</tbody></table></div>
+<p class="muted small">Пока отправок меньше ${ENOUGH}, программа показывает общий совет по распорядку дня, а не вашу статистику. Сообщения младше 3 дней не считаются: на них ещё могут ответить.</p></section>`;
+}
+
 function channelCard(rows) {
   if (!rows.length) return '';
   const max = Math.max(1, ...rows.map((r) => pct(r.replied, r.sent)));
@@ -180,7 +203,7 @@ ${clean ? '' : `<section class="st-card"><h2>Поддержка</h2>${
   }</section>`}
 </div>
 ${table(d.byKind, 'По нишам', 'Ниша', !clean)}
-${clean ? '' : channelCard(d.byCh)}
+${clean ? '' : timeCard(d.times) + channelCard(d.byCh)}
 ${table(d.byTone, clean ? 'По подходу первого сообщения' : 'Все первые сообщения, вместе с отправленными вручную', 'Подход', !clean)}`;
   for (const k of ['sent', 'replied', 'won']) {
     const el = body.querySelector(`[data-n="${k}"]`);

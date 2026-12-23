@@ -1,5 +1,5 @@
 /* Экран «Сегодня»: дела списком, причина сразу под названием. */
-.td-page { flex: 1; min-height: 0; overflow: auto; padding: 24px 24px 96px; display: grid; gap: 28px; align-content: start; }
+.td-page { flex: 1; min-height: 0; overflow: auto; padding: 24px 24px 96px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-content: start; }
 .td-page > * { width: 100%; max-width: 960px; }
 .td-g { display: grid; gap: 10px; }
 .td-g > header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
@@ -20,6 +20,8 @@
 .td-why { margin-top: 4px; font-size: 13px; line-height: 20px; color: var(--t2); overflow-wrap: anywhere; }
 .td-row.hot .td-why { color: var(--accent); }
 .td-q { margin-top: 4px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.td-time { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--t3); }
+.td-msg { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: rgba(237,237,237,.04); font-size: 13px; line-height: 20px; white-space: pre-line; overflow-wrap: anywhere; }
 .td-ph { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .td-a { display: flex; gap: 6px; flex: none; }
 .td-a .menu { min-width: 220px; width: max-content; }

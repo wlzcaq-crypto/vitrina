@@ -14,6 +14,8 @@ import { orderBlock, clientBlock, careBlock, orderAction, orderChange, changeDea
 import { msgrBlock, srcTag, autoSendButton, sendCheckNote, drawerAction } from './outreach.js';
 import { chatBlock, chatShown, chatAction } from './chat.js';
 import { sendBlock, sendAction } from './send-file.js';
+import { hotOf } from './today-rules.js';
+import { bestTimes, timeLine } from './best-time.js';
 
 let objSel = ''; // выбранное возражение во вкладке «Сообщение»
 
@@ -56,7 +58,7 @@ export function openDrawer(leadId, t = 'overview', trigger = document.activeElem
   tab = t;
   // кому пора напомнить, сразу открываем напоминание
   const l0 = state.leads.get(leadId);
-  if (t === 'msg' && l0?.followupAt && l0.followupAt <= Date.now()) variant = 'followup';
+  if (t === 'msg' && ((l0?.followupAt && l0.followupAt <= Date.now()) || hotOf(l0))) variant = 'followup';
   else if (variant === 'followup' && !(l0?.touches || []).length) variant = 'demo';
   else if (variant !== 'followup') variant = normVariant(variant);
   // повод с карт (свежая жалоба, недавно открылись): сразу сообщение, которое начинается с него
@@ -468,7 +470,7 @@ function message(l) {
   return `
 ${blockedNote(l)}
 ${chatBlock(l)}
-${touchesBlock(l)}
+${timeNote(l)}${touchesBlock(l)}
 <div class="sect"><div class="row"><div class="seg">${[...variantsFor(state.settings).map((v) => [v.id, `${v.label}${v.rate ? ` <span class="rate">${v.rate}%</span>` : ''}`, v.hint]), ...((l.touches || []).length ? [['followup', 'Напоминание <span class="rate">10%</span>', 'Писал на прошлой неделе, заметил ещё одну вещь, могу рассказать']] : [])].map(([k, n, t]) => `<button data-act="variant" data-v="${k}" class="${variant === k ? 'on' : ''}" title="${esc(t)}">${n}</button>`).join('')}</div><span class="grow"></span>
 <button class="btn sm ${state.settings.shortMsg ? 'on' : ''}" data-act="short" aria-pressed="${state.settings.shortMsg ? 'true' : 'false'}" title="Короткие сообщения и ответы: одна-две фразы вместо трёх-четырёх">${state.settings.shortMsg ? 'Коротко: вкл' : 'Коротко'}</button>
 ${variant === 'followup' ? '' : `<button class="btn sm" data-act="regen" ${m.loading ? 'disabled' : ''}>${icon('pen', 14)}${state.settings.has.ai ? 'Написать через ИИ' : 'Обновить из шаблона'}</button>`}</div>
@@ -505,6 +507,8 @@ ${[...new Set(OBJECTIONS.map((o) => o.group))].map((g) => `<div class="obj-g"><s
 ${text ? `<textarea class="txt obj-ta" id="obj-text">${esc(text)}</textarea><div class="row"><button class="btn sm" data-act="obj-copy">${icon('copy', 14)}Копировать</button>${c.whatsapp ? `<button class="btn sm" data-act="obj-wa"><i class="dot" style="background:var(--wa)"></i>В WhatsApp</button>` : ''}${c.telegram ? `<button class="btn sm" data-act="obj-tg"><i class="dot" style="background:var(--tg)"></i>В Telegram</button>` : ''}</div>` : ''}</div>`;
 }
 
+// В какие часы лучше писать этому заведению (best-time.js). В разговоре и после сделки подсказка не нужна
+const timeNote = (l) => (l.blocked || !['new', 'work', 'demo', 'sent'].includes(l.status) ? '' : `<div class="sect"><p class="small muted">${icon('clock', 14)} ${esc(timeLine(l, bestTimes([...state.leads.values()])))}.</p></div>`);
 // История касаний и когда писать снова
 const CH_NAMES = { tg: 'Telegram', max: 'MAX', wa: 'WhatsApp', vk: 'VK' };
 const replyBox = (cls, head, r) => `<div class="tc-reply ${cls}"><b>${head}${r.ch ? ` · ${CH_NAMES[r.ch] || ''}` : ''}</b> <span class="muted">${fmtDate(r.at)}</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.text)}</div></div>`;

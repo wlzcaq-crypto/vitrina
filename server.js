@@ -17,7 +17,9 @@ import { priceLevel } from './lib/sitegen/content.js';
 import { nextDesign } from './lib/sitegen/autodesign.js';
 import { renderSite } from './lib/sitegen/render.js';
 import { APP_DIR, IS_EXE, readEmbedded } from './lib/paths.js';
-import { followupMessage, followupDue } from './lib/followup.js';
+import { followupMessage as plainFollowup, followupDue } from './lib/followup.js';
+import { hotMessage } from './public/js/hot.js';
+import { hotOf } from './public/js/today-rules.js';
 import { createExpire, expireAt } from './lib/demo-expire.js';
 import { createRaid, flyerLink, RAID_MAX } from './lib/raid.js';
 import { dutyPatch } from './lib/duty.js';
@@ -1203,15 +1205,19 @@ async function withPhotoCheck(lead) {
   return (patch && store.getLead(lead.id) && store.patchLead(lead.id, patch)) || lead;
 }
 const readyCache = new Map();
+// несколько раз открывал демо и молчит: вместо обычного напоминания текст, на который легко ответить
+const followupMessage = (lead, s, link) => hotMessage(lead, s) || plainFollowup(lead, s, link);
+
 function readyMessage(lead, requestedVariant = '') {
   const s = store.settings();
   const link = lead.demo?.publishedUrl || '';
   const dueAt = followupDue(lead, s);
   // уже писали и срок напоминания подошёл: шлём напоминание; уже писали, но рано: всё равно напоминание, а не первое сообщение
-  const due = !!dueAt && (lead.touches || []).length > 0;
+  const hot = !!hotOf(lead);
+  const due = hot || (!!dueAt && (lead.touches || []).length > 0);
   // A genuinely due follow-up remains a follow-up; an explicit choice affects fresh drafts only.
   const variant = due ? 'followup' : requestedVariant ? normVariant(requestedVariant) : lead.lastVariant && lead.lastVariant !== 'followup' ? normVariant(lead.lastVariant) : 'demo';
-  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}|${s.shortMsg ? 's' : ''}|${lead.contacts?.website || ''}|${lead.site?.status || ''}|${lead.booking?.url || lead.booking?.via || ''}|${lead.badReview?.id || ''}`; // нашёлся сайт или запись: старый текст уже неправда
+  const key = `${lead.id}|${variant}|${lead.demo?.slug || ''}|${link}|${!!s.linkFirst}|${lead.touches?.length || 0}${hot ? 'h' : ''}|${s.shortMsg ? 's' : ''}|${lead.contacts?.website || ''}|${lead.site?.status || ''}|${lead.booking?.url || lead.booking?.via || ''}|${lead.badReview?.id || ''}`; // нашёлся сайт или запись: старый текст уже неправда
   const hit = readyCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60000) return hit.p;
   const p = (async () => {
