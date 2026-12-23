@@ -79,6 +79,17 @@ test('сайт и запись: нашлись, не нашлись, не про
   assert.deepEqual([(await dead('dead')).ok, (await dead('ok')).kind, (await dead('unknown')).kind], [true, 'dead', 'unknown']);
 });
 
+test('чужой сайт в тексте: перепроверяем до отправки', async () => {
+  const T = 'Зашёл на ваш сайт stolovaya.clients.site с телефона.', web = { contacts: { website: 'https://stolovaya.clients.site' }, webSearch: { at: 1, site: 'https://stolovaya.clients.site', by: 'phone' } };
+  const run = (confirmSite, t = T, l = lead(web)) => checkBeforeSend(l, t, { confirmSite, findSite: nope });
+  const gone = async () => lead({ webSearch: { at: Date.now(), wrong: ['stolovaya.clients.site'] } });
+  const r = await run(gone); assert.equal(r.kind, 'site'); assert.match(r.why, /чужим/);
+  assert.equal((await run(async () => lead(web))).kind, 'unknown', 'не открылся: не отправляем');
+  assert.equal((await run(async () => lead({ ...web, webSearch: { ...web.webSearch, rule: 2 } }))).ok, true, 'свой');
+  assert.equal((await run(nope, 'Сделал для вас демо-сайт')).ok, true, 'о сайте речи нет');
+  assert.equal((await run(nope, T, await gone())).kind, 'site', 'старый текст про уже убранный сайт');
+});
+
 // ── рассылка целиком ──
 store.updateSettings({ outreach: { trial: false, watch: false, autoCheck: false, from: 0, to: 24, gapMin: 10, gapMax: 10, breakEvery: 0, logged: { tg: 1 }, daily: 90, perDay: { tg: 50 } } });
 let text = () => ({ text: 'тест', variant: 'mix' }), probe = async () => 'verified', findSite = async (id) => store.patchLead(id, { webSearch: { at: Date.now() } });
