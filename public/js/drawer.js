@@ -1,4 +1,4 @@
-import { $, $$, esc, icon, api, toast, copyText, plural, hostOf, fmtPhone, verificationFields, readVerification, BOOKING_LABELS } from './util.js';
+import { $, $$, esc, link, icon, api, toast, copyText, plural, hostOf, fmtPhone, verificationFields, readVerification, BOOKING_LABELS } from './util.js';
 import { state, patch, upsert, remove, on, emit, enrichLead, CHANNELS } from './state.js';
 import { expireLine } from './demo-expire.js';
 import { supportInfo } from './deal-math.js';
@@ -280,7 +280,7 @@ function overview(l) {
     return `<li>${icon(ic, 16)}<span>${n}</span><span class="v"><a href="${esc(channelHref(k, c))}" ${ext ? 'target="_blank" rel="noopener"' : ''}>${esc(channelValue(k, c))}</a>${['telegram', 'whatsapp', 'max', 'vk'].includes(k) ? srcTag(l, k) : ''}</span></li>`;
   }).join('');
   const goods = l.goods || [], photos = l.photos || [];
-  const linksMaps = [l.links?.yandex ? `<a class="btn sm" href="${esc(l.links.yandex)}" target="_blank" rel="noopener">${icon('pin', 14)}Яндекс Карты</a>` : '', l.links?.dgis ? `<a class="btn sm" href="${esc(l.links.dgis)}" target="_blank" rel="noopener">${icon('ext', 14)}2ГИС</a>` : ''].join('');
+  const linksMaps = [link(l.links?.yandex) ? `<a class="btn sm" href="${link(l.links.yandex)}" target="_blank" rel="noopener">${icon('pin', 14)}Яндекс Карты</a>` : '', link(l.links?.dgis) ? `<a class="btn sm" href="${link(l.links.dgis)}" target="_blank" rel="noopener">${icon('ext', 14)}2ГИС</a>` : ''].join('');
   return `
 <div class="box"><div class="score"><div class="big">${l.potential}</div><div class="grow">${siteBadge(l, { reasons: 0 })}<div class="muted small">Потенциал из 100</div></div></div>
 <div class="parts"><span>Нужен сайт <b class="mono">${pp.need ?? '–'}</b><small>из 40</small></span><span>Живой бизнес <b class="mono">${pp.quality ?? '–'}</b><small>из 45</small></span><span>Можно написать <b class="mono">${pp.reach ?? '–'}</b><small>из 15</small></span>${pp.chain ? `<span>Сеть <b class="mono">${pp.chain}</b></span>` : ''}</div>
@@ -303,7 +303,7 @@ ${c.website ? vulnsBlock(l) : ''}
 
 <div class="sect"><div class="sect-h"><h3>Товары, цены и фото</h3><span class="grow"></span><button class="btn sm" data-act="enrich" ${busy ? 'disabled' : ''}>${icon(busy ? 'refresh' : 'download', 14)}${busy ? 'Загружаю…' : 'Подтянуть товары и фото с карт'}</button></div>
 <div class="row muted small"><span>${icon('bag', 14)}</span><span>Товаров и услуг: <b class="mono">${goods.length}</b></span><span>${icon('image', 14)}</span><span>Фото: <b class="mono">${photos.length}</b></span></div>
-${photos.length ? `<div class="photos">${photos.slice(0, 8).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
+${photos.length ? `<div class="photos">${photos.slice(0, 8).map((u) => `<a href="${link(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
 ${goods.length ? `<ul class="goods">${goods.slice(0, 8).map((g) => `<li><span>${esc(g.name)}</span><span class="mono">${esc(g.price || '')}</span></li>`).join('')}${goods.length > 8 ? `<li class="muted">и ещё ${goods.length - 8}</li>` : ''}</ul>` : `<p class="muted small">Демо-сайт покажет реальные услуги и цены, если подтянуть их с карт.</p>`}</div>
 
 ${packBlock(l)}

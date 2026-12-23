@@ -42,8 +42,9 @@ on:
       - 'RELEASE_NOTES.md'
       - '.github/workflows/release.yml'
 
+# чужие действия и пакеты в сборке могут только читать; выложить релиз может лишь последнее задание
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -108,7 +109,7 @@ jobs:
         shell: bash
         run: |
           npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-          (cd desktop && npm install --no-audit --no-fund)
+          (cd desktop && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund))
 
       - name: Сборка программы и установщика
         run: npm run desktop:installer
@@ -200,6 +201,8 @@ jobs:
     # Windows обязателен (на нём пользователи и автообновление); остальные — что успело собраться
     if: ${{ !cancelled() && (github.event_name == 'release' || github.ref_type == 'tag' || github.event.inputs.version != '') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
