@@ -73,3 +73,17 @@ test('Старая база: кнопка «Найти сайты» перепр
   assert.equal(by('Альфа').contacts.website, 'https://alfa-kzn.ru'); assert.ok(by('Альфа').site?.status);
   assert.ok(!by('Гамма').contacts.website); assert.ok(by('Гамма').webSearch.at); assert.equal(by('Гамма').booking.via, 'DIKIDI');
 });
+
+test('После обновления: чужой сайт уходит из старых карточек, свой остаётся, копия базы сделана', async () => {
+  await stop();
+  const web = (h) => ({ contacts: { phones: [], website: 'https://' + h, other: [] }, contactSrc: { website: 'site' }, webSearch: { at: Date.now(), site: 'https://' + h, by: 'phone' } });
+  const put = (id, name, tel, h) => { const [k, l] = old(id, name, tel, web(h)); l.contacts.phones = [tel]; return [k, l]; };
+  fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify({ leads: Object.fromEntries([put('own', 'Альфа', '79270000001', 'alfa-kzn.ru'), put('alien', 'Магнум', '79275555555', 'chuzhoy.ru'), put('off', 'Омега', '79270000009', 'zakryt.ru')]), settings: { provider: 'yandex', discordRpc: false, outreach: { watch: false, autoCheck: false } } }));
+  await start();
+  let l = {};
+  for (let i = 0; i < 50 && !l.alien?.webSearch?.wrong; i++) { await new Promise((r) => setTimeout(r, 200)); l = Object.fromEntries((await (await fetch(U + '/api/state')).json()).leads.map((x) => [x.id, x])); }
+  assert.ok(!l.alien.contacts.website, JSON.stringify(l.alien.webSearch)); assert.deepEqual(l.alien.webSearch.wrong, ['chuzhoy.ru']); assert.equal(l.alien.contacts.phones.length, 1);
+  assert.ok(l.own.contacts.website); assert.equal(l.own.webSearch.rule, 2);
+  assert.ok(l.off.contacts.website && !l.off.webSearch.rule, 'не открылся: ждёт следующей проверки');
+  assert.ok(fs.readdirSync(path.join(dir, 'backups')).some((f) => /before-sites/.test(f)));
+});
