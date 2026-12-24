@@ -1,0 +1,24 @@
+name: Выпустить проверенную Витрину 0.6.5
+on:
+  push:
+    branches: ['checks/publish-vitrina-0.6.5']
+permissions: {}
+jobs:
+  dispatch:
+    if: github.repository == 'wlzcaq-crypto/vitrina' && github.actor == 'wlzcaq-crypto' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Проверить main и запустить штатную сборку версии 0.6.5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: wlzcaq-crypto/vitrina
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/wlzcaq-crypto/vitrina/branches/main --jq .commit.sha)" = "591be8cf853db996cd9c8a8c14ba465e1faa297b"
+          test "$(gh api repos/wlzcaq-crypto/vitrina/git/matching-refs/tags/v0.6.5 --jq length)" = 0
+          test "$(gh api repos/wlzcaq-crypto/vitrina/releases/latest --jq .tag_name)" = v0.6.4
+          gh workflow run release.yml --ref main -f version=0.6.5
