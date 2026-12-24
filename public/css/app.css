@@ -292,6 +292,9 @@ button.lead-open:focus-visible,.chip .x:focus-visible{outline:2px solid var(--ac
 .res.ok{color:var(--good)} .res.err{color:var(--bad)}
 
 /* ── модалки и тосты ── */
+.view-wrap{min-width:0;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr)}
+.view-wrap>.main{grid-row:2}
+.side-off{grid-row:1;margin:4px 8px;overflow-wrap:anywhere;padding:8px 12px;font-size:13px;line-height:18px;border:1px solid var(--line-2);border-radius:8px}
 .modal-w{position:fixed;inset:0;display:none;place-items:center;z-index:60;background:rgba(0,0,0,.55)}
 .modal-w.on{display:grid}
 .modal{width:min(520px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;background:var(--bg);border:1px solid var(--line-2);border-radius:16px;padding:24px;display:grid;gap:16px;animation:rise .25s var(--ease)}

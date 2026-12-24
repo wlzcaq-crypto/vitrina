@@ -116,6 +116,17 @@ test('«Проверить сейчас»: несколько страниц и 
   assert.equal(w.s.view().burst.done, 2);
   assert.match(w.s.runNow().error, /уже проверено/);
 });
+test('ручной поиск проверяет доступ до запуска и между страницами', async () => {
+  let allowed = false;
+  const w = world({ leads: [lead()], allowed: () => allowed, wait: async () => { allowed = false; } });
+  assert.match(w.s.runNow().error, /недоступен/);
+  assert.equal(w.asked.length, 0);
+  allowed = true;
+  assert.deepEqual(w.s.runNow(), {});
+  for (let i = 0; i < 50 && w.s.view().manual; i++) await new Promise((r) => setTimeout(r, 2));
+  assert.equal(w.s.view().burst.done, 1);
+  assert.equal(w.asked.length, 1);
+});
 test('настройки чистятся', () => {
   assert.deepEqual(cleanScout({ perDay: 9999, cities: ['Казань', 'Казань', ''] }), { on: false, fresh: true, bad: true, cities: ['Казань'], queries: [], perDay: 80 });
 });
