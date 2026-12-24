@@ -34,7 +34,7 @@ function shell() {
 <a class="nav-i due-i" href="#/crm?due=1" data-r="due" title="Не ответили на сообщение: пора написать ещё раз" hidden>${icon('bell', 18)}<span>Напомнить</span><span class="n" id="n-due"></span></a>
 <a class="nav-i" href="#/settings" data-r="settings" title="${HINTS.settings}">${icon('sliders', 18)}<span>Настройки</span></a>
 <div class="side-h">Статусы</div><div id="funnel"></div>
-<div class="side-foot" id="side-foot"></div></aside><main class="main" id="main-view"></main></div>`;
+<div class="side-foot" id="side-foot"></div></aside><div class="view-wrap"><p class="side-off" id="side-off" role="status" hidden></p><main class="main" id="main-view"></main></div></div>`;
   counts();
 }
 
@@ -113,7 +113,6 @@ function route() {
   initSend();
   initUpdate();
   initHubPoll();
-  watchLock();
   initScout();
   initAssistant();
   initBulkDemo();
@@ -146,7 +145,8 @@ function route() {
   const listOpen = CSS.supports('selector(select:open)') ? () => document.querySelector('select:open') : () => null;
   window.addEventListener('keydown', (e) => e.key === 'Escape' && listOpen() && e.stopImmediatePropagation(), true);
   route();
-  initTerms();
+  await initTerms();
+  watchLock();
   // напоминания наступают по часам, а не только от событий
   setInterval(counts, 60e3);
 })();

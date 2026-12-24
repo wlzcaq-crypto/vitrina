@@ -10,6 +10,21 @@ const T = 1000; // копия снята в 1000
 const L = (id, x = {}) => ({ id, name: id, status: 'new', createdAt: 1, updatedAt: 1, notes: '', ...x });
 const base = (...l) => ({ at: T, leads: Object.fromEntries(l.map((x) => [x.id, x])), blacklist: [], docSeq: 0 });
 
+test('восстановление не подменяет согласие этой установки', async (t) => {
+  const prev = process.env.VITRINA_DATA_DIR;
+  process.env.VITRINA_DATA_DIR = tmp(t).inner;
+  t.after(() => { if (prev === undefined) delete process.env.VITRINA_DATA_DIR; else process.env.VITRINA_DATA_DIR = prev; });
+  const store = await import('../lib/store.js');
+  const mine = { at: 1, data: true, device: false };
+  store.updateSettings({ terms: mine });
+  for (const terms of [null, { at: 2, data: true, device: true }]) {
+    store.restore({ leads: {}, settings: { terms } });
+    assert.deepEqual(store.settings().terms, mine);
+  }
+  store.updateSettings({ terms: null });
+  store.restore({ leads: {}, settings: { terms: mine } });
+  assert.equal(store.settings().terms, null);
+});
 test('одна копия на календарный день, ручные её не заменяют', (t) => {
   const b = createBackups(tmp(t));
   b.write(snap(), 'manual', new Date(2026, 11, 22, 9, 0));

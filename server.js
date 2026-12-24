@@ -9,7 +9,7 @@ import { findPlace } from './lib/find-place.js';
 import { decorate, availability, hostOf, checkSite, mergeMobile, normalizeContacts, emptyContacts, normPhone, hasMessenger, sanitizeContacts, mergeContacts, isBotHandle } from './lib/analyze.js';
 import { GROUPS, EXCLUDE_RE, STATUSES, KIND_LABEL, PROVIDERS, SITE_FILTERS, detectKind, groupOfKind } from './lib/taxonomy.js';
 import { writeMessage, templateMessage } from './lib/ai.js';
-import { AI_PROVIDERS, AI_KEY_FIELDS, aiConfig, hasAi, pingAi, listModels } from './lib/aiprov.js';
+import { AI_PROVIDERS, AI_KEY_FIELDS, aiConfig, hasAi, pingAi, listModels, setAiGate } from './lib/aiprov.js';
 import { unpublishFromVercel, pingVercel, slugify } from './lib/publish.js';
 import { publishPublicDemo, publishToVercel } from './lib/publish-public.js';
 import { createDemoLinks } from './lib/demo-links.js';
@@ -64,7 +64,7 @@ import { createExtApi } from './lib/extapi.js';
 import { createSiteFinder, needsSiteSearch, needsSiteRecheck, confirmedSite, recheckFound, recheckPatch, sitePatch, isFreePage } from './lib/findsite.js';
 import { createOutreachApi, markSource, manualSource, autoQueue, holdsDemo, pauseSending, sendingNow, sendBusy } from './lib/outreach.js';
 import { check as checkUpdate, updateApi, startUpdateLoop, REPO as UPDATE_REPO, install as installUpdate, status as updStatus } from './lib/updater.js';
-import { accessInfo, appeal, check as checkAccess, forget as forgetInstall, isBlocked, requestAccess, setKey, startUsage } from './lib/usage.js';
+import { accessInfo, appeal, check as checkAccess, forget as forgetInstall, deletionPending, isBlocked, isOff, offText, readMessage, rememberDeviceChoice, requestAccess, setKey, startUsage } from './lib/usage.js';
 import { updateHold } from './lib/update-hold.js';
 import { VERSION } from './lib/version.js';
 import { startDiscord, refreshDiscord, discordStatus, stopDiscord } from './lib/discord.js';
@@ -739,7 +739,7 @@ const scout = createScout({
     return p.mod.recentReviews(l, o);
   },
   busy: () => searching > 0 || sc.running || ws.running || bulkDemo.running || videoBusy || sendingNow(),
-  allowed: () => process.env.VITRINA_OFFLINE !== '1' && !isBlocked() && (!!store.settings().terms || process.env.VITRINA_NO_TERMS === '1'),
+  allowed: () => process.env.VITRINA_OFFLINE !== '1' && !isBlocked() && !isOff('search') && (!!store.settings().terms || process.env.VITRINA_NO_TERMS === '1'),
   hasSite: async (id) => !!sanitizeContacts((await findSiteFor(id))?.contacts || {}).website,
   onAdded: (id) => { try { autoQueue([id]); } catch {} },
   notify: (what, leads) => botEvent('scout', { what, leads, text: what === 'bad' ? templateMessage(msgInfo(leads[0]), store.settings(), 'mix', leads[0].demo?.publishedUrl || '') : '' }).catch(() => false),
@@ -1387,6 +1387,8 @@ async function brandOf(lead) {
 
 // Сохранить демо: файлы на диск, статус «Демо», по желанию сразу на Vercel. Общий для конструктора и «Демо всем».
 async function saveDemo(lead, config, { publish = false, publisher = publishToVercel } = {}) {
+  // Пока составляли сайт, автор мог приостановить выпуск демо.
+  if (isBlocked() || isOff('demo')) throw new Error(isBlocked() ? 'Доступ к Витрине закрыт' : offText('demo'));
   const { slug } = writeSiteFiles(lead, config);
   const changed = JSON.stringify(lead.demo?.config) !== JSON.stringify(config);
   if (changed) {
@@ -1611,6 +1613,7 @@ async function makeDemoNow(id, { onStep = () => {} } = {}) {
   let lead = store.getLead(id);
   if (!lead) throw new Error('Карточки нет в базе');
   if (lead.demo?.slug) return lead;
+  if (isOff('demo')) throw new Error(offText('demo'));
   const s = store.settings();
   if (SEARCH_WEB && needsSiteSearch(lead)) {
     onStep(`Проверяю, нет ли у «${lead.name}» своего сайта`);
@@ -1690,16 +1693,24 @@ async function api(req, res, url) {
       return json(res, 400, { error: e.message });
     }
   }
-  if (p === '/api/access/forget' && m === 'POST') {
-    try {
-      await forgetInstall();
-      return json(res, 200, { ok: true });
-    } catch {
-      return json(res, 502, { error: 'Нет связи с сервером автора. Попробуйте позже.' });
-    }
+  if (p === '/api/access/read' && m === 'POST') {
+    readMessage((await readBody(req)).id);
+    return json(res, 200, { ok: true });
   }
-  if (isBlocked() && !(m === 'GET' && ['/api/backup', '/api/export.xlsx'].includes(p))) return json(res, 423, { error: 'Доступ к Витрине закрыт', locked: true });
+  if (p === '/api/access/forget' && m === 'POST') {
+    const deleted = await forgetInstall();
+    return json(res, deleted ? 200 : 202, { ok: true, deleted });
+  }
+  if (isBlocked() && !(m === 'POST' && p === '/api/terms/accept' && !store.settings().terms?.data) && !(m === 'GET' && ['/api/backup', '/api/export.xlsx'].includes(p))) return json(res, 423, { error: 'Доступ к Витрине закрыт', locked: true });
   const parts = p.split('/').filter(Boolean); // ['api', ...]
+  // автор отключил часть функций этой установке (lib/usage.js): остальное работает как обычно
+  const gate = m === 'GET' || m === 'DELETE' ? ''
+    : p === '/api/search' || p === '/api/scout/run' ? 'search'
+    : /^\/api\/outreach\/(file|send\/(start|resume|one))$/.test(p) ? 'send'
+    : ['/api/tgbot/test', '/api/tgbot/pair', '/api/tgbot/restart', '/api/tgbot/draft'].includes(p) ? 'bot'
+    : p === '/api/demo/bulk' || /^\/api\/leads\/[^/]+\/demo(\/(publish|edits|words|design|brand))?$/.test(p) ? 'demo'
+    : '';
+  if (gate && isOff(gate)) return json(res, 403, { error: offText(gate), off: gate });
   // расширение браузера (lib/extapi.js)
   if (p.startsWith('/api/ext/')) return (extApi ||= createExtApi({ json, readBody, withDemoInfo, enrichLead }))(req, res, url);
   // обновления программы из GitHub Releases (lib/updater.js)
@@ -1732,7 +1743,7 @@ async function api(req, res, url) {
     return json(res, 200, {
       settings: publicSettings(),
       // skip: проверочные запуски (scripts/verify-*) с пустой базой, окно условий им мешало бы
-      terms: { app: VERSION, accepted: store.settings().terms, skip: process.env.VITRINA_NO_TERMS === '1' },
+      terms: { app: VERSION, accepted: store.settings().terms, deletionPending: deletionPending(), skip: process.env.VITRINA_NO_TERMS === '1' },
       groups: GROUPS,
       statuses: STATUSES,
       kinds: KIND_LABEL,
@@ -1748,7 +1759,12 @@ async function api(req, res, url) {
   if (p === '/api/terms/accept' && m === 'POST') {
     const b = await readBody(req);
     const terms = { edition: String(b.edition || '').replace(/\D/g, '').slice(0, 6), app: VERSION, at: Date.now(), data: b.data === true };
+    if (terms.data && b.device === true && b.privacy === '5' && terms.edition === '5') {
+      terms.device = true;
+      terms.privacy = b.privacy;
+    }
     store.updateSettings({ terms });
+    rememberDeviceChoice(terms);
     // первый запуск: сразу узнаём, нужен ли ключ. Нет связи: долго не держим
     await Promise.race([checkAccess().catch(() => {}), sleep(6000)]);
     return json(res, 200, { ...terms, locked: isBlocked() });
@@ -2304,6 +2320,7 @@ async function api(req, res, url) {
         if (src) patch.contactSrc = src;
       }
       if (patch.demo) {
+        if (isOff('demo')) return json(res, 403, { error: offText('demo'), off: 'demo' });
         const { slug } = writeSiteFiles({ ...lead, demo: patch.demo }, patch.demo.config);
         for (const name of ['phone.png', 'phone.html', 'shot-phone.jpg', 'shot-desktop.jpg']) fs.rmSync(path.join(store.SITES_DIR, slug, name), { force: true });
         if (patch.demo.publishedUrl) registerSite(slug, lead.name);
@@ -2497,6 +2514,8 @@ async function api(req, res, url) {
       if (!act && m === 'POST') {
         const b = await readBody(req);
         const r = await ensureConfig(lead, { regenerate: !!b.regenerate, ai: b.ai !== false });
+        if (isBlocked()) return json(res, 423, { error: 'Доступ к Витрине закрыт', locked: true });
+        if (isOff('demo')) return json(res, 403, { error: offText('demo'), off: 'demo' });
         const config = r.config || r;
         if (!lead.demo?.config || (b.regenerate && !r.aiError)) store.patchLead(id, { demo: { ...(lead.demo || {}), config } });
         return json(res, 200, { config, aiError: r.aiError || null, saved: !!lead.demo?.slug, publishedUrl: lead.demo?.publishedUrl || '' });
@@ -2559,6 +2578,8 @@ async function api(req, res, url) {
         const s = store.settings();
         if (!s.vercelToken) return json(res, 400, { error: 'Нужен токен Vercel: Настройки, «Демо-сайты»' });
         if (!lead.demo?.config) return json(res, 400, { error: 'Сначала сохраните демо' });
+        if (isBlocked()) return json(res, 423, { error: 'Доступ к Витрине закрыт', locked: true });
+        if (isOff('demo')) return json(res, 403, { error: offText('demo'), off: 'demo' });
         const { slug, html } = writeSiteFiles(lead, lead.demo.config);
         try {
           const publisher = url.searchParams.get('verifyPublic') === '1' ? publishPublicDemo : publishToVercel;
@@ -2785,10 +2806,16 @@ export const ready = new Promise((resolve, reject) => {
   startHubLoop();
   scheduleVercelTrash(15000); // демо, которые не успели снять с Vercel в прошлый раз
   // отметка для автора и закрытие доступа: рассылка встаёт на паузу, бот отключается, база не меняется
+  setAiGate(() => (isOff('ai') ? offText('ai') : ''));
   startUsage((blocked) => {
     // найденное уже в базе: поиск останавливаем и сразу пишем базу на диск, чтобы ничего не пропало
-    if (blocked) { pauseSending(); bulkDemo.stop(); for (const x of searches) x.stop?.(); store.flushNow(); }
+    if (blocked) { pauseSending(); bulkDemo.stop(); scout.halt(); for (const x of searches) x.stop?.(); store.flushNow(); }
     Promise.resolve(blocked && stopBot()).catch(() => {}).then(() => restartBot()).catch(() => {});
+  }, (off, botChanged) => {
+    if (off.includes('search')) { scout.halt(); for (const x of searches) x.stop?.(); store.flushNow(); }
+    if (off.includes('send')) pauseSending();
+    if (off.includes('demo')) bulkDemo.stop();
+    if (botChanged) restartBot().catch(() => {});
   });
   demoExpire.start(); // демо молчащих и отказавших клиентов снимаем с Vercel (lib/demo-expire.js)
   demoLinks.start(); // ссылки на демо, которые просят войти в Vercel, заменить на открытые

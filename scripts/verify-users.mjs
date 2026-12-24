@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fakeHub, SECRET } from '../tests/fake-hub.mjs';
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(import.meta.dirname, '..'), shots = process.argv[2];
 const HUB = 'http://127.0.0.1:4393', sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, what) => { for (let i = 0; i < 150; i++) { if (await f()) return; await sleep(100); } throw Error('не дождались: ' + what); };
@@ -31,14 +31,15 @@ const web = http.createServer(async (req, res) => {
   }
   if (down) return req.socket.destroy();
   const name = req.url.split('?')[0].split('/').pop();
-  const r = await h.call(name, body, { method: req.method, ip: '1.2.3.4', headers: req.headers });
+  const ip = h.H('ua').has(body.i) ? '192.0.2.1' : '2001:db8::2';
+  const r = await h.call(name, body, { method: req.method, ip, headers: req.headers });
   out(r.code, r);
-}).listen(4393);
+}).listen(4393, '127.0.0.1');
 
 const running = [];
 async function start(port, settings, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vitrina-users-'))) {
   if (settings) fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify({ leads: {}, settings }));
-  const p = spawn(process.execPath, ['server.js'], { cwd: root, stdio: 'ignore', env: { ...process.env, PORT: String(port), NO_OPEN: '1', VITRINA_DATA_DIR: dir, VITRINA_NO_UPDATES: '1', VITRINA_SERVICE_URL: HUB + '/service.json', TG_API: HUB } });
+  const p = spawn(process.execPath, ['server.js'], { cwd: root, stdio: 'ignore', env: { ...process.env, PORT: String(port), NO_OPEN: '1', VITRINA_DATA_DIR: dir, VITRINA_OFFLINE: '1', VITRINA_NO_UPDATES: '1', VITRINA_SERVICE_URL: HUB + '/service.json', TG_API: HUB } });
   running.push(p);
   const base = 'http://127.0.0.1:' + port;
   await until(() => fetch(base + '/api/access').then((r) => r.ok, () => false), 'сервер');
@@ -67,6 +68,7 @@ try {
   await page.goto(bob.base);
   await page.click('.tog:has(#terms-ok)');
   await page.click('.tog:has(#terms-data)');
+  assert.equal(await page.isChecked('#terms-device'), false, 'подробности добровольны');
   await shot('согласие');
   await page.click('[data-t=yes]');
   bob.call('/api/access/check', {}); // две проверки сразу: уведомление всё равно одно
@@ -85,12 +87,60 @@ try {
 
   assert.equal(h.sent.filter((x) => /Новый пользователь/.test(x.text || '')).length, 1);
 
+  // автор отключил рассылку и прислал сообщение: человек видит, остальное работает
+  await page.waitForSelector('.nav-i');
+  await act('uF:' + id + ':send'); await act('uF:' + id + ':ai'); await act('um:' + id + ':Обновите Витрину до новой версии');
+  await bob.call('/api/access/check', {});
+  await page.getByText('Обновите Витрину до новой версии').waitFor({ timeout: 20000 });
+  await page.getByText('Автор Витрины отключил: Рассылка, Нейросеть').waitFor();
+  await shot('сообщение-автора');
+  await page.click('#modal-root [data-close]');
+  assert.ok(!JSON.parse(h.H('umsg').get(id)).seen, 'закрытие без явного подтверждения не передаёт отметку');
+  await page.reload();
+  await page.getByText('Обновите Витрину до новой версии').waitFor();
+  await page.click('#m-ok');
+  await until(() => JSON.parse(h.H('umsg').get(id)).seen, 'прочитано');
+  assert.equal((await bob.call('/api/outreach/send/start', { ids: [], confirm: true })).code, 403);
+  assert.equal((await bob.call('/api/state')).code, 200);
+  assert.match((await act('uc:' + id)).text, /Отключено: Рассылка, Нейросеть/);
+  await act('uF:' + id + ':send'); await act('uF:' + id + ':ai'); await bob.call('/api/access/check', {});
+  assert.notEqual((await bob.call('/api/outreach/send/start', { ids: [], confirm: true })).code, 403);
+  console.log('PASS отключение функций и сообщение автора');
+
+  // бот автора: кнопка «Написать», потом обычный текст
+  updates.push({ update_id: 2, callback_query: { id: 'q', data: 'uw:' + id, from: { id: 42 }, message: { message_id: 1, chat: { id: 42, type: 'private' } } } });
+  await until(() => tg.some((x) => /Напиши одним сообщением/.test(x.text || '')), 'вопрос бота');
+  updates.push({ update_id: 3, message: { chat: { id: 42, type: 'private' }, from: { id: 42 }, text: 'Привет: из бота' } });
+  await until(() => JSON.parse(h.H('umsg').get(id)).t === 'Привет: из бота', 'сообщение из бота');
+  console.log('PASS сообщение человеку из бота');
+
+  // Тот же обработчик принимает от автора несколько точных адресов.
+  const tap = (update_id, data) => updates.push({ update_id, callback_query: { id: 'q' + update_id, data, from: { id: 42 }, message: { message_id: 1, chat: { id: 42, type: 'private' } } } });
+  tap(4, 'ui:add');
+  await until(() => tg.some((x) => /Пришлите точные адреса/.test(x.text || '')), 'ввод IP');
+  updates.push({ update_id: 5, message: { chat: { id: 42, type: 'private' }, from: { id: 42 }, text: '192.0.2.22, 2001:0DB8::2' } });
+  await until(() => h.H('udeny').size === 2, 'список IP');
+  assert.equal((await bob.call('/api/access/check', {})).blocked, false);
+  tap(6, 'ui:on');
+  await until(() => h.H('cfg').get('denyIps') === '1', 'список включён');
+  assert.equal((await bob.call('/api/access/check', {})).blocked, true);
+  assert.equal((await bob.call('/api/access/appeal', { text: 'Проверьте мой IP' })).ok, true);
+  assert.match(h.sent.at(-1).text, /Запрещённый IP: 2001:db8::2[\s\S]*Проверьте мой IP/);
+  tap(7, 'ui:d:2001:db8::2');
+  await until(() => tg.some((x) => x.reply_markup?.inline_keyboard?.flat().some((b) => b.callback_data === 'ui:remove:2001:db8::2')), 'подтверждение снятия запрета');
+  tap(8, 'ui:remove:2001:db8::2');
+  await until(() => h.H('udeny').size === 1, 'IP удалён');
+  assert.equal((await bob.call('/api/access/check', {})).blocked, false);
+  await page.reload();
+  console.log('PASS список IP в боте, апелляция и снятие запрета');
+
   // адрес на GitHub не открылся: спрашиваем по последнему известному
   // закрываем посреди поиска: экран появляется сам, поиск встаёт, найденное остаётся в базе
   await page.waitForSelector('.nav-i');
   let line = '', found = 0;
   const search = fetch(bob.base + '/api/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cities: ['Казань'], queries: ['барбершоп', 'салон красоты', 'кофейня'], provider: 'demo', siteFilter: 'all', limit: 500, checkSites: false }) }).then(async (r) => { for await (const c of r.body) { line += Buffer.from(c).toString(); found = line.split('"type":"lead"').length - 1; } });
   await until(() => found > 2, 'первые находки');
+  h.H('umsg').delete(id);
   await act('uB:' + id + ':7');
   await bob.call('/api/access/check', {});
   await search;
@@ -163,6 +213,24 @@ try {
   assert.ok(!h.H('us').has(id), 'запись удалена');
   assert.equal((await bob.call('/api/access/check', {})).ok, false);
   assert.ok(!h.H('us').has(id), 'и больше не появляется');
+
+  // Дополнительная галочка нужна отдельно и только на этом компьютере.
+  await page.click('.tog:has(#terms-ok)');
+  await page.click('.tog:has(#terms-data)');
+  await page.click('.tog:has(#terms-device)');
+  await page.click('[data-t=yes]');
+  await until(() => h.H('us').has(id), 'отметка с согласия на сведения об устройстве');
+  const rec2 = JSON.parse(h.H('us').get(id));
+  assert.deepEqual(Object.keys(rec2.s).sort(), ['cpu', 'mem', 'os', 'up']);
+  assert.equal(rec2.s.up, 0, 'время до согласия не учитывается');
+  assert.ok(!rec2.n);
+  down = true;
+  assert.deepEqual(await bob.call('/api/access/forget', {}), { code: 202, ok: true, deleted: false });
+  assert.equal((await bob.call('/api/access/check', {})).ok, false, 'после отзыва отметки остановлены и без связи');
+  down = false;
+  assert.ok((await bob.call('/api/access/forget', {})).deleted);
+  assert.ok(!h.H('us').has(id));
+  console.log('PASS отдельное согласие на карточку, отзыв без связи и повтор удаления');
 
   // автора закрыть нельзя, даже если запись о закрытии попала в базу
   h.H('ub').set([...h.H('ua').keys()][0], '{}');
