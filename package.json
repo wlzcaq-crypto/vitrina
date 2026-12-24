@@ -1,6 +1,6 @@
 {
   "name": "vitrina",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "private": true,
   "type": "module",
   "description": "Поиск клиентов без сайта, CRM и генератор демо-сайтов",

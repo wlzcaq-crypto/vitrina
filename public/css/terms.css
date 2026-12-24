@@ -1,5 +1,6 @@
 /* Окно «Условия пользования»: public/js/terms.js */
-.terms{width:min(760px,calc(100vw - 32px));max-height:calc(100vh - 48px);margin:auto;color:var(--t1);overflow:hidden}
+.terms{width:min(760px,calc(100vw - 32px));max-height:calc(100vh - 48px);margin:auto;color:var(--t1);overflow:auto}
+.terms>.terms-t{min-height:100px}
 .terms[open]{display:flex;flex-direction:column}
 .terms::backdrop{background:rgba(0,0,0,.6);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .terms-h{display:grid;gap:4px}

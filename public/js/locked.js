@@ -1,14 +1,62 @@
 // Автор программы закрыл доступ этой установке (lib/usage.js). База и файлы на месте, их можно забрать.
 import { $, api } from './util.js';
 import { bindKeyForm, keyForm } from './access-key.js';
+import { confirmModal } from './modals.js';
+import { revokeData, initTerms } from './terms.js';
+import { state } from './state.js';
 
 const SAVE = '<a class="btn" href="/api/export.xlsx" download>Скачать базу в Excel</a><a class="btn ghost" href="/api/backup" download>Резервная копия</a>';
 /** Доступ закрыли, пока программа открыта: показать экран сразу, а не при следующем нажатии. */
-export const watchLock = () => setInterval(() => api('/api/access').then((r) => r.blocked && location.reload()).catch(() => {}), 15e3);
-const watch = () => setInterval(() => api('/api/access').then((r) => !r.blocked && location.reload()).catch(() => {}), 10e3);
+export function watchLock() {
+  const look = () => api('/api/access').then((r) => { if (r.blocked) location.reload(); else notice(r); }).catch(() => {});
+  look();
+  setInterval(look, 15e3);
+}
+let shown = 0;
+/** Автор отключил часть функций или прислал сообщение: человек видит и то и другое. */
+async function notice(r) {
+  const el = $('#side-off');
+  if (el) {
+    el.hidden = !r.off?.length;
+    el.textContent = r.off?.length ? 'Автор Витрины отключил: ' + r.off.join(', ') : '';
+  }
+  // окно условий важнее: сообщение подождёт
+  if (!r.msg || shown === r.msg.id || $('#terms') || $('#modal-root')?.firstElementChild) return;
+  shown = r.msg.id;
+  const confirmed = await confirmModal({ title: 'Сообщение от автора Витрины', text: r.msg.t, ok: 'Подтвердить прочтение', danger: false });
+  if (!confirmed) return;
+  await api('/api/access/read', { body: { id: r.msg.id } }).catch(() => { shown = 0; });
+}
+function watch(a) {
+  const box = $('.lock');
+  if (a.agreed) {
+    box.insertAdjacentHTML('beforeend', '<button class="btn ghost" id="lock-revoke">Отозвать согласие</button><p role="status" id="revoke-error"></p>');
+    $('#lock-revoke').onclick = async (e) => {
+      const btn = e.currentTarget;
+      if (!await confirmModal({ title: 'Отозвать согласие?', text: 'Витрина прекратит отправку сведений и запросит удаление записи. Ваша база останется на компьютере. Запрет на вход сохранится.', ok: 'Отозвать' })) return;
+      btn.disabled = true;
+      try { await revokeData(); } catch (err) { $('#revoke-error').textContent = err.message; btn.disabled = false; }
+    };
+  }
+  notice(a);
+  setInterval(() => api('/api/access').then((r) => {
+    if (!r.blocked || r.agreed !== a.agreed || r.deletionPending !== a.deletionPending) return location.reload();
+    return notice(r);
+  }).catch(() => {}), 10e3);
+}
 
 export async function showLocked() {
   const a = await api('/api/access').catch(() => ({}));
+  if (a.agreed === false) {
+    $('#app').innerHTML = `<div class="empty lock"><h2>Доступ к Витрине закрыт</h2>
+<p>Согласие на передачу сведений отозвано. ${a.deletionPending ? 'Сервер ещё не подтвердил удаление записи. Витрина повторит запрос автоматически.' : ''}</p>
+<div class="row">${SAVE}</div><button class="btn" id="lock-terms">Открыть условия и проверить доступ</button></div>`;
+    $('#lock-terms').onclick = async () => {
+      state.terms = { accepted: null, deletionPending: a.deletionPending };
+      await initTerms();
+    };
+    return watch(a);
+  }
   if (a.why === 'key') return showNeedKey(a);
   document.querySelectorAll('dialog[open]').forEach((d) => d.remove());
   $('#app').innerHTML = `<div class="empty lock"><h2>Доступ к Витрине закрыт</h2>
@@ -51,7 +99,7 @@ export async function showLocked() {
     btn.disabled = false;
   });
   // доступ вернули, пока окно открыто
-  watch();
+  watch(a);
 }
 
 const ASKED = {
@@ -96,5 +144,5 @@ ${keyForm(a)}
     e.target.disabled = false;
   });
   $('#akey').focus();
-  watch();
+  watch(a);
 }

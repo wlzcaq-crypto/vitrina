@@ -163,3 +163,209 @@ test('бот без компьютера: кнопка и список толь�
   await press(other, 'cfg');
   assert.ok(other.sent.length && !JSON.stringify(other.sent).includes('us:0'));
 });
+
+test('карточка: только добровольные сведения о системе, смена выбора и отсутствие истории адресов', async () => {
+  const h = await rig();
+  const s = { os: 'Windows 11', cpu: 'Test <CPU>', mem: 16, up: 125, extra: 'private' };
+  await ping(h, BOB, '5.5.5.5', { s });
+  assert.equal(stored(h, BOB).s, undefined);
+  await ping(h, BOB, '7.7.7.7', { device: true, s });
+  const u = stored(h, BOB);
+  assert.deepEqual(u.s, { os: s.os, cpu: s.cpu, mem: 16, up: 125 });
+  assert.equal(u.n, undefined);
+  const t = (await act(h, 'uc:' + BOB)).text;
+  assert.match(t, /Windows 11[\s\S]*Test &lt;CPU&gt;[\s\S]*16 ГБ[\s\S]*125 мин/);
+  assert.ok(!t.includes('5.5.5.5'));
+  await ping(h, BOB, '7.7.7.7');
+  assert.equal(stored(h, BOB).s, undefined);
+});
+
+test('функции, сообщение, сброс ключа; себе и чужому сборщику нельзя', async () => {
+  const h = await rig();
+  await ping(h, BOB, '1.1.1.1');
+  assert.deepEqual((await ping(h, BOB, '1.1.1.1')).off, []);
+  await act(h, 'uF:' + BOB + ':send'); await act(h, 'uF:' + BOB + ':чужое');
+  assert.deepEqual((await ping(h, BOB, '1.1.1.1')).off, ['send']);
+  assert.match((await act(h, 'uc:' + BOB)).text, /Отключено: Рассылка/);
+  await act(h, 'uF:' + BOB + ':send');
+  assert.deepEqual((await ping(h, BOB, '1.1.1.1')).off, []);
+  await act(h, 'uF:' + ME + ':send');
+  assert.deepEqual((await ping(h, ME, '9.9.9.9')).off, []);
+  assert.equal((await act(h, 'uw:' + BOB)).wait, BOB);
+  await act(h, 'um:' + BOB + ':Привет: обновись <b>');
+  const { msg } = await ping(h, BOB, '1.1.1.1');
+  assert.equal(msg.t, 'Привет: обновись <b>');
+  assert.match((await act(h, 'uc:' + BOB)).text, /ещё не прочитано[\s\S]*&lt;b&gt;/);
+  assert.equal((await ping(h, BOB, '1.1.1.1', { seen: msg.id })).msg, undefined);
+  assert.match((await act(h, 'uc:' + BOB)).text, /, прочитано/);
+  const made = await act(h, 'uk:n'), key = made.text.match(/VT-[A-Z0-9-]+/)[0];
+  assert.equal((await ping(h, BOB, '1.1.1.1', { k: key })).key, 'ok');
+  assert.match((await act(h, 'uR:' + BOB)).toast, /сброшен/);
+  assert.equal((await ping(h, BOB, '1.1.1.1', { k: key })).key, 'off');
+  assert.equal((await ping(h, EVE, '2.2.2.2', { k: key })).key, 'ok', 'на другом компьютере ключ работает');
+});
+
+test('отзыв удаляет сведения, запреты остаются до снятия автором даже без карточки с данными', async () => {
+  const h = await rig(), made = await act(h, 'uk:n'), key = made.text.match(/VT-[A-Z0-9-]+/)[0];
+  await ping(h, BOB, '1.1.1.1', { k: key, device: true, s: { mem: 16 } });
+  await act(h, 'uF:' + BOB + ':bot');
+  await act(h, 'um:' + BOB + ':Проверка');
+  await act(h, 'uR:' + BOB);
+  await act(h, 'uB:' + BOB + ':7:ip');
+  assert.ok((await h.call('u', { i: BOB, del: 1 })).ok);
+  for (const table of ['us', 'umsg', 'ukq']) assert.equal(h.H(table).has(BOB), false, table);
+  for (const table of ['ub', 'ubi', 'uk']) assert.doesNotMatch(JSON.stringify([...h.H(table).values()]), /PC-b/);
+  assert.deepEqual(JSON.parse(h.H('ufn').get(BOB)), ['bot']);
+  const card = await act(h, 'uc:' + BOB);
+  assert.match(card.text, /Сведения об установке удалены/);
+  assert.ok(buttons(card).includes('uf:' + BOB));
+  assert.ok(buttons(card).includes('ur:' + BOB + ':allow:0'));
+  await act(h, 'uU:' + BOB);
+  h.db.set('un:1.1.1.1', 10);
+  const again = await ping(h, BOB, '1.1.1.1', { k: key });
+  assert.equal(again.key, 'off');
+  assert.deepEqual(again.off, ['bot'], 'даже при лимите новых установок');
+  assert.equal(h.H('us').has(BOB), false);
+  const reset = await act(h, 'ur:' + BOB + ':allow:0');
+  assert.match((await act(h, buttons(reset)[0])).toast, /можно снова ввести/);
+  await act(h, 'uF:' + BOB + ':bot');
+  assert.equal(h.H('ufn').has(BOB), false);
+  assert.ok(!JSON.stringify([...h.H('uk').values()]).includes(BOB));
+  assert.ok(!buttons(await act(h, 'us:0')).includes('uc:' + BOB));
+  assert.equal((await ping(h, BOB, '1.1.1.1', { k: key })).key, 'ok');
+});
+
+const buttons = (screen) => screen.kb.flat().map((b) => b.callback_data);
+
+test('IP по умолчанию выключены, ввод без частичных изменений, нормализация и точное сравнение', async () => {
+  const h = await rig();
+  assert.ok(buttons(await act(h, 'us:0')).includes('ui:l:0'));
+  assert.match((await act(h, 'ui:l:0')).text, /выключен/);
+  for (const invalid of ['192.0.2.0/24', 'vpn.example', '2001:db8::1%25', '[::1]:8080', '192.0.2.*', '999.99.99.99', '1.2.3', '2001:db8:::1']) {
+    assert.match((await act(h, 'ui:save:192.0.2.1 ' + invalid)).toast, /неверный адрес/);
+    assert.equal(h.H('udeny').size, 0);
+  }
+  const result = await act(h, 'ui:save:192.0.2.1, 2001:0DB8:0000::A\n::ffff:192.0.2.1;2001:db8::a');
+  assert.match(result.toast, /Добавлено адресов: 2/);
+  assert.deepEqual([...h.H('udeny').keys()], ['192.0.2.1', '2001:db8::a']);
+  assert.equal((await ping(h, BOB, '192.0.2.1')).blocked, false);
+  await act(h, 'ui:on');
+  const n = h.sent.length;
+  assert.equal((await ping(h, BOB, '::ffff:c000:201')).blocked, true);
+  assert.equal((await ping(h, BOB, '192.0.2.1')).until, 0);
+  assert.equal(h.sent.length, n + 1, 'об одном совпадении пишем один раз');
+  assert.match(h.sent.at(-1).text, /списке запрещённых IP/);
+  assert.equal((await ping(h, BOB, '192.0.2.10', { ip: '192.0.2.1' })).blocked, false);
+  assert.equal((await ping(h, BOB, '', { ip: '192.0.2.1' })).blocked, false);
+  assert.equal((await h.call('u', { i: BOB }, { ip: '', headers: { 'x-forwarded-for': '2001:DB8::A, 192.0.2.33' } })).blocked, true);
+  assert.equal((await h.call('u', { i: BOB }, { ip: '192.0.2.33', headers: { 'x-forwarded-for': '192.0.2.1' } })).blocked, false);
+  assert.equal((await ping(h, EVE, '2001:db8::A')).blocked, true);
+  assert.equal((await ping(h, EVE, '2001:db8::a0')).blocked, false);
+  await act(h, 'ui:off');
+  assert.equal((await ping(h, EVE, '2001:db8::A')).blocked, false);
+  assert.equal(h.H('udeny').size, 2);
+});
+
+test('только автор управляет списком и не может закрыть собственный адрес', async () => {
+  const h = await rig(), other = fakeHub();
+  assert.equal((await h.call('u', { do: 'ui:save:192.0.2.10' })).code, 401);
+  assert.match((await act(other, 'ui:save:192.0.2.10')).text, /только у автора/);
+  assert.match((await act(h, 'ui:save:192.0.2.10 ::ffff:9.9.9.9')).toast, /Ваш текущий IP/);
+  assert.equal(h.H('udeny').size + other.H('udeny').size, 0);
+  await act(h, 'ui:save:2001:db8::1');
+  await ping(h, ME, '2001:0db8::1');
+  assert.match((await act(h, 'ui:on')).toast, /Ваш текущий IP/);
+  await ping(h, ME, '192.0.2.11');
+  await act(h, 'ui:on');
+  assert.equal((await ping(h, ME, '2001:db8::1')).blocked, false, 'автор перешёл на закрытый IP');
+  assert.equal((await h.call('u', { i: ME, want: 'я' }, { ip: '2001:db8::1' })).open, true);
+  assert.equal((await ping(h, BOB, '2001:db8::1')).blocked, true);
+});
+
+test('апелляция из списка, ручной запрет и срок не заменяют друг друга', async () => {
+  const h = await rig(), ip = '2001:db8::f';
+  await ping(h, BOB, ip);
+  await act(h, 'uB:' + BOB + ':7:ip');
+  await act(h, 'ui:save:' + ip);
+  await act(h, 'ui:on');
+  assert.equal((await ping(h, BOB, ip)).until, 0);
+  assert.equal((await h.call('u', { i: BOB, appeal: 'Разрешите вход' }, { ip })).appeal, true);
+  assert.match(h.sent.at(-1).text, /Запрещённый IP: 2001:db8::f/);
+  assert.equal(h.sent.at(-1).reply_markup.inline_keyboard[0][1].callback_data, 'ui:d:' + ip);
+  assert.match((await act(h, 'uU:' + BOB)).toast, /остаётся/);
+  assert.equal((await ping(h, BOB, ip)).blocked, true);
+  assert.match((await act(h, 'uc:' + BOB)).text, /списку запрещённых IP[\s\S]*Разрешите вход/);
+  const confirm = await act(h, 'ui:d:' + ip);
+  assert.equal(h.H('udeny').size, 1, 'сначала подтверждение');
+  assert.ok(buttons(confirm).includes('ui:remove:' + ip));
+  await act(h, 'ui:remove:' + ip);
+  assert.equal(h.db.has('uap:' + BOB), false);
+  assert.equal((await ping(h, BOB, ip)).blocked, false);
+  await act(h, 'uB:' + BOB + ':7:ip');
+  await act(h, 'ui:save:' + ip);
+  await act(h, 'ui:off');
+  assert.ok((await ping(h, BOB, ip)).until > Date.now());
+  assert.equal((await ping(h, EVE, ip)).blocked, true);
+});
+
+test('ключ, запрос, установщик и обновление проверяют запрет, уже выданный ключ остаётся', async () => {
+  const h = await rig(), ip = '192.0.2.4';
+  await act(h, 'uk:M:all');
+  const key = (await act(h, 'uk:n')).text.match(/VT-[A-Z0-9-]+/)[0];
+  assert.equal((await ping(h, BOB, ip, { k: key })).key, 'ok');
+  await ping(h, EVE, ip);
+  await h.call('u', { i: EVE, want: 'Вход' }, { ip });
+  await act(h, 'ui:save:' + ip);
+  await act(h, 'ui:on');
+  assert.equal((await ping(h, BOB, ip, { k: key })).blocked, true);
+  assert.equal((await h.call('u', { i: EVE, want: 'Вход' }, { ip })).reason, 'blocked');
+  assert.match((await act(h, 'uk:y:' + EVE)).toast, /снимите запрет/);
+  assert.equal((await h.call('up', { i: BOB, k: key }, { ip })).reason, 'blocked');
+  assert.equal((await h.call('up', {}, { method: 'GET', query: '?k=' + key, ip })).code, 403);
+  assert.equal(h.gh.asked, 0);
+  await act(h, 'ui:off');
+  assert.equal((await ping(h, BOB, ip, { k: key })).key, 'ok');
+  assert.equal((await act(h, 'uk:y:' + EVE)).toast, 'Одобрено');
+  assert.equal((await ping(h, EVE, ip, { q: 1 })).key, 'ok');
+});
+
+test('включение входа по ключу не одобряет запрещённые установки и не отменяет сброс', async () => {
+  const h = await rig(), ip = '192.0.2.33', made = await act(h, 'uk:n');
+  const key = made.text.match(/VT-[A-Z0-9-]+/)[0], keyId = buttons(made).find((b) => b.startsWith('uk:off:')).slice(7);
+  await ping(h, BOB, ip);
+  await ping(h, EVE, '192.0.2.44', { k: key });
+  await act(h, 'uR:' + EVE);
+  await act(h, 'ui:save:' + ip);
+  await act(h, 'ui:on');
+  await act(h, 'uk:M:all');
+  await act(h, 'ui:off');
+  await act(h, 'uk:M:all');
+  assert.equal((await ping(h, BOB, ip, { q: 1 })).key, '');
+  assert.equal((await ping(h, EVE, ip, { q: 1, k: key })).key, 'off');
+  await act(h, 'uk:d:' + keyId);
+  assert.equal(h.H('uk').size, 0);
+  assert.equal((await ping(h, EVE, ip, { q: 1, k: key })).key, 'off');
+  assert.equal((await ping(h, EVE, ip, { q: 1, k: 'VT-AAAA-AAAA-AAAA-AAAA' })).key, 'bad');
+});
+
+test('бот без компьютера принимает список только от владельца и умеет отменять ввод', async () => {
+  const h = await rig();
+  const headers = { 'x-telegram-bot-api-secret-token': crypto.createHash('sha256').update(SECRET + ':tg').digest('hex') };
+  let update = 0;
+  const send = (u) => h.call('tg', { update_id: ++update, ...u }, { headers });
+  const chat = { id: 42, type: 'private' };
+  const tap = (data, id = 42) => send({ callback_query: { id: 'q', from: { id }, data, message: { message_id: 3, chat } } });
+  const say = (text, id = 42) => send({ message: { from: { id }, chat, text } });
+  await tap('ui:add', 77);
+  assert.equal(h.db.has('wait'), false);
+  await tap('ui:add');
+  await say('192.0.2.3', 77);
+  assert.equal(h.H('udeny').size, 0);
+  await say('192.0.2.3\n2001:DB8::20');
+  assert.deepEqual([...h.H('udeny').keys()], ['192.0.2.3', '2001:db8::20']);
+  await tap('ui:on');
+  assert.equal((await ping(h, BOB, '192.0.2.3')).blocked, true);
+  await tap('ui:add');
+  await tap('ui:l:0');
+  assert.equal(h.db.has('wait'), false);
+});
