@@ -1,0 +1,23 @@
+name: Проверка Витрины перед выпуском 0.6.5
+on:
+  push:
+    branches: ['checks/vitrina-0.6.5']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '25'
+      - run: php -v
+      - run: node --test tests/*.test.mjs
+        env:
+          VITRINA_NO_UPDATES: '1'
+          VITRINA_DATA_DIR: ${{ runner.temp }}/vitrina-tests
+          NO_OPEN: '1'
